@@ -32,3 +32,5 @@
 - **D-13 (2026-11-19):** Standardize on a Python 3.11+ `uv` monorepo with frozen Pydantic v2 contracts (`contracts/schemas.py`), OpenAPI 3.1 specs, and deterministic Day-0 JSON fixtures — *Why:* Allows all 5 stations (`P1`–`P5`) to develop, test, and integrate in parallel from Hour 1 with zero schema drift.
 
 - **D-14 (2026-11-19):** Route our 8-subscription AI fleet by station strength: Gemini 4 Neon (Thinking: High) on `P1` Integrator & `P2` EO ETL, Claude Sonnet/Opus 5.5 on `P3` Backend/DES, `P4` Frontend & physics/security audits, and ChatGPT Plus Codex (`GPT-6.2 Astra/Sol/Luna`) on `P5` PWA/Infofer/GPS & test boilerplate — *Why:* Maximizes throughput across quotas while matching each vendor's strongest engineering modality.
+
+- **D-15 (2026-11-20):** Require every station agent to push its branch and open/update its own Pull Request via `gh pr create` upon finishing a feature, AND explicitly state the exact next step and responsible owner (`P1`–`P5`) in both the PR description and final response — *Why:* Eliminates manual PR overhead and keeps multi-station handoffs crystal clear across all 5 stations.

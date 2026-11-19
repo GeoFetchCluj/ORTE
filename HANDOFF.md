@@ -33,10 +33,10 @@
   3. `test_p3_internal_rbac_blocks_unauthenticated_and_wrong_role`
   4. `test_p5_gps_expires_after_120s_and_rejects_discordant_pair`
 
-### Next 3 Concrete Steps
-1. **Push `GeoFetchCluj/ORTE` to GitHub** (private repo) and cut station branches `feat/p2-eo-open`, `feat/p3-internal-api`, `feat/p4-internal-ui`, `feat/p5-passenger-pwa`.
-2. **Gate 1 Sprint (Target: Nov 20):** `P2` produces real `Brazi–Buftea` M300 segments + Landsat 9 `ST_B10` Parquet; `P3` ingests official `data.gov.ro` CFR XML for `IRN 473`; `P4` renders the first real segment on MapLibre.
-3. **Gate 2 & 3 Parallel Track:** `P5` builds schedule-first Public API + Infofer worker + in-memory GPS aggregator against `contracts/public_api.yaml` and `contracts/fixtures/`.
+### Next 3 Concrete Steps (with Owner)
+1. **`P1 (P1_Vlad)`:** Push `GeoFetchCluj/ORTE` to GitHub (private repo) and cut station branches `feat/p2-eo-open`, `feat/p3-internal-api`, `feat/p4-internal-ui`, `feat/p5-passenger-pwa`.
+2. **`P2 (P2_David)` & `P3 (P3_Radu)` (Gate 1 Sprint, Target Nov 20):** `P2` produces real `Brazi–Buftea` M300 segments + Landsat 9 `ST_B10` Parquet and opens a PR; `P3` ingests official `data.gov.ro` CFR XML for `IRN 473` and opens a PR; then **`P4 (P4_Gurita)`** renders the first real segment on MapLibre.
+3. **`P5 (P5_Cici)` (Parallel Track):** Build schedule-first Public API + Infofer worker + in-memory GPS aggregator against `contracts/public_api.yaml` and `contracts/fixtures/`, opening PRs after each feature.
 
 ### Gotchas & Quota Notes
 - Never commit anything inside `data/aim_space_private/` (CI & pytest leak-guard will fail immediately).
@@ -53,9 +53,10 @@
 - **Model:** <Model Name>
 - **Timestamp (Local):** YYYY-MM-DD HH:MM
 
-### Branch & Last Commit
+### Branch, Last Commit & PR
 - **Branch:** `feat/p<N>-<module>`
 - **Last Commit:** `<sha> — <commit message>`
+- **PR URL:** `<https://github.com/GeoFetchCluj/ORTE/pull/...>`
 
 ### What Is Done
 - ...
@@ -65,6 +66,10 @@
 
 ### What Is Broken / Failing Tests
 - Exact command & output summary from `uv run pytest -v` / `uv run ruff check .`.
+
+### Next Step & Responsible Owner
+- **Immediate Next Step:** <Exact next task or PR review>
+- **Who Should Do It:** `P<X> (<Owner_Name>)`
 
 ### Next 3 Concrete Steps
 1. ...

@@ -52,11 +52,21 @@ Every human + AI pair follows this exact loop for every unit of work:
    ```
    Confirm `ruff` = 0 warnings, `pytest` = 100% green, and ZERO restricted AIM Space or `.env` files appear in `git status`.
 6. **Update Repo Memory & Commit Small:** Tick `- [x]` in `PLAN.md`, log any trade-off in `DECISIONS.md`, commit with conventional format (`feat(p2): implement QA_PIXEL bitmasking for L9 ST_B10`).
-7. **Open/Update PR Every 30–60 Minutes:**
+7. **Agent Opens/Updates the PR Itself & Names Next Step + Owner (Every Feature / 30–60 Min):**
+   Push your station branch and create (or update) the PR **yourself** using `gh`:
    ```bash
-   gh pr create --fill --base main
+   git push -u origin HEAD
+   gh pr create --base main --title "feat(p<N>): <short summary>" --body "$(cat <<'EOF'
+   ## Summary
+   - What was built and verified (`uv run ruff check .` & `uv run pytest -v`).
+
+   ## Next Step & Owner
+   - **Next Step:** <Exact next task from PLAN.md / Gate check>
+   - **Owner:** `P<X> (<Owner_Name>)` (plus `P1 (P1_Vlad)` to review & merge this PR if it unblocks downstream stations)
+   EOF
+   )"
    ```
-   Request `P1` review. Never accumulate a multi-day unmerged branch.
+   After creating/updating the PR, **ALWAYS end your final reply to the user** with the PR URL and an explicit **`Next Step & Owner`** line naming what happens next and which station/person (`P1_Vlad`, `P2_David`, `P3_Radu`, `P4_Gurita`, or `P5_Cici`) should execute it. Never accumulate a multi-day unmerged branch.
 
 ---
 
@@ -102,6 +112,7 @@ AI sessions degrade rapidly near context limits or hit rate-limit walls abruptly
 You are P1 (System Architect & Lead Integrator, P1_Vlad) on GeoFetchCluj/ORTE (ROSPIN 2026).
 Read AGENTS.md, PLAN.md, DECISIONS.md, HANDOFF.md, and contracts/schemas.py first.
 Your job: review incoming PRs against the 8 Guardrails in AGENTS.md, keep contracts/ and tests/ 100% green, enforce the AIM Space leak-guard, and update PLAN.md after every merge. Never weaken any validator or guardrail.
+After finishing any change, push your branch, open/update the PR yourself via `gh pr create` (when working on a branch), and end both your PR body and final response with a "Next Step & Owner" section stating the exact next step and which station/owner (P1_Vlad, P2_David, P3_Radu, P4_Gurita, or P5_Cici) should do it.
 ```
 
 ### Station `P2` — EO Pipeline, VHR Sandbox & Physics (`Gemini 4 Neon/Argon` + `Claude Opus 5.5` audit)
@@ -110,6 +121,7 @@ You are P2 (EO Pipeline, VHR Sandbox & Rail Physics, P2_David) on GeoFetchCluj/O
 Read AGENTS.md, PLAN.md, HANDOFF.md, and contracts/schemas.py first.
 You own ONLY pipeline/ and open data/processed/*.parquet generation (plus local-only scripts reading data/aim_space_private/).
 Hard rules: L9 ST_B10 is 100m native (30m grid), DN*0.00341802+149.0-273.15 (DN==0 -> NaN), nearest-neighbor QA_PIXEL bits 1,2,3,4,5,7, <50% coverage -> lst_median_c=None (GRAY), compute shared_pixel_group, never mix DAY/NIGHT, never commit AIM Space data. Work on branch feat/p2-<module>.
+When you finish a feature: run `./tests/smoke_test.sh`, update PLAN.md, commit, push, open/update the PR yourself via `gh pr create --base main`, and end both your PR body and final response with a "Next Step & Owner" section naming the exact next step and who should do it (e.g., P1_Vlad to review/merge, P3_Radu/P4_Gurita to consume).
 ```
 
 ### Station `P3` — Internal Backend, XML/OSM ETL & Simulators (`Claude Sonnet 5.5` + `Opus 5.5` audit)
@@ -118,6 +130,7 @@ You are P3 (Internal Backend & Simulators, P3_Radu) on GeoFetchCluj/ORTE (ROSPIN
 Read AGENTS.md, PLAN.md, HANDOFF.md, contracts/schemas.py, and contracts/internal_api.yaml first.
 You own ONLY backend/internal_api/ and backend/simulator/.
 Hard rules: implement strict server-side RBAC (viewer/analyst/admin) + audit log, parse official data.gov.ro CFR XML (IRN 473), build manual What-If speed cap simulator (10km 100->60 km/h == +4.0 min) and schematic 3-station/1-loop/2-train DES simulator labeled HYPOTHETICAL, and expose POST /api/internal/telemetry/aggregate accepting ONLY AggregatedTrainTelemetry. Work on branch feat/p3-<module>.
+When you finish a feature: run `./tests/smoke_test.sh`, update PLAN.md, commit, push, open/update the PR yourself via `gh pr create --base main`, and end both your PR body and final response with a "Next Step & Owner" section naming the exact next step and who should do it (e.g., P1_Vlad to review/merge, P4_Gurita to wire UI).
 ```
 
 ### Station `P4` — Internal Staff Dashboard Frontend (`Claude Sonnet 5.5` + `Gemini 4 Neon` integration)
@@ -126,6 +139,7 @@ You are P4 (Internal Dashboard Frontend, P4_Gurita) on GeoFetchCluj/ORTE (ROSPIN
 Read AGENTS.md, PLAN.md, HANDOFF.md, frontend/internal/README.md, and contracts/internal_api.yaml first.
 You own ONLY frontend/internal/.
 Hard rules: consume internal_api (:8001) or contracts/fixtures/ first; display explicit OBSERVED / MODELED / HYPOTHETICAL provenance badges everywhere; render valid_coverage_pct < 50% segments in GRAY ("Insufficient Data"); display shared_pixel_group warnings, Train Date vs Satellite Scene Date, and OSM m vs CFR km separately; never average multi-hazard layers; overlay mandatory Section 13 credits on any local VHR view. Work on branch feat/p4-<module>.
+When you finish a feature: run tests/build checks, update PLAN.md, commit, push, open/update the PR yourself via `gh pr create --base main`, and end both your PR body and final response with a "Next Step & Owner" section naming the exact next step and who should do it.
 ```
 
 ### Station `P5` — Public Passenger PWA, Infofer Worker & GPS Bridge (`Codex GPT-6.2` + `Opus 5.5` audit)
@@ -134,6 +148,7 @@ You are P5 (Public Passenger PWA, Infofer Worker & GPS Bridge, P5_Cici) on GeoFe
 Read AGENTS.md, PLAN.md, HANDOFF.md, frontend/passenger/README.md, contracts/schemas.py, and contracts/public_api.yaml first.
 You own ONLY backend/public_api/ and frontend/passenger/.
 Hard rules: ZERO imports or DB links to backend.internal_api; schedule-first lookup working at 0 GPS users; server-side Infofer worker (>=60s poll, exponential backoff, offline Parquet cache, .env gate); strictly in-memory GPS aggregation (60s window, 120s staleness expiry, NEVER log/store raw lat/lon/device_id); push ONLY AggregatedTrainTelemetry across the one-way bridge; include Synthetic Demo Replay mode. Work on branch feat/p5-<module>.
+When you finish a feature: run `./tests/smoke_test.sh`, update PLAN.md, commit, push, open/update the PR yourself via `gh pr create --base main`, and end both your PR body and final response with a "Next Step & Owner" section naming the exact next step and who should do it (e.g., P1_Vlad to review/merge, P3_Radu for bridge verification).
 ```
 
 ---
@@ -144,4 +159,5 @@ Hard rules: ZERO imports or DB links to backend.internal_api; schedule-first loo
 - [ ] `uv run pytest -v` passes (all contract & leak-guard tests green; station tests green for your module).
 - [ ] `git status` shows ONLY files inside your station's owned directories + `PLAN.md` / `DECISIONS.md` / `HANDOFF.md`.
 - [ ] ZERO files tracked inside `data/aim_space_private/` (except `.gitkeep`), ZERO `.env`, ZERO `.tif`/`.jp2`/`.SIP.ZIP`.
-- [ ] `PLAN.md` updated and conventional commit message used.
+- [ ] `PLAN.md` updated, conventional commit pushed, and **PR opened/updated by the agent itself** (`gh pr create` / `gh pr edit`).
+- [ ] Both the **PR description** and **final reply** include a **`Next Step & Owner`** section naming the next task and responsible station (`P1`–`P5`).
