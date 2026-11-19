@@ -86,7 +86,7 @@ Designed for passengers via instant QR-code onboarding with zero backend couplin
 |  +---------------------------------^-------------------------------------+  |
 |                                    | HTTPS (Foreground PWA / QR Code)       |
 |  +---------------------------------+-------------------------------------+  |
-|  | frontend/passenger (Mobile-First PWA, React + MapLibre) — P5          |  |
+|  | frontend/passenger (Mobile-First PWA, React + MapLibre) — P6          |  |
 |  +-----------------------------------------------------------------------+  |
 +=============================================================================+
 ```
@@ -128,7 +128,8 @@ uv run uvicorn backend.public_api.main:app --host 127.0.0.1 --port 8002 --reload
 | **P2** | `P2_David` | EO Open Pipeline, Local VHR Sandbox & `railtemp` Physics | [`PLAN.md`](PLAN.md), [`pipeline/`](pipeline/) |
 | **P3** | `P3_Radu` | Internal API, RBAC, CFR XML/OSM ETL, What-If & DES Simulators | [`contracts/internal_api.yaml`](contracts/internal_api.yaml) |
 | **P4** | `P4_Gurita` | Internal Staff Dashboard Frontend (React + MapLibre GL JS) | [`frontend/internal/README.md`](frontend/internal/README.md) |
-| **P5** | `P5_Cici` | Public Passenger PWA, Infofer Worker & In-Memory GPS Bridge | [`frontend/passenger/README.md`](frontend/passenger/README.md) |
+| **P5** | `P5_Cici` | App 2 Backend: Public API (`:8002`), Infofer Worker & In-Memory GPS Bridge | [`contracts/public_api.yaml`](contracts/public_api.yaml) |
+| **P6** | `P6_Maria` | App 2 Frontend: Public Passenger Mobile-First PWA (`frontend/passenger/`) | [`frontend/passenger/README.md`](frontend/passenger/README.md) |
 
 See [`TEAM_PLAN.md`](TEAM_PLAN.md) for Weekly Acceptance Gates (Gates 1–5), Demo Day script, and Jury Scoreboard metrics, and [`HANDOFF.md`](HANDOFF.md) for agent shift changes.
 

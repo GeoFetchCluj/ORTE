@@ -57,7 +57,8 @@ Zero overlapping folders across stations. Every PR must touch ONLY files owned b
 | **P2** | `P2_David` | `pipeline/` (`eo_open.py`, `eo_vhr_local.py`, `rail_physics.py`, `rail_network.py`), generating open `data/processed/*.parquet` (and local-only `data/aim_space_private/` scripts) | `feat/p2-<module>` |
 | **P3** | `P3_Radu` | `backend/internal_api/`, `backend/simulator/` (`what_if.py`, `single_track_des.py`), CFR XML & OSM ETL ingestion into internal store | `feat/p3-<module>` |
 | **P4** | `P4_Gurita` | `frontend/internal/` (Internal Staff Dashboard — React + TypeScript + MapLibre GL JS) | `feat/p4-<module>` |
-| **P5** | `P5_Cici` | `backend/public_api/` (`main.py`, `infofer_worker.py`, `gps_aggregator.py`), `frontend/passenger/` (Public Passenger PWA) | `feat/p5-<module>` |
+| **P5** | `P5_Cici` | `backend/public_api/` (`main.py`, `infofer_worker.py`, `gps_aggregator.py`) — App 2 Backend, Infofer Worker & In-Memory GPS Bridge | `feat/p5-<module>` |
+| **P6** | `P6_Maria` | `frontend/passenger/` — App 2 Public Passenger Mobile-First PWA (React + TypeScript + MapLibre GL JS) | `feat/p6-<module>` |
 
 **Rule:** Never edit another station's directory without an explicit handoff note in `HANDOFF.md` and P1 approval. Never push directly to `main` after Day 0 bootstrap — always open a PR.
 
@@ -140,7 +141,7 @@ Every agent MUST pull the latest commits itself **before** reading files, planni
 1. **Fetch Latest Remote State:** Run `git fetch origin`.
 2. **Sync Your Branch:**
    - **`P1` (on `main`):** Run `git pull --ff-only origin main`.
-   - **Stations `P2`–`P5` (on `feat/p<N>-*`):** Run `git pull --rebase origin <your-branch>` (if a prior shift pushed) and `git rebase origin/main` so you always build on the newest merged contracts, fixtures, and Parquet artifacts. *(If a rebase conflict touches files outside your station lane, abort and flag it under `Needs Human Attention`.)*
+   - **Stations `P2`–`P6` (on `feat/p<N>-*`):** Run `git pull --rebase origin <your-branch>` (if a prior shift pushed) and `git rebase origin/main` so you always build on the newest merged contracts, fixtures, and Parquet artifacts. *(If a rebase conflict touches files outside your station lane, abort and flag it under `Needs Human Attention`.)*
 3. **Sync Dependencies:** Run `uv sync` if `pyproject.toml` or `uv.lock` changed.
 4. **Read Fresh Repo Memory:** Only AFTER syncing, read `PLAN.md` (`## Current State`), `HANDOFF.md`, `DECISIONS.md`, and `contracts/schemas.py`.
 
@@ -157,7 +158,7 @@ Before finishing ANY task or ending a session, execute every step in order:
 5. **Agents Open & Update PRs Themselves (Mandatory):** Every agent MUST open or update its own Pull Request directly via `gh pr create --base main --title "<conventional title>" --body "..."` (or `gh pr edit` if a PR already exists for the branch) after finishing a feature or every 30–60 minutes. Do NOT leave PR creation for the human unless `gh` authentication is blocked (in which case report the exact blocker and copy-paste command).
 6. **Mandatory "Next Step, Owner & Needs Human Attention" Callout After Every Feature:** In BOTH your PR description and your final response to the user after finishing any feature, you MUST include dedicated **`Next Step & Owner`** and **`Needs Human Attention`** sections that state:
    - **What the exact next step is** (referencing the next `- [ ]` task or Gate in `PLAN.md`).
-   - **Who should do it** (explicit station ID + owner name: `P1 (P1_Vlad)`, `P2 (P2_David)`, `P3 (P3_Radu)`, `P4 (P4_Gurita)`, or `P5 (P5_Cici)` — including whether `P1` needs to review/merge your PR first to unblock downstream stations).
+   - **Who should do it** (explicit station ID + owner name: `P1 (P1_Vlad)`, `P2 (P2_David)`, `P3 (P3_Radu)`, `P4 (P4_Gurita)`, `P5 (P5_Cici)`, or `P6 (P6_Maria)` — including whether `P1` needs to review/merge your PR first to unblock downstream stations).
    - **Anything requiring human/team attention** (e.g., PR review/merge, manual dataset download such as USGS/AIM Space/CFR XML, `.env` secrets or `gh`/Infofer authorization, contract change sign-off, scientific/legal verification, or blockers — write `None` explicitly if no human action is needed).
 7. **Shift-Change Rule (80–90% Context or Quota):** When your context window or subscription quota reaches **80–90%**, **STOP CODING IMMEDIATELY**, fill out `HANDOFF.md` with exact file paths, line states, failing tests, and next 3 concrete steps (naming the next owner), commit, push, and update your PR so the next agent continues with zero lost momentum.
 

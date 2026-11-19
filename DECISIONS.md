@@ -38,3 +38,5 @@
 - **D-16 (2026-11-20):** Standardize a one-word `"review"` trigger for `P1` (`AGENTS.md` Section 6) that audits all open PRs against CI, tests, station lanes, and the 8 Guardrails, auto-merges green mergeable PRs (`gh pr merge --squash`), and comments exact fixes on blocked PRs — *Why:* Enables rapid continuous integration across all 5 parallel AI stations with zero guardrail regressions.
 
 - **D-17 (2026-11-20):** Require every station agent to automatically fetch and sync (`git fetch origin` + `rebase origin/main` + `uv sync`) both BEFORE starting any task and BEFORE pushing a PR (`AGENTS.md` Section 5A & 5B) — *Why:* Prevents stale-branch drift and merge conflicts across parallel multi-vendor AI sessions.
+
+- **D-18 (2026-11-20):** Add 6th station `P6 (P6_Maria)` powered by our 4th Google AI Pro subscription (`Gemini 4 Neon`, Thinking: High) to own App 2's frontend (`frontend/passenger/`), splitting App 2 cleanly with `P5 (P5_Cici)` owning App 2's backend (`backend/public_api/`) — *Why:* Gives both App 1 (`P3`/`P4`) and App 2 (`P5`/`P6`) dedicated backend + frontend stations with zero overlapping folders.

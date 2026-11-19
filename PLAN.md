@@ -6,7 +6,7 @@
 - **Milestone:** **Gate 0 — Repository Bootstrap Complete** (`GeoFetchCluj/ORTE`)
 - **Next Gate:** **Gate 1 (Target: 2026-11-20)** — Render at least 1 real `Brazi–Buftea` segment on MapLibre with Landsat 9 LST, UTC acquisition timestamp, scene ID, valid coverage %, and linked `IRN 473` schedule.
 - **Demo Day:** 2026-12-12 (Submission: 2026-12-11 | Feature Freeze / Gate 4: 2026-12-07)
-- **Active Blockers:** None. All 5 stations (`P1`–`P5`) are unblocked against frozen contracts (`contracts/schemas.py`) and deterministic fixtures (`contracts/fixtures/`).
+- **Active Blockers:** None. All 6 stations (`P1`–`P6`) are unblocked against frozen contracts (`contracts/schemas.py`) and deterministic fixtures (`contracts/fixtures/`).
 
 > ### Day-10 Stop-Loss Rule (2026-11-29 Checkpoint)
 > If by **Day 10 (November 29, 2026)** the core M300 thermal map + ~1 km `Brazi–Buftea` segments + `railtemp` + `IRN 473` lookup are NOT working end-to-end with real processed Parquet artifacts, **immediately freeze all secondary features** (VHR swipe extras, secondary hazard layers, polish animations) and rally all stations around locking Gates 1–4 for the thermal + What-If + PWA core.
@@ -39,7 +39,8 @@
 - [ ] `[P2]` Generate national 1 km Sentinel-3 SLSTR L2 LST thermal backdrop (`data/processed/s3_romania_backdrop.parquet`) and update `data/processed/manifest.json`.
 - [ ] `[P3]` Implement server-side JWT RBAC (`viewer` / `analyst` / `admin`) + structured audit log in `backend/internal_api/main.py`; pass `test_p3_internal_rbac_blocks_unauthenticated_and_wrong_role`.
 - [ ] `[P4]` Add GRAY (`Insufficient Data`) styling for `< 50.0%` valid coverage, `shared_pixel_group` callout on adjacent segments, and explicit three-way `OBSERVED` / `MODELED` / `HYPOTHETICAL` badges + Train Date vs. Scene Date separation.
-- [ ] `[P5]` Bootstrap `backend/public_api/` schedule-first endpoints (`GET /api/public/trains`, `GET /api/public/trains/{train_number}`) and mobile-first PWA shell in `frontend/passenger/` (useful at 0 GPS users).
+- [ ] `[P5]` Bootstrap `backend/public_api/` schedule-first endpoints (`GET /api/public/trains`, `GET /api/public/trains/{train_number}`, `GET /api/public/trains/{train_number}/position`) working at 0 GPS users.
+- [ ] `[P6]` Bootstrap mobile-first PWA shell in `frontend/passenger/` (React + TypeScript + Vite + MapLibre GL JS) consuming `public_api` (`:8002`) / `contracts/fixtures/` for schedule-first `IRN 473` lookup at 0 GPS users.
 - [ ] `[P1]` Review Week 1 PRs, run Gate 1 & Gate 2 acceptance checks, and refresh `data/processed/manifest.json`.
 
 ---
@@ -56,7 +57,7 @@
 - [ ] `[P2]` Build local-only AIM Space VHR showcase pipeline (`pipeline/eo_vhr_local.py`) reading strictly from `data/aim_space_private/` (`00_Starter` SPOT 7 + Parcul Grozăvești 661 crowns, `02_Pleiades-Neo`, Grade-A `KOMPSAT-3A`, `05_KOMPSAT-2` Sighișoara) and outputting only to `data/aim_space_private/derived/`.
 - [ ] `[P5]` Implement authorized server-side Infofer polling worker (`backend/public_api/infofer_worker.py`: `>= 60 s` interval, exponential backoff, `.env` gate, `INFOFER_OPERATOR_GPS` vs `INFOFER_IRIS_APPROX`, offline `infofer_snapshot.parquet`).
 - [ ] `[P5]` Implement strictly in-memory passenger GPS aggregator (`backend/public_api/gps_aggregator.py`: 60 s sliding window, 120 s staleness expiry reverting to Infofer/Schedule, 0 / 1 local-only / 2 discordant / >= 3 concordant median states, zero disk/log PII) + one-way bridge client + Synthetic Demo Replay endpoint; pass `test_p5_gps_expires_after_120s_and_rejects_discordant_pair`.
-- [ ] `[P5]` Complete Passenger PWA UI in `frontend/passenger/`: QR onboarding, GDPR consent screen, live position badge (`SCHEDULE` / `INFOFER_*` / `GPS_AGGREGATED` / `DEMO_REPLAY`), and Demo Replay trigger.
+- [ ] `[P6]` Complete Passenger PWA UI in `frontend/passenger/`: QR onboarding, explicit GDPR consent screen, foreground Geolocation watch, live position/staleness/confidence badges (`SCHEDULE` / `INFOFER_*` / `GPS_AGGREGATED` / `DEMO_REPLAY`), and Demo Replay trigger.
 - [ ] `[P4]` Wire What-If speed cap panel (with `T_n` slider & CFR/AGIFER/EU Reg. 402/2013 disclaimers), DES single-track cascade visualizer, independent multi-hazard layer toggles (`"At least 2 signals active"` / `"Missing observation"`), and optional local VHR swipe panel with mandatory Section 13 credits.
 - [ ] `[P1]` Execute **Day-10 Stop-Loss Check (Nov 29)** and **Gate 3 Acceptance Verification (Dec 2)**; conduct Claude Opus 5.5 security/GDPR/isolation audit across Zone 1 & Zone 2.
 
@@ -70,7 +71,7 @@
 - [ ] `[P2]` Run 100 m vs. 250 m corridor buffer sensitivity analysis and export final offline Parquet bundle + complete provenance hashes in `data/processed/manifest.json`.
 - [ ] `[P3]` Implement `GET /api/internal/scoreboard` returning all `JuryScoreboardMetrics` KPIs from pre-computed artifacts.
 - [ ] `[P4]` Build the **Jury Scoreboard** view in `frontend/internal/` displaying all KPIs clearly with methodology footnotes.
-- [ ] `[P5]` Measure foreground PWA battery drain (`%/hr`) on 2+ volunteer devices and record synthetic vs. volunteer GPS coverage stats for the Scoreboard.
+- [ ] `[P6]` Measure foreground PWA battery drain (`%/hr`) on 2+ volunteer devices and coordinate with `[P5]` to record synthetic vs. volunteer GPS coverage stats for the Scoreboard.
 - [ ] `[P1]` **Gate 4 Feature Freeze Verification (Dec 7):** Disconnect network (airplane mode), boot both apps (`:8001` & `:8002`) from committed `data/processed/`, verify 1 clear scene + 1 cloud-occluded GRAY scene + 3-way provenance separation + zero AIM Space files in `git ls-files`.
 
 ### Acceptance Gate 5 — Demo Day Readiness & Submission (Dec 8 – Dec 11)

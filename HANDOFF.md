@@ -17,7 +17,7 @@
 - **Last Commit:** Initial Day-0 bootstrap (`chore(p1): bootstrap ROSPIN 2026 repo, governance docs, frozen contracts, fixtures & CI leak-guard`)
 
 ### What Is Done
-- Complete repository directory layout initialized for all 5 stations (`P1`–`P5`) with zero overlapping owned folders.
+- Complete repository directory layout initialized for all 6 stations (`P1`–`P6`) with zero overlapping owned folders.
 - Full governance documentation (`README.md`, `AGENTS.md` + `CLAUDE.md`/`GEMINI.md` symlinks, `WORKFLOW.md`, `DECISIONS.md`, `PLAN.md`, `TEAM_PLAN.md`, `HANDOFF.md`) written in full.
 - Frozen contracts (`contracts/schemas.py`, `contracts/internal_api.yaml`, `contracts/public_api.yaml`) and deterministic M300 / `IRN 473` fixtures (`contracts/fixtures/*.json`) created and validated.
 - Runnable Day-0 FastAPI skeletons (`backend/internal_api/main.py` on `:8001`, `backend/public_api/main.py` on `:8002`), typed stubs for `pipeline/` and `backend/simulator/`, CI workflow (`.github/workflows/ci.yml`), AIM Space leak-guard, and `tests/smoke_test.sh` all passing.
@@ -34,9 +34,9 @@
   4. `test_p5_gps_expires_after_120s_and_rejects_discordant_pair`
 
 ### Next 3 Concrete Steps (with Owner)
-1. **`P1 (P1_Vlad)`:** Push `GeoFetchCluj/ORTE` to GitHub (private repo) and cut station branches `feat/p2-eo-open`, `feat/p3-internal-api`, `feat/p4-internal-ui`, `feat/p5-passenger-pwa`.
-2. **`P2 (P2_David)` & `P3 (P3_Radu)` (Gate 1 Sprint, Target Nov 20):** `P2` produces real `Brazi–Buftea` M300 segments + Landsat 9 `ST_B10` Parquet and opens a PR; `P3` ingests official `data.gov.ro` CFR XML for `IRN 473` and opens a PR; then **`P4 (P4_Gurita)`** renders the first real segment on MapLibre.
-3. **`P5 (P5_Cici)` (Parallel Track):** Build schedule-first Public API + Infofer worker + in-memory GPS aggregator against `contracts/public_api.yaml` and `contracts/fixtures/`, opening PRs after each feature.
+1. **`P2 (P2_David)` & `P3 (P3_Radu)` (App 1 Gate 1 Sprint, Target Nov 20):** `P2` produces real `Brazi–Buftea` M300 segments + Landsat 9 `ST_B10` Parquet on `feat/p2-eo-open`; `P3` ingests official `data.gov.ro` CFR XML for `IRN 473` on `feat/p3-internal-api`; then **`P4 (P4_Gurita)`** renders the first real segment on MapLibre on `feat/p4-internal-ui`.
+2. **`P5 (P5_Cici)` (App 2 Backend — `feat/p5-public-api`):** Build schedule-first Public API (`:8002`) + authorized Infofer worker + in-memory GPS aggregator & one-way bridge against `contracts/public_api.yaml`.
+3. **`P6 (P6_Maria)` (App 2 Frontend — `feat/p6-passenger-pwa`):** Build the Public Passenger Mobile-First PWA (`frontend/passenger/`) with schedule-first `IRN 473` lookup, QR onboarding, explicit GDPR consent screen, live source/staleness badges, and Synthetic Demo Replay drawer.
 
 ### Gotchas & Quota Notes
 - Never commit anything inside `data/aim_space_private/` (CI & pytest leak-guard will fail immediately).

@@ -1,7 +1,7 @@
 # Public Passenger PWA Frontend (`frontend/passenger/`)
 
-- **Station Owner:** `P5` (`P5_Cici`)
-- **Branch Pattern:** `feat/p5-<module>`
+- **Station Owner:** `P6` (`P6_Maria`) — pairs with `P5` (`P5_Cici`), who owns `backend/public_api/` (`:8002`)
+- **Branch Pattern:** `feat/p6-<module>`
 - **Target API:** Zone 2 Public API (`backend/public_api`, default `http://127.0.0.1:8002`, spec in [`contracts/public_api.yaml`](../../contracts/public_api.yaml))
 - **Zone Isolation Rule:** This app MUST communicate ONLY with `public_api` (`:8002`) — ZERO calls, tokens, or links to `internal_api` (`:8001`).
 
