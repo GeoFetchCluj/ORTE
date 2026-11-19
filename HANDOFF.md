@@ -71,6 +71,9 @@
 - **Immediate Next Step:** <Exact next task or PR review>
 - **Who Should Do It:** `P<X> (<Owner_Name>)`
 
+### Needs Human Attention
+- <Any blocker, PR review/merge, credential/auth, manual download, or decision needing human input — or `None`>
+
 ### Next 3 Concrete Steps
 1. ...
 2. ...
