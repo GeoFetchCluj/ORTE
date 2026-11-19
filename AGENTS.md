@@ -147,3 +147,19 @@ Before finishing ANY task or ending a session, execute every step in order:
    - **Who should do it** (explicit station ID + owner name: `P1 (P1_Vlad)`, `P2 (P2_David)`, `P3 (P3_Radu)`, `P4 (P4_Gurita)`, or `P5 (P5_Cici)` — including whether `P1` needs to review/merge your PR first to unblock downstream stations).
    - **Anything requiring human/team attention** (e.g., PR review/merge, manual dataset download such as USGS/AIM Space/CFR XML, `.env` secrets or `gh`/Infofer authorization, contract change sign-off, scientific/legal verification, or blockers — write `None` explicitly if no human action is needed).
 7. **Shift-Change Rule (80–90% Context or Quota):** When your context window or subscription quota reaches **80–90%**, **STOP CODING IMMEDIATELY**, fill out `HANDOFF.md` with exact file paths, line states, failing tests, and next 3 concrete steps (naming the next owner), commit, push, and update your PR so the next agent continues with zero lost momentum.
+
+---
+
+## 6. P1 `"review"` Command Protocol (Automated PR Audit & Merge)
+
+When the user types **`review`** to `P1` (`P1_Vlad`), `P1` MUST execute this full automated integration loop:
+
+1. **Fetch Open PRs:** Run `gh pr list --state open --json number,title,headRefName,author,mergeable,statusCheckRollup,files`.
+2. **Audit Each PR Against Repo Law:**
+   - **CI & Tests:** Confirm all GitHub Actions checks pass (`gh pr checks <num>`) and `uv run ruff check .` + `uv run pytest -v` pass cleanly (no weakened validators or skipped leak-guards).
+   - **Station Lane Boundary:** Confirm the PR touches ONLY files owned by its station (plus `PLAN.md` / `DECISIONS.md` / `HANDOFF.md`), unless `P1` explicitly approved a contract change with matching fixtures + tests.
+   - **8 Guardrails Check:** Verify zero AIM Space leaks, zero fake 30 m L9 claims, `<50%` gray coverage rule intact, 3-way provenance intact, zero PII/Zone 2->1 leaks, and valid OpenAPI/Pydantic contracts.
+   - **Mergeability:** Confirm `mergeable == MERGEABLE` with no unresolved conflicts.
+3. **Auto-Merge Passing PRs:** For every PR that passes all checks, guardrails, and is mergeable, approve/comment a brief audit summary and merge immediately via `gh pr merge <num> --squash`. Pull `main` locally (`git checkout main && git pull`), verify `./tests/smoke_test.sh`, and refresh `PLAN.md` (`## Current State`) if needed.
+4. **Block & Report Failing PRs:** For any PR with failing tests, merge conflicts, or guardrail/lane violations, do **NOT** merge — post a concrete review comment (`gh pr comment <num> --body "..."`) listing the exact failing test or guardrail and the station owner required to fix it.
+5. **Final Report:** End with a summary table of merged vs. blocked PRs, plus mandatory **`Next Step & Owner`** and **`Needs Human Attention`** sections.
