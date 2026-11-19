@@ -1,0 +1,167 @@
+openapi: 3.1.0
+info:
+  title: ORTE Internal Platform API (Zone 1 — Authorized Staff Only)
+  version: 0.1.0
+  description: >
+    Zone 1 Internal API for Romanian Railway Thermal & Multi-Hazard Resilience
+    (ROSPIN Satellite Data Processing Masterclass 2026). Strictly isolated from
+    Zone 2 Public Passenger API; accepts anonymized AggregatedTrainTelemetry over
+    a single service-authenticated one-way bridge.
+servers:
+  - url: http://127.0.0.1:8001
+    description: Local development (Internal Zone 1)
+components:
+  securitySchemes:
+    StaffBearerJWT:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Server-side RBAC JWT carrying role (viewer | analyst | admin)
+    BridgeServiceToken:
+      type: apiKey
+      in: header
+      name: X-Bridge-Service-Token
+      description: Service token authenticating the one-way Zone 2 -> Zone 1 telemetry bridge
+paths:
+  /health:
+    get:
+      summary: Service health & zone isolation check
+      responses:
+        "200":
+          description: Healthy internal service status
+  /api/internal/rail-segments:
+    get:
+      summary: List Corridor M300 ~1 km station-bounded railway segments
+      security:
+        - StaffBearerJWT: []
+      parameters:
+        - name: corridor_id
+          in: query
+          schema:
+            type: string
+            default: M300
+      responses:
+        "200":
+          description: List of RailSegment records (OBSERVED)
+        "401":
+          description: Missing or invalid authentication token
+  /api/internal/heatmap:
+    get:
+      summary: Retrieve national Sentinel-3 backdrop & Corridor M300 Landsat 9 thermal observations
+      security:
+        - StaffBearerJWT: []
+      parameters:
+        - name: scene_id
+          in: query
+          schema:
+            type: string
+        - name: pass_type
+          in: query
+          schema:
+            type: string
+            enum: [DAY, NIGHT]
+            default: DAY
+      responses:
+        "200":
+          description: List of SegmentThermalObservation records (OBSERVED LST + MODELED railtemp)
+        "401":
+          description: Unauthorized
+  /api/internal/ground-motion:
+    get:
+      summary: Retrieve Copernicus EGMS InSAR ground-motion observations (mm/yr)
+      security:
+        - StaffBearerJWT: []
+      parameters:
+        - name: corridor_id
+          in: query
+          schema:
+            type: string
+            default: M300
+      responses:
+        "200":
+          description: Independent HazardObservation records for EGMS_GROUND_MOTION
+        "401":
+          description: Unauthorized
+  /api/internal/segments/{segment_id}/risk:
+    get:
+      summary: Retrieve independent multi-hazard detail (never averaged into one black-box scalar)
+      security:
+        - StaffBearerJWT: []
+      parameters:
+        - name: segment_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Separate thermal observation + list of independent HazardObservation items
+        "401":
+          description: Unauthorized
+        "404":
+          description: Segment not found
+  /api/internal/trains/{train_number}:
+    get:
+      summary: Retrieve official CFR XML schedule (IRN 473) + latest anonymized telemetry
+      security:
+        - StaffBearerJWT: []
+      parameters:
+        - name: train_number
+          in: path
+          required: true
+          schema:
+            type: string
+            example: "IRN 473"
+      responses:
+        "200":
+          description: TrainSchedule (OBSERVED) + optional latest AggregatedTrainTelemetry
+        "401":
+          description: Unauthorized
+        "404":
+          description: Train not found
+  /api/internal/simulations/what-if:
+    post:
+      summary: Run manual hypothetical speed cap travel-time delta simulation (analyst | admin)
+      security:
+        - StaffBearerJWT: []
+      responses:
+        "200":
+          description: WhatIfResult (provenance = HYPOTHETICAL)
+        "401":
+          description: Unauthorized
+        "403":
+          description: Insufficient role (requires analyst or admin)
+  /api/internal/simulations/des:
+    post:
+      summary: Run schematic 3-station / 1-loop / 2-train single-track DES simulation (analyst | admin)
+      security:
+        - StaffBearerJWT: []
+      responses:
+        "200":
+          description: DesSimulationResult (provenance = HYPOTHETICAL)
+        "401":
+          description: Unauthorized
+        "403":
+          description: Insufficient role (requires analyst or admin)
+  /api/internal/scoreboard:
+    get:
+      summary: Retrieve deterministic Jury Scoreboard metrics
+      security:
+        - StaffBearerJWT: []
+      responses:
+        "200":
+          description: JuryScoreboardMetrics payload
+        "401":
+          description: Unauthorized
+  /api/internal/telemetry/aggregate:
+    post:
+      summary: One-way service-authenticated bridge receiving anonymized AggregatedTrainTelemetry from Zone 2
+      security:
+        - BridgeServiceToken: []
+      responses:
+        "202":
+          description: Anonymized telemetry accepted (strictly schema-validated, extra="forbid")
+        "401":
+          description: Invalid or missing bridge service token
+        "422":
+          description: Schema violation (e.g., forbidden raw PII field)

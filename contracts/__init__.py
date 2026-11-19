@@ -1,0 +1,41 @@
+"""Frozen Pydantic v2 data contracts for GeoFetchCluj/ORTE (ROSPIN 2026)."""
+
+from contracts.schemas import (
+    AggregatedTrainTelemetry,
+    DesSimulationRequest,
+    DesSimulationResult,
+    DesTrainOutcome,
+    HazardObservation,
+    InfoferTrainSnapshot,
+    JuryScoreboardMetrics,
+    ProvenanceTag,
+    RailSegment,
+    SegmentThermalObservation,
+    TrainSchedule,
+    TrainScheduleStop,
+    TrainTripKey,
+    UserRole,
+    WhatIfRequest,
+    WhatIfResult,
+    WhatIfSegmentRestriction,
+)
+
+__all__ = [
+    "AggregatedTrainTelemetry",
+    "DesSimulationRequest",
+    "DesSimulationResult",
+    "DesTrainOutcome",
+    "HazardObservation",
+    "InfoferTrainSnapshot",
+    "JuryScoreboardMetrics",
+    "ProvenanceTag",
+    "RailSegment",
+    "SegmentThermalObservation",
+    "TrainSchedule",
+    "TrainScheduleStop",
+    "TrainTripKey",
+    "UserRole",
+    "WhatIfRequest",
+    "WhatIfResult",
+    "WhatIfSegmentRestriction",
+]

@@ -1,0 +1,44 @@
+[
+  {
+    "segment_id": "M300_SEG_001",
+    "corridor_id": "M300",
+    "from_station": "Brazi",
+    "to_station": "Crivina",
+    "geom_dist_start_m": 0.0,
+    "geom_dist_end_m": 1000.0,
+    "official_cfr_km": "km 49+200 – 50+200 (DEMO_FIXTURE)",
+    "crs": "EPSG:3844",
+    "center_lat": 44.8425,
+    "center_lon": 26.0165,
+    "line_speed_baseline_kmh": 100.0,
+    "provenance": "OBSERVED"
+  },
+  {
+    "segment_id": "M300_SEG_002",
+    "corridor_id": "M300",
+    "from_station": "Brazi",
+    "to_station": "Crivina",
+    "geom_dist_start_m": 1000.0,
+    "geom_dist_end_m": 2000.0,
+    "official_cfr_km": "km 48+200 – 49+200 (DEMO_FIXTURE)",
+    "crs": "EPSG:3844",
+    "center_lat": 44.8342,
+    "center_lon": 26.0138,
+    "line_speed_baseline_kmh": 100.0,
+    "provenance": "OBSERVED"
+  },
+  {
+    "segment_id": "M300_SEG_003",
+    "corridor_id": "M300",
+    "from_station": "Periș",
+    "to_station": "Buftea",
+    "geom_dist_start_m": 2000.0,
+    "geom_dist_end_m": 3000.0,
+    "official_cfr_km": "km 20+500 – 21+500 (DEMO_FIXTURE)",
+    "crs": "EPSG:3844",
+    "center_lat": 44.5735,
+    "center_lon": 25.9512,
+    "line_speed_baseline_kmh": 100.0,
+    "provenance": "OBSERVED"
+  }
+]

@@ -1,0 +1,73 @@
+openapi: 3.1.0
+info:
+  title: ORTE Public Passenger PWA API (Zone 2 — Isolated Public Zone)
+  version: 0.1.0
+  description: >
+    Zone 2 Public Passenger API for schedule-first lookup, authorized server-side
+    Infofer snapshots, voluntary in-memory foreground GPS crowdsourcing (60s window,
+    120s expiry, ZERO PII storage/logging), and Synthetic Demo Replay.
+    Has ZERO database access or imports from Zone 1 Internal API.
+servers:
+  - url: http://127.0.0.1:8002
+    description: Local development (Public Zone 2)
+paths:
+  /health:
+    get:
+      summary: Service health & Zone 2 isolation check
+      responses:
+        "200":
+          description: Healthy public service status
+  /api/public/trains:
+    get:
+      summary: List available trains from official data.gov.ro CFR XML schedule (OGL-ROU-1.0)
+      responses:
+        "200":
+          description: List of train summaries (anchored on IRN 473)
+  /api/public/trains/{train_number}:
+    get:
+      summary: Schedule-first train lookup (works with 0 GPS contributors)
+      parameters:
+        - name: train_number
+          in: path
+          required: true
+          schema:
+            type: string
+            example: "IRN 473"
+      responses:
+        "200":
+          description: TrainSchedule (OBSERVED, OGL-ROU-1.0)
+        "404":
+          description: Train not found
+  /api/public/trains/{train_number}/position:
+    get:
+      summary: Best available anonymized train position (GPS_AGGREGATED -> INFOFER -> SCHEDULE fallback)
+      parameters:
+        - name: train_number
+          in: path
+          required: true
+          schema:
+            type: string
+            example: "IRN 473"
+      responses:
+        "200":
+          description: AggregatedTrainTelemetry payload with source_type, observation_age_sec & confidence_class
+        "404":
+          description: Train not found
+  /api/passenger/location-session:
+    post:
+      summary: Start or stop an ephemeral foreground GPS crowdsourcing session (after explicit GDPR consent)
+      responses:
+        "200":
+          description: Ephemeral in-memory session acknowledgement (never persisted to disk)
+  /api/passenger/observations:
+    post:
+      summary: Submit ephemeral foreground GPS observation (aggregated strictly in memory; 60s window, 120s expiry)
+      responses:
+        "202":
+          description: Observation processed in memory; never logged or persisted to disk
+  /api/passenger/demo-replay:
+    post:
+      summary: Trigger deterministic Synthetic Demo Replay sequence (source_type = DEMO_REPLAY, provenance = HYPOTHETICAL)
+      responses:
+        "200":
+          description: AggregatedTrainTelemetry snapshot for Demo Day replay

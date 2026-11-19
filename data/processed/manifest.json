@@ -1,0 +1,62 @@
+{
+  "schema_version": "1.0.0",
+  "project": "GeoFetchCluj/ORTE",
+  "event": "ROSPIN Satellite Data Processing Masterclass 2026",
+  "status": "DEMO_FIXTURE_ONLY",
+  "generated_at_utc": "2026-11-19T22:00:00Z",
+  "corridor": "M300 (Brașov - Predeal - Ploiești - Brazi - Buftea - București Nord)",
+  "anchor_train": "IRN 473",
+  "offline_demo_ready": true,
+  "aim_space_included": false,
+  "artifacts": [
+    {
+      "artifact_id": "segments_m300_demo",
+      "path": "contracts/fixtures/segments_demo.json",
+      "status": "DEMO_FIXTURE_ONLY",
+      "crs": "EPSG:3844",
+      "source": "OpenStreetMap (placeholder fixture pending P2 ETL)",
+      "license": "ODbL-1.0",
+      "provenance": "OBSERVED"
+    },
+    {
+      "artifact_id": "thermal_obs_m300_demo",
+      "path": "contracts/fixtures/thermal_obs_demo.json",
+      "status": "DEMO_FIXTURE_ONLY",
+      "sensor": "LANDSAT9_TIRS2",
+      "native_resolution_m": 100,
+      "delivered_grid_m": 30,
+      "scene_id": "DEMO_FIXTURE_LC09_L2SP_183029_20250724_02_T1",
+      "source": "USGS Landsat 9 C2 L2SP (placeholder fixture pending P2 ETL)",
+      "license": "USGS Public Domain",
+      "provenance": "OBSERVED"
+    },
+    {
+      "artifact_id": "hazards_m300_demo",
+      "path": "contracts/fixtures/hazards_demo.json",
+      "status": "DEMO_FIXTURE_ONLY",
+      "sources": [
+        "Copernicus EGMS InSAR (CC BY 4.0)",
+        "ECMWF ERA5-Land / Open-Meteo (CC BY 4.0)",
+        "EMSC-CSEM FDSN (CC BY 4.0)"
+      ],
+      "provenance": "OBSERVED"
+    },
+    {
+      "artifact_id": "irn473_schedule_demo",
+      "path": "contracts/fixtures/irn473_schedule_demo.json",
+      "status": "DEMO_FIXTURE_ONLY",
+      "schedule_edition": "2025-2026_OGL_20251208",
+      "source": "data.gov.ro CFR Călători XML 2025-2026 (placeholder fixture pending P3 ETL)",
+      "license": "OGL-ROU-1.0",
+      "provenance": "OBSERVED"
+    },
+    {
+      "artifact_id": "telemetry_demo",
+      "path": "contracts/fixtures/telemetry_demo.json",
+      "status": "DEMO_FIXTURE_ONLY",
+      "source": "Synthetic Demo Replay fixture",
+      "license": "Internal Project Fixture",
+      "provenance": "HYPOTHETICAL"
+    }
+  ]
+}

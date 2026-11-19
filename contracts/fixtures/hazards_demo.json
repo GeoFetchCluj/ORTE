@@ -1,0 +1,35 @@
+[
+  {
+    "segment_id": "M300_SEG_001",
+    "hazard_type": "EGMS_GROUND_MOTION",
+    "value": -8.4,
+    "unit": "mm/yr",
+    "acq_time_utc": "2025-05-28T00:00:00Z",
+    "source": "Copernicus EGMS InSAR (DEMO_FIXTURE — Predeal–Timișu de Sus context)",
+    "confidence": "MEDIUM",
+    "provenance": "OBSERVED",
+    "notes": "DEMO_FIXTURE: Independent vertical velocity; never averaged with thermal LST and never claimed as retrospective landslide prediction."
+  },
+  {
+    "segment_id": "M300_SEG_002",
+    "hazard_type": "PRECIPITATION",
+    "value": 34.6,
+    "unit": "mm",
+    "acq_time_utc": "2025-05-27T18:00:00Z",
+    "source": "ECMWF ERA5-Land / Open-Meteo (DEMO_FIXTURE)",
+    "confidence": "HIGH",
+    "provenance": "MODELED",
+    "notes": "DEMO_FIXTURE: 24-hour accumulated corridor precipitation."
+  },
+  {
+    "segment_id": "M300_SEG_003",
+    "hazard_type": "SEISMIC_EMSC",
+    "value": 3.8,
+    "unit": "M_L",
+    "acq_time_utc": "2025-07-19T14:22:10Z",
+    "source": "EMSC-CSEM FDSN (DEMO_FIXTURE — Vrancea seismic zone)",
+    "confidence": "HIGH",
+    "provenance": "OBSERVED",
+    "notes": "DEMO_FIXTURE: Local magnitude event logged independently for post-event corridor inspection screening."
+  }
+]

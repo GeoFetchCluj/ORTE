@@ -1,0 +1,42 @@
+{
+  "schema_version": "1.0.0",
+  "status": "DEMO_FIXTURE_ONLY",
+  "generated_at_utc": "2026-11-19T22:00:00Z",
+  "corridor": "M300 (Brașov - Predeal - Ploiești - Brazi - Buftea - București Nord)",
+  "anchor_train": "IRN 473",
+  "aim_space_included": false,
+  "fixtures": [
+    {
+      "name": "segments_demo.json",
+      "model": "RailSegment",
+      "record_count": 3,
+      "license": "ODbL-1.0 (placeholder fixture)"
+    },
+    {
+      "name": "thermal_obs_demo.json",
+      "model": "SegmentThermalObservation",
+      "record_count": 3,
+      "notes": "Includes 1 valid clear segment (88.5%), 1 neighbor sharing the same 100m native pixel, and 1 cloud-occluded segment (32.0%, lst_median_c=null)",
+      "license": "USGS Public Domain (placeholder fixture)"
+    },
+    {
+      "name": "hazards_demo.json",
+      "model": "HazardObservation",
+      "record_count": 3,
+      "notes": "Independent EGMS InSAR (mm/yr), ERA5 precipitation (mm), and EMSC seismic (M_L) records",
+      "license": "CC BY 4.0 (placeholder fixture)"
+    },
+    {
+      "name": "irn473_schedule_demo.json",
+      "model": "TrainSchedule",
+      "schedule_edition": "2025-2026_OGL_20251208",
+      "license": "OGL-ROU-1.0 (placeholder fixture)"
+    },
+    {
+      "name": "telemetry_demo.json",
+      "model": "AggregatedTrainTelemetry",
+      "source_type": "DEMO_REPLAY",
+      "provenance": "HYPOTHETICAL"
+    }
+  ]
+}

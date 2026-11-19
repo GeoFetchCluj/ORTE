@@ -1,0 +1,36 @@
+name: CI — Contracts, Lint & AIM Space Leak-Guard
+
+on:
+  push:
+    branches: ["main", "feat/**"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  verify:
+    name: Lint, Contract Tests & Leak-Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python & sync dependencies
+        run: uv sync --frozen
+
+      - name: Ruff lint check
+        run: uv run ruff check .
+
+      - name: Verify AIM Space Educational Firewall (tracked files)
+        run: |
+          if git ls-files data/aim_space_private/ | grep -v '^data/aim_space_private/\.gitkeep$'; then
+            echo "ERROR: Restricted AIM Space file tracked in Git!"
+            exit 1
+          fi
+
+      - name: Run pytest suite (contracts, guards & acceptance checks)
+        run: uv run pytest -v

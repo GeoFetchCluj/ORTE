@@ -1,0 +1,321 @@
+"""Frozen Pydantic v2 domain schemas & scientific/privacy guardrails.
+
+All 5 stations (P1-P5) build against these canonical models.
+NEVER modify this file without P1 review AND updating contracts/fixtures/ + tests
+in the exact same commit.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+ProvenanceTag = Literal["OBSERVED", "MODELED", "HYPOTHETICAL"]
+UserRole = Literal["viewer", "analyst", "admin"]
+
+STANDARD_WHAT_IF_DISCLAIMER = (
+    "HYPOTHETICAL SCENARIO ONLY — NOT AN AUTOMATED OPERATIONAL SAFETY ORDER. "
+    "Supports inspection prioritization and delay sensitivity analysis. "
+    "CFR's >=50°C heat measure is not an absolute buckling boundary "
+    "(AGIFER Sîrca–Podu Iloaiei June 29, 2022 buckled at 46°C after track works); "
+    "automated operational speed restrictions require EU Reg. 402/2013 safety assessment."
+)
+
+
+class TrainTripKey(BaseModel):
+    """Canonical composite identifier for a scheduled Romanian railway service."""
+
+    operator: str = Field(..., min_length=1, description="Rail operator (e.g., CFR Călători)")
+    train_number: str = Field(..., min_length=1, description="Train designation (e.g., IRN 473)")
+    service_date: date = Field(
+        ..., description="Train circulation date (kept separate from EO date)"
+    )
+    direction: Literal["UP", "DOWN"] = Field(..., description="Corridor travel direction")
+    schedule_edition: str = Field(
+        ...,
+        min_length=1,
+        description="Official schedule edition tag (e.g., 2025-2026_OGL_20251208)",
+    )
+
+
+class RailSegment(BaseModel):
+    """~1 km station-bounded railway corridor segment on Corridor M300."""
+
+    segment_id: str = Field(..., min_length=1)
+    corridor_id: str = Field(..., min_length=1, description="e.g., M300")
+    from_station: str = Field(..., min_length=1)
+    to_station: str = Field(..., min_length=1)
+    geom_dist_start_m: float = Field(..., ge=0.0, description="OSM geometric chainage start (m)")
+    geom_dist_end_m: float = Field(..., gt=0.0, description="OSM geometric chainage end (m)")
+    official_cfr_km: str | None = Field(
+        default=None,
+        description="Official CFR kilometrage kept separate from OSM geometric distance",
+    )
+    crs: str = Field(default="EPSG:3844", description="Projected metric CRS used for segmentation")
+    center_lat: float = Field(..., ge=-90.0, le=90.0)
+    center_lon: float = Field(..., ge=-180.0, le=180.0)
+    line_speed_baseline_kmh: float = Field(default=100.0, gt=0.0, le=200.0)
+    provenance: Literal["OBSERVED"] = "OBSERVED"
+
+    @model_validator(mode="after")
+    def _validate_distance_order(self) -> RailSegment:
+        if self.geom_dist_end_m <= self.geom_dist_start_m:
+            raise ValueError("geom_dist_end_m must be strictly greater than geom_dist_start_m")
+        return self
+
+
+class TrainScheduleStop(BaseModel):
+    """Single station stop in an official CFR Călători XML timetable."""
+
+    station_name: str = Field(..., min_length=1)
+    arrival_local: str | None = Field(
+        default=None, description="HH:MM local time or None at origin"
+    )
+    departure_local: str | None = Field(
+        default=None, description="HH:MM local time or None at destination"
+    )
+    official_cfr_km: float | None = Field(default=None, ge=0.0)
+    segment_id: str | None = Field(default=None)
+
+
+class TrainSchedule(BaseModel):
+    """Official schedule-first timetable record parsed from data.gov.ro CFR XML."""
+
+    trip_key: TrainTripKey
+    corridor_id: str = Field(..., min_length=1)
+    origin: str = Field(..., min_length=1)
+    destination: str = Field(..., min_length=1)
+    source_license: str = Field(default="OGL-ROU-1.0")
+    provenance: Literal["OBSERVED"] = "OBSERVED"
+    stops: list[TrainScheduleStop] = Field(..., min_length=2)
+
+
+class SegmentThermalObservation(BaseModel):
+    """Combined OBSERVED satellite LST and MODELED railtemp thermal physics for a segment.
+
+    Scientific Guardrails Enforced:
+    - If valid_coverage_pct < 50.0, lst_median_c and lst_anomaly_c MUST be None (renders GRAY).
+    - If source_sensor == "LANDSAT9_TIRS2", native_resolution_m MUST be 100 (never 30).
+    - Satellite LST is NEVER labeled as measured steel rail temperature (0.14% pixel fill).
+    """
+
+    # Spatial identifiers
+    segment_id: str = Field(..., min_length=1)
+    corridor_id: str = Field(..., min_length=1)
+    geom_dist_start_m: float = Field(..., ge=0.0)
+    geom_dist_end_m: float = Field(..., gt=0.0)
+    official_cfr_km: str | None = Field(default=None)
+
+    # Observed satellite thermal properties
+    scene_id: str = Field(..., min_length=1)
+    source_sensor: Literal["LANDSAT9_TIRS2", "SENTINEL3_SLSTR", "ECOSTRESS"]
+    native_resolution_m: int = Field(..., gt=0)
+    pass_type: Literal["DAY", "NIGHT"]
+    acq_time_utc: datetime
+    valid_coverage_pct: float = Field(..., ge=0.0, le=100.0)
+    lst_median_c: float | None = Field(default=None)
+    lst_anomaly_c: float | None = Field(default=None)
+    native_pixel_count: int = Field(..., ge=0)
+    shared_pixel_group: str = Field(
+        ...,
+        min_length=1,
+        description="Identifier flagging adjacent segments sharing the same native thermal pixel",
+    )
+
+    # Modeled rail physics (Piloto et al. railtemp + idealized axial stress)
+    meteo_source: str = Field(..., min_length=1)
+    meteo_issue_time_utc: datetime
+    air_temp_c: float
+    solar_rad_wm2: float = Field(..., ge=0.0)
+    wind_speed_ms: float = Field(..., ge=0.0)
+    t_rail_est_sun_c: float
+    t_rail_est_shade_c: float
+    t_neutral_assumed_c: float = Field(default=25.0)
+    ideal_thermal_stress_mpa: float
+
+    # Explicit three-way provenance separation
+    provenance_obs: Literal["OBSERVED"] = "OBSERVED"
+    provenance_model: Literal["MODELED"] = "MODELED"
+
+    @model_validator(mode="after")
+    def _enforce_scientific_guardrails(self) -> SegmentThermalObservation:
+        if self.geom_dist_end_m <= self.geom_dist_start_m:
+            raise ValueError("geom_dist_end_m must be strictly greater than geom_dist_start_m")
+
+        if self.valid_coverage_pct < 50.0 and (
+            self.lst_median_c is not None or self.lst_anomaly_c is not None
+        ):
+            raise ValueError(
+                "Scientific guardrail violation: when valid_coverage_pct < 50.0, "
+                "both lst_median_c and lst_anomaly_c MUST be None "
+                "(render GRAY / Insufficient Data)."
+            )
+
+        if self.source_sensor == "LANDSAT9_TIRS2" and self.native_resolution_m != 100:
+            raise ValueError(
+                "Scientific guardrail violation: LANDSAT9_TIRS2 native thermal resolution "
+                "MUST be reported as 100 m (never 30 m)."
+            )
+
+        return self
+
+
+class HazardObservation(BaseModel):
+    """Independent physical hazard observation (NEVER averaged into a black-box scalar)."""
+
+    segment_id: str = Field(..., min_length=1)
+    hazard_type: Literal[
+        "EGMS_GROUND_MOTION",
+        "PRECIPITATION",
+        "FROST_SNOW",
+        "SEISMIC_EMSC",
+        "VEGETATION_NDVI",
+    ]
+    value: float
+    unit: str = Field(..., min_length=1, description="Physical unit: mm/yr, mm, M_L, NDVI, etc.")
+    acq_time_utc: datetime
+    source: str = Field(..., min_length=1)
+    confidence: Literal["HIGH", "MEDIUM", "LOW", "INSUFFICIENT"]
+    provenance: Literal["OBSERVED", "MODELED"]
+    notes: str | None = Field(default=None)
+
+
+class InfoferTrainSnapshot(BaseModel):
+    """Server-side authorized Infofer polling snapshot (cached to Parquet for offline Demo Day)."""
+
+    trip_key: TrainTripKey
+    source_type: Literal["INFOFER_OPERATOR_GPS", "INFOFER_IRIS_APPROX"]
+    last_station: str = Field(..., min_length=1)
+    delay_min: int
+    fetched_at_utc: datetime
+    is_cached_fallback: bool = Field(default=False)
+    provenance: Literal["OBSERVED"] = "OBSERVED"
+
+
+class AggregatedTrainTelemetry(BaseModel):
+    """Anonymized, GDPR-compliant train telemetry crossing the Zone 2 -> Zone 1 bridge.
+
+    `extra="forbid"` strictly rejects raw PII fields such as user_id, device_id,
+    session_id, raw_lat, raw_lon, or contributor_count.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    trip_key: TrainTripKey
+    segment_id: str = Field(..., min_length=1)
+    progress_m: float = Field(..., ge=0.0)
+    window_start_utc: datetime
+    window_end_utc: datetime
+    observation_age_sec: int = Field(..., ge=0)
+    source_type: Literal[
+        "SCHEDULE",
+        "INFOFER_OPERATOR_GPS",
+        "INFOFER_IRIS_APPROX",
+        "GPS_AGGREGATED",
+        "DEMO_REPLAY",
+    ]
+    confidence_class: Literal["NONE", "LOW_SINGLE", "DISCORDANT", "HIGH_CONCORDANT"]
+    provenance: ProvenanceTag
+
+    @model_validator(mode="after")
+    def _validate_window(self) -> AggregatedTrainTelemetry:
+        if self.window_end_utc < self.window_start_utc:
+            raise ValueError("window_end_utc cannot precede window_start_utc")
+        return self
+
+
+class WhatIfSegmentRestriction(BaseModel):
+    """Single hypothetical speed cap applied to a corridor segment."""
+
+    segment_id: str = Field(..., min_length=1)
+    length_km: float = Field(..., gt=0.0)
+    baseline_speed_kmh: float = Field(..., gt=0.0, le=200.0)
+    capped_speed_kmh: float = Field(..., gt=0.0, le=200.0)
+
+    @model_validator(mode="after")
+    def _validate_cap(self) -> WhatIfSegmentRestriction:
+        if self.capped_speed_kmh > self.baseline_speed_kmh:
+            raise ValueError("capped_speed_kmh cannot exceed baseline_speed_kmh")
+        return self
+
+
+class WhatIfRequest(BaseModel):
+    """Request for manual hypothetical What-If speed cap travel-time simulation."""
+
+    train_number: str = Field(..., min_length=1)
+    restrictions: list[WhatIfSegmentRestriction] = Field(..., min_length=1)
+
+
+class WhatIfResult(BaseModel):
+    """Result of manual What-If speed cap scenario (strictly labeled HYPOTHETICAL)."""
+
+    train_number: str = Field(..., min_length=1)
+    total_restricted_km: float = Field(..., ge=0.0)
+    baseline_travel_min: float = Field(..., ge=0.0)
+    scenario_travel_min: float = Field(..., ge=0.0)
+    added_delay_min: float = Field(..., ge=0.0)
+    provenance: Literal["HYPOTHETICAL"] = "HYPOTHETICAL"
+    disclaimer: str = Field(default=STANDARD_WHAT_IF_DISCLAIMER)
+
+
+class DesSimulationRequest(BaseModel):
+    """Parameters for schematic 3-station / 1-crossing-loop / 2-opposing-train single-track DES."""
+
+    train_a_id: str = Field(default="IRN 473")
+    train_b_id: str = Field(default="R 3002")
+    section_length_km: float = Field(default=10.0, gt=0.0)
+    baseline_speed_kmh: float = Field(default=100.0, gt=0.0, le=200.0)
+    train_a_capped_speed_kmh: float = Field(default=60.0, gt=0.0, le=200.0)
+    train_a_initial_delay_min: float = Field(default=0.0, ge=0.0)
+    train_b_scheduled_departure_offset_min: float = Field(default=6.0, ge=0.0)
+    crossing_clearance_min: float = Field(default=2.0, ge=0.0)
+
+
+class DesTrainOutcome(BaseModel):
+    """Simulated arrival and waiting delay for one train in the schematic single-track DES."""
+
+    train_id: str = Field(..., min_length=1)
+    scheduled_arrival_min: float = Field(..., ge=0.0)
+    simulated_arrival_min: float = Field(..., ge=0.0)
+    crossing_wait_min: float = Field(..., ge=0.0)
+    total_delay_min: float = Field(..., ge=0.0)
+
+
+class DesSimulationResult(BaseModel):
+    """Output of the didactic single-track Discrete Event Simulator."""
+
+    topology_label: Literal["SCHEMATIC_SINGLE_TRACK_3STATIONS"] = "SCHEMATIC_SINGLE_TRACK_3STATIONS"
+    conflicts_detected: int = Field(..., ge=0)
+    secondary_delay_min: float = Field(..., ge=0.0)
+    trains: list[DesTrainOutcome] = Field(..., min_length=2)
+    provenance: Literal["HYPOTHETICAL"] = "HYPOTHETICAL"
+    disclaimer: str = Field(
+        default=(
+            "DIDACTIC SCHEMATIC MODEL (3 stations / 1 crossing loop / 2 opposing trains) "
+            "illustrating single-track delay propagation (DRR 2026: 7,600 of 10,615 km single "
+            "track). Not an operational dispatching engine."
+        )
+    )
+
+
+class JuryScoreboardMetrics(BaseModel):
+    """Deterministic Jury Scoreboard KPIs computed from committed data/processed/ artifacts."""
+
+    generated_at_utc: datetime
+    corridor_id: str = Field(default="M300")
+    corridor_km_processed: float = Field(..., ge=0.0)
+    valid_segments_clear_pct: float = Field(..., ge=0.0, le=100.0)
+    valid_segments_cloudy_pct: float = Field(..., ge=0.0, le=100.0)
+    obs_age_hours_p50: float = Field(..., ge=0.0)
+    obs_age_hours_p95: float = Field(..., ge=0.0)
+    shared_pixel_segments_count: int = Field(..., ge=0)
+    buffer_sensitivity_100m_vs_250m_delta_c: float = Field(..., ge=0.0)
+    simulated_delay_minutes_total: float = Field(..., ge=0.0)
+    des_conflicts_count: int = Field(..., ge=0)
+    gps_synthetic_coverage_pct: float = Field(..., ge=0.0, le=100.0)
+    gps_volunteer_coverage_pct: float = Field(..., ge=0.0, le=100.0)
+    pwa_battery_drain_pct_per_hr: float | None = Field(default=None, ge=0.0)
+    offline_reproducible: bool = Field(default=True)
+    aim_space_committed_files: int = Field(default=0, ge=0, le=0)

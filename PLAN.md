@@ -1,0 +1,82 @@
+# PLAN.md — Execution Plan & Station Task Tracker
+
+## Current State
+
+- **Date:** 2026-11-19
+- **Milestone:** **Gate 0 — Repository Bootstrap Complete** (`GeoFetchCluj/ORTE`)
+- **Next Gate:** **Gate 1 (Target: 2026-11-20)** — Render at least 1 real `Brazi–Buftea` segment on MapLibre with Landsat 9 LST, UTC acquisition timestamp, scene ID, valid coverage %, and linked `IRN 473` schedule.
+- **Demo Day:** 2026-12-12 (Submission: 2026-12-11 | Feature Freeze / Gate 4: 2026-12-07)
+- **Active Blockers:** None. All 5 stations (`P1`–`P5`) are unblocked against frozen contracts (`contracts/schemas.py`) and deterministic fixtures (`contracts/fixtures/`).
+
+> ### Day-10 Stop-Loss Rule (2026-11-29 Checkpoint)
+> If by **Day 10 (November 29, 2026)** the core M300 thermal map + ~1 km `Brazi–Buftea` segments + `railtemp` + `IRN 473` lookup are NOT working end-to-end with real processed Parquet artifacts, **immediately freeze all secondary features** (VHR swipe extras, secondary hazard layers, polish animations) and rally all stations around locking Gates 1–4 for the thermal + What-If + PWA core.
+
+---
+
+## Gate 0 — Day-0 Bootstrap (2026-11-19)
+
+- [x] `[P1]` Initialize `GeoFetchCluj/ORTE` monorepo, `.gitignore`, `.env.example`, `pyproject.toml`, `uv.lock`, and GitHub Actions CI + AIM Space leak-guard.
+- [x] `[P1]` Write full governance suite (`README.md`, `AGENTS.md` + `CLAUDE.md`/`GEMINI.md` symlinks, `WORKFLOW.md`, `DECISIONS.md`, `PLAN.md`, `TEAM_PLAN.md`, `HANDOFF.md`).
+- [x] `[P1]` Freeze `contracts/schemas.py`, `contracts/internal_api.yaml`, `contracts/public_api.yaml`, and `contracts/fixtures/*.json`.
+- [x] `[P1]` Create runnable skeletons for `pipeline/`, `backend/internal_api/`, `backend/simulator/`, `backend/public_api/`, and station frontend specs.
+- [x] `[P1]` Verify Day-0 tests, ruff lint, and AIM Space leak-guard pass 100% green via `./tests/smoke_test.sh`.
+
+---
+
+## Week 1 (Nov 19 – Nov 25, 2026) — Vertical Slice & Gates 1–2
+
+*Goal: Prove the end-to-end M300 Brazi–Buftea thermal + IRN 473 + RBAC + Passenger schedule-first spine.*
+
+### Acceptance Gate 1 (Target: Nov 20)
+- [ ] `[P2]` Extract M300 centerline (`Brașov–Predeal–Ploiești–Brazi–Buftea–București Nord`) from OSM in `pipeline/rail_network.py` and generate ~1 km station-bounded segments in `EPSG:3844` (`data/processed/segments_m300.parquet`).
+- [ ] `[P2]` Download 2 independent USGS EarthExplorer Landsat 9 C2 L2SP scenes over Brazi–Buftea (1 clear summer scene + 1 partially cloud-occluded scene) into `data/raw/`.
+- [ ] `[P2]` Implement `pipeline/eo_open.py`: `QA_PIXEL` nearest-neighbor masking (bits 1, 2, 3, 4, 5, 7), `DN == 0 -> NaN`, `T[°C] = DN * 0.00341802 + 149.0 - 273.15`, `< 50.0%` coverage -> `lst_median_c = None`, `shared_pixel_group` computation, and DAY/NIGHT separation. Pass `test_p2_landsat_scale_and_cloud_mask`.
+- [ ] `[P3]` Download & parse official `data.gov.ro` CFR Călători 2025–2026 XML (`OGL-ROU-1.0`) for `IRN 473` into `data/processed/irn473_schedule.parquet` and expose `GET /api/internal/trains/{train_number}` & `GET /api/internal/rail-segments`.
+- [ ] `[P4]` Bootstrap Vite + React + TypeScript + MapLibre GL JS app in `frontend/internal/` rendering M300 segments from `internal_api` (`:8001`), showing LST, UTC timestamp, scene ID, valid coverage %, and linked `IRN 473` schedule.
+
+### Acceptance Gate 2 (Target: Nov 25)
+- [ ] `[P2]` Implement Piloto et al. `railtemp` full-sun vs. shade rail temperature model and idealized axial thermal stress (`T_n` parameter) in `pipeline/rail_physics.py`; verify equations with Claude Opus 5.5 audit.
+- [ ] `[P2]` Generate national 1 km Sentinel-3 SLSTR L2 LST thermal backdrop (`data/processed/s3_romania_backdrop.parquet`) and update `data/processed/manifest.json`.
+- [ ] `[P3]` Implement server-side JWT RBAC (`viewer` / `analyst` / `admin`) + structured audit log in `backend/internal_api/main.py`; pass `test_p3_internal_rbac_blocks_unauthenticated_and_wrong_role`.
+- [ ] `[P4]` Add GRAY (`Insufficient Data`) styling for `< 50.0%` valid coverage, `shared_pixel_group` callout on adjacent segments, and explicit three-way `OBSERVED` / `MODELED` / `HYPOTHETICAL` badges + Train Date vs. Scene Date separation.
+- [ ] `[P5]` Bootstrap `backend/public_api/` schedule-first endpoints (`GET /api/public/trains`, `GET /api/public/trains/{train_number}`) and mobile-first PWA shell in `frontend/passenger/` (useful at 0 GPS users).
+- [ ] `[P1]` Review Week 1 PRs, run Gate 1 & Gate 2 acceptance checks, and refresh `data/processed/manifest.json`.
+
+---
+
+## Week 2 (Nov 26 – Dec 2, 2026) — Simulators, Multi-Hazard, GPS Bridge & Gate 3
+
+*Goal: Complete What-If & DES simulators, independent multi-hazard layers, Infofer/GPS hybrid + 120 s expiry, and Day-10 Stop-Loss verification.*
+
+### Acceptance Gate 3 (Target: Dec 2)
+- [ ] `[P3]` Implement manual What-If speed cap travel-time delta simulator in `backend/simulator/what_if.py` (`POST /api/internal/simulations/what-if`); verify 10 km capped 100 -> 60 km/h adds `+4.0 min` and pass `test_p3_what_if_10km_100_to_60_adds_4_minutes`.
+- [ ] `[P3]` Implement schematic 3-station / 1-crossing-loop / 2-opposing-train single-track DES simulator in `backend/simulator/single_track_des.py` (`POST /api/internal/simulations/des`, labeled `SCHEMATIC_SINGLE_TRACK_3STATIONS` & `HYPOTHETICAL`); audit edge cases with Claude Opus 5.5.
+- [ ] `[P3]` Expose service-token protected one-way telemetry bridge `POST /api/internal/telemetry/aggregate` accepting strictly `AggregatedTrainTelemetry` (`extra="forbid"`).
+- [ ] `[P2]` Ingest independent multi-hazard layers into `data/processed/hazards_m300.parquet`: Copernicus EGMS InSAR (incl. Predeal–Timișu de Sus May 28, 2025 corridor case study), ERA5-Land/Open-Meteo precipitation & frost, CLMS SWI/FSC, DEM GLO-30 slope, Sentinel-2 L2A NDVI, and EMSC FDSN seismic events.
+- [ ] `[P2]` Build local-only AIM Space VHR showcase pipeline (`pipeline/eo_vhr_local.py`) reading strictly from `data/aim_space_private/` (`00_Starter` SPOT 7 + Parcul Grozăvești 661 crowns, `02_Pleiades-Neo`, Grade-A `KOMPSAT-3A`, `05_KOMPSAT-2` Sighișoara) and outputting only to `data/aim_space_private/derived/`.
+- [ ] `[P5]` Implement authorized server-side Infofer polling worker (`backend/public_api/infofer_worker.py`: `>= 60 s` interval, exponential backoff, `.env` gate, `INFOFER_OPERATOR_GPS` vs `INFOFER_IRIS_APPROX`, offline `infofer_snapshot.parquet`).
+- [ ] `[P5]` Implement strictly in-memory passenger GPS aggregator (`backend/public_api/gps_aggregator.py`: 60 s sliding window, 120 s staleness expiry reverting to Infofer/Schedule, 0 / 1 local-only / 2 discordant / >= 3 concordant median states, zero disk/log PII) + one-way bridge client + Synthetic Demo Replay endpoint; pass `test_p5_gps_expires_after_120s_and_rejects_discordant_pair`.
+- [ ] `[P5]` Complete Passenger PWA UI in `frontend/passenger/`: QR onboarding, GDPR consent screen, live position badge (`SCHEDULE` / `INFOFER_*` / `GPS_AGGREGATED` / `DEMO_REPLAY`), and Demo Replay trigger.
+- [ ] `[P4]` Wire What-If speed cap panel (with `T_n` slider & CFR/AGIFER/EU Reg. 402/2013 disclaimers), DES single-track cascade visualizer, independent multi-hazard layer toggles (`"At least 2 signals active"` / `"Missing observation"`), and optional local VHR swipe panel with mandatory Section 13 credits.
+- [ ] `[P1]` Execute **Day-10 Stop-Loss Check (Nov 29)** and **Gate 3 Acceptance Verification (Dec 2)**; conduct Claude Opus 5.5 security/GDPR/isolation audit across Zone 1 & Zone 2.
+
+---
+
+## Week 3 (Dec 3 – Dec 11, 2026) — Scoreboard, Feature Freeze (Gate 4) & Pitch Rehearsal (Gate 5)
+
+*Goal: Lock offline reproducibility by Dec 7, compute Jury Scoreboard KPIs, rehearse timed 5-minute Demo Day presentation, and submit cleanly on Dec 11.*
+
+### Acceptance Gate 4 — Feature Freeze (Target: Dec 7)
+- [ ] `[P2]` Run 100 m vs. 250 m corridor buffer sensitivity analysis and export final offline Parquet bundle + complete provenance hashes in `data/processed/manifest.json`.
+- [ ] `[P3]` Implement `GET /api/internal/scoreboard` returning all `JuryScoreboardMetrics` KPIs from pre-computed artifacts.
+- [ ] `[P4]` Build the **Jury Scoreboard** view in `frontend/internal/` displaying all KPIs clearly with methodology footnotes.
+- [ ] `[P5]` Measure foreground PWA battery drain (`%/hr`) on 2+ volunteer devices and record synthetic vs. volunteer GPS coverage stats for the Scoreboard.
+- [ ] `[P1]` **Gate 4 Feature Freeze Verification (Dec 7):** Disconnect network (airplane mode), boot both apps (`:8001` & `:8002`) from committed `data/processed/`, verify 1 clear scene + 1 cloud-occluded GRAY scene + 3-way provenance separation + zero AIM Space files in `git ls-files`.
+
+### Acceptance Gate 5 — Demo Day Readiness & Submission (Dec 8 – Dec 11)
+- [ ] `[ALL]` Freeze feature code; allow bugfixes, copy clarity, and rehearsal fixes only.
+- [ ] `[P1]` Prepare final submission package, license/attribution appendix, and verify CI green on `main`.
+- [ ] `[ALL]` Run 3 full timed rehearsals of the **3-minute live demo + 2-minute science/business pitch** (Target: <= 4 min 50 s with offline fallback tested).
+- [ ] `[P1]` **Dec 11, 2026:** Final ROSPIN 2026 Masterclass submission.
+- [ ] `[ALL]` **Dec 12, 2026:** Demo Day Live Presentation!
+- [ ] `[P2]` **Post-Demo Compliance Reminder (<= Jan 31, 2027):** Permanently delete all local copies and derived outputs inside `data/aim_space_private/`.

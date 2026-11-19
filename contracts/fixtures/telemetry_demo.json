@@ -1,0 +1,17 @@
+{
+  "trip_key": {
+    "operator": "CFR Călători",
+    "train_number": "IRN 473",
+    "service_date": "2026-12-12",
+    "direction": "DOWN",
+    "schedule_edition": "2025-2026_OGL_20251208"
+  },
+  "segment_id": "M300_SEG_001",
+  "progress_m": 420.0,
+  "window_start_utc": "2026-12-12T08:53:00Z",
+  "window_end_utc": "2026-12-12T08:54:00Z",
+  "observation_age_sec": 18,
+  "source_type": "DEMO_REPLAY",
+  "confidence_class": "HIGH_CONCORDANT",
+  "provenance": "HYPOTHETICAL"
+}

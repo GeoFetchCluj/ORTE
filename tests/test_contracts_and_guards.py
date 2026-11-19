@@ -1,0 +1,343 @@
+"""Day-0 Contract Validation, Scientific/GDPR Guardrails, CI Leak-Guard & Station Acceptance Tests.
+
+Owner: P1 (P1_Vlad)
+All Day-0 contract and guardrail tests MUST pass 100% green on every commit.
+Station acceptance tests are marked xfail until P2, P3, and P5 complete Gates 1-3.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import subprocess
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import numpy as np
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from backend.internal_api.main import app as internal_app
+from backend.public_api.gps_aggregator import InMemoryGpsAggregator
+from backend.public_api.main import app as public_app
+from backend.simulator.what_if import simulate_what_if_speed_cap
+from contracts.schemas import (
+    AggregatedTrainTelemetry,
+    HazardObservation,
+    RailSegment,
+    SegmentThermalObservation,
+    TrainSchedule,
+    TrainTripKey,
+    WhatIfRequest,
+    WhatIfSegmentRestriction,
+)
+from pipeline.eo_open import scale_landsat9_st_b10_to_celsius
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+FIXTURES_DIR = REPO_ROOT / "contracts" / "fixtures"
+
+RESTRICTED_AIM_SPACE_PATTERNS: tuple[str, ...] = (
+    "kompsat",
+    "k3a_",
+    "pne04",
+    "spot7",
+    "aim-space",
+    "parcul_grozavesti",
+    ".tif",
+    ".tiff",
+    ".jp2",
+    ".sip.zip",
+)
+
+
+# ==============================================================================
+# 1. DAY-0 PASSING TESTS — FROZEN CONTRACTS & FIXTURES
+# ==============================================================================
+
+
+def test_fixtures_validate_against_frozen_pydantic_contracts() -> None:
+    """Every JSON fixture in contracts/fixtures/ must validate cleanly against contracts/schemas."""
+    segments_raw = json.loads((FIXTURES_DIR / "segments_demo.json").read_text(encoding="utf-8"))
+    segments = [RailSegment.model_validate(item) for item in segments_raw]
+    assert len(segments) == 3
+    assert [s.segment_id for s in segments] == ["M300_SEG_001", "M300_SEG_002", "M300_SEG_003"]
+
+    thermal_raw = json.loads((FIXTURES_DIR / "thermal_obs_demo.json").read_text(encoding="utf-8"))
+    thermal_obs = [SegmentThermalObservation.model_validate(item) for item in thermal_raw]
+    assert len(thermal_obs) == 3
+    # Verify shared native pixel pair + cloud-occluded GRAY segment are present in fixtures
+    assert thermal_obs[0].shared_pixel_group == thermal_obs[1].shared_pixel_group
+    assert thermal_obs[2].valid_coverage_pct < 50.0
+    assert thermal_obs[2].lst_median_c is None
+    assert thermal_obs[2].lst_anomaly_c is None
+
+    hazards_raw = json.loads((FIXTURES_DIR / "hazards_demo.json").read_text(encoding="utf-8"))
+    hazards = [HazardObservation.model_validate(item) for item in hazards_raw]
+    assert {h.hazard_type for h in hazards} == {
+        "EGMS_GROUND_MOTION",
+        "PRECIPITATION",
+        "SEISMIC_EMSC",
+    }
+
+    schedule_raw = json.loads(
+        (FIXTURES_DIR / "irn473_schedule_demo.json").read_text(encoding="utf-8")
+    )
+    schedule = TrainSchedule.model_validate(schedule_raw)
+    assert schedule.trip_key.train_number == "IRN 473"
+    assert schedule.trip_key.schedule_edition == "2025-2026_OGL_20251208"
+
+    telemetry_raw = json.loads((FIXTURES_DIR / "telemetry_demo.json").read_text(encoding="utf-8"))
+    telemetry = AggregatedTrainTelemetry.model_validate(telemetry_raw)
+    assert telemetry.source_type == "DEMO_REPLAY"
+    assert telemetry.provenance == "HYPOTHETICAL"
+
+    for manifest_path in (
+        FIXTURES_DIR / "manifest.json",
+        REPO_ROOT / "data" / "processed" / "manifest.json",
+    ):
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        assert manifest["status"] == "DEMO_FIXTURE_ONLY"
+        assert manifest["aim_space_included"] is False
+
+
+def test_openapi_contracts_are_valid_yaml() -> None:
+    """Both OpenAPI 3.1 contract specs must parse cleanly and expose expected isolation paths."""
+    internal_spec = yaml.safe_load(
+        (REPO_ROOT / "contracts" / "internal_api.yaml").read_text(encoding="utf-8")
+    )
+    public_spec = yaml.safe_load(
+        (REPO_ROOT / "contracts" / "public_api.yaml").read_text(encoding="utf-8")
+    )
+
+    assert internal_spec["openapi"] == "3.1.0"
+    assert "/api/internal/telemetry/aggregate" in internal_spec["paths"]
+    assert "/api/internal/simulations/what-if" in internal_spec["paths"]
+    assert "/api/internal/simulations/des" in internal_spec["paths"]
+    assert "/api/internal/scoreboard" in internal_spec["paths"]
+
+    assert public_spec["openapi"] == "3.1.0"
+    assert "/api/public/trains/{train_number}/position" in public_spec["paths"]
+    assert "/api/passenger/observations" in public_spec["paths"]
+    assert "/api/passenger/demo-replay" in public_spec["paths"]
+
+
+# ==============================================================================
+# 2. DAY-0 PASSING TESTS — SCIENTIFIC & GDPR GUARDRAILS
+# ==============================================================================
+
+
+def test_thermal_observation_rejects_low_coverage_with_non_null_lst() -> None:
+    """Guardrail 1: valid_coverage_pct < 50.0 MUST reject any non-null LST or anomaly."""
+    base = json.loads((FIXTURES_DIR / "thermal_obs_demo.json").read_text(encoding="utf-8"))[0]
+    invalid_payload = {**base, "valid_coverage_pct": 40.0, "lst_median_c": 42.1}
+
+    with pytest.raises(ValidationError, match="valid_coverage_pct < 50.0"):
+        SegmentThermalObservation.model_validate(invalid_payload)
+
+
+def test_thermal_observation_rejects_landsat9_fake_30m_resolution() -> None:
+    """Guardrail 1: LANDSAT9_TIRS2 native thermal resolution MUST be 100 m (never 30 m)."""
+    base = json.loads((FIXTURES_DIR / "thermal_obs_demo.json").read_text(encoding="utf-8"))[0]
+    invalid_payload = {**base, "source_sensor": "LANDSAT9_TIRS2", "native_resolution_m": 30}
+
+    with pytest.raises(ValidationError, match="100 m"):
+        SegmentThermalObservation.model_validate(invalid_payload)
+
+
+@pytest.mark.parametrize(
+    ("pii_key", "pii_value"),
+    [
+        ("user_id", "usr-123"),
+        ("raw_lat", 44.8425),
+        ("raw_lon", 26.0165),
+        ("device_id", "ios-device-xyz"),
+        ("session_id", "sess-abc"),
+    ],
+)
+def test_aggregated_telemetry_rejects_raw_pii_fields(pii_key: str, pii_value: object) -> None:
+    """Guardrail 6: AggregatedTrainTelemetry (extra='forbid') MUST reject any PII fields."""
+    base = json.loads((FIXTURES_DIR / "telemetry_demo.json").read_text(encoding="utf-8"))
+    payload_with_pii = {**base, pii_key: pii_value}
+
+    with pytest.raises(ValidationError):
+        AggregatedTrainTelemetry.model_validate(payload_with_pii)
+
+
+# ==============================================================================
+# 3. DAY-0 PASSING TESTS — TWO-ZONE ISOLATION & FASTAPI HEALTH
+# ==============================================================================
+
+
+def test_both_fastapi_apps_health_endpoints_work() -> None:
+    """Both Zone 1 (internal_api) and Zone 2 (public_api) must answer /health cleanly."""
+    with TestClient(internal_app) as internal_client:
+        resp_internal = internal_client.get("/health")
+        assert resp_internal.status_code == 200
+        assert resp_internal.json()["service"] == "internal_api"
+        assert resp_internal.json()["isolated_from_public_db"] is True
+
+    with TestClient(public_app) as public_client:
+        resp_public = public_client.get("/health")
+        assert resp_public.status_code == 200
+        assert resp_public.json()["service"] == "public_api"
+        assert resp_public.json()["isolated_from_internal_db"] is True
+
+
+def test_public_api_never_imports_internal_api() -> None:
+    """Guardrail 6: Static AST audit confirming backend/public_api has ZERO internal_api imports."""
+    public_api_dir = REPO_ROOT / "backend" / "public_api"
+    for py_file in public_api_dir.rglob("*.py"):
+        tree = ast.parse(py_file.read_text(encoding="utf-8"), filename=str(py_file))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    assert "internal_api" not in alias.name, (
+                        f"Zone isolation violation in {py_file}: imports {alias.name}"
+                    )
+            elif isinstance(node, ast.ImportFrom):
+                module_name = node.module or ""
+                assert "internal_api" not in module_name, (
+                    f"Zone isolation violation in {py_file}: imports from {module_name}"
+                )
+
+
+# ==============================================================================
+# 4. DAY-0 PASSING TEST — CI AIM SPACE EDUCATIONAL FIREWALL LEAK-GUARD
+# ==============================================================================
+
+
+def test_ci_aim_space_educational_firewall_leak_guard() -> None:
+    """Guardrail 5: Fail immediately if any restricted AIM Space file is tracked in Git."""
+    git_dir = REPO_ROOT / ".git"
+    if not git_dir.exists():
+        pytest.skip("Not inside an initialized git repository")
+
+    proc = subprocess.run(
+        ["git", "ls-files"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    tracked_files = [line.strip() for line in proc.stdout.splitlines() if line.strip()]
+
+    violations: list[str] = []
+    for rel_path in tracked_files:
+        norm = rel_path.lower()
+        if norm.startswith("data/aim_space_private/") and norm != "data/aim_space_private/.gitkeep":
+            violations.append(f"Tracked inside data/aim_space_private/: {rel_path}")
+            continue
+        for pattern in RESTRICTED_AIM_SPACE_PATTERNS:
+            if pattern in norm:
+                violations.append(
+                    f"Matched restricted AIM Space/EO pattern '{pattern}': {rel_path}"
+                )
+
+    assert not violations, "AIM Space Educational Firewall VIOLATION:\n" + "\n".join(violations)
+
+
+# ==============================================================================
+# 5. PENDING STATION ACCEPTANCE TESTS (GATES 1-3)
+# ==============================================================================
+
+
+@pytest.mark.xfail(strict=False, reason="Pending station implementation")
+def test_p2_landsat_scale_and_cloud_mask() -> None:
+    """P2 Gate 1/3: Verify L9 ST_B10 DN->°C scaling, DN==0->NaN, and QA_PIXEL bits 1,2,3,4,5,7."""
+    # Clear pixel DN=48000 -> 48000 * 0.00341802 + 149.0 - 273.15 = 39.91496 °C
+    # Fill pixel DN=0 -> NaN
+    # Cloud pixel QA_PIXEL bit 3 set (1 << 3 = 8) -> NaN
+    # Cloud shadow pixel QA_PIXEL bit 4 set (1 << 4 = 16) -> NaN
+    dn = np.array([[48000, 0], [48000, 48000]], dtype=np.uint16)
+    qa = np.array([[0, 0], [1 << 3, 1 << 4]], dtype=np.uint16)
+
+    celsius = scale_landsat9_st_b10_to_celsius(dn, qa)
+    assert np.isclose(celsius[0, 0], 39.91496, atol=1e-3)
+    assert np.isnan(celsius[0, 1])
+    assert np.isnan(celsius[1, 0])
+    assert np.isnan(celsius[1, 1])
+
+
+@pytest.mark.xfail(strict=False, reason="Pending station implementation")
+def test_p3_what_if_10km_100_to_60_adds_4_minutes() -> None:
+    """P3 Gate 3: 10 km capped from 100 km/h (6.0 min) to 60 km/h (10.0 min) adds +4.0 min."""
+    req = WhatIfRequest(
+        train_number="IRN 473",
+        restrictions=[
+            WhatIfSegmentRestriction(
+                segment_id="M300_SEG_001",
+                length_km=10.0,
+                baseline_speed_kmh=100.0,
+                capped_speed_kmh=60.0,
+            )
+        ],
+    )
+    result = simulate_what_if_speed_cap(req)
+    assert result.provenance == "HYPOTHETICAL"
+    assert pytest.approx(result.baseline_travel_min, abs=1e-4) == 6.0
+    assert pytest.approx(result.scenario_travel_min, abs=1e-4) == 10.0
+    assert pytest.approx(result.added_delay_min, abs=1e-4) == 4.0
+
+
+@pytest.mark.xfail(strict=False, reason="Pending station implementation")
+def test_p3_internal_rbac_blocks_unauthenticated_and_wrong_role() -> None:
+    """P3 Gate 2: Internal endpoints must return 401 without JWT and 403 for viewer on What-If."""
+    with TestClient(internal_app) as client:
+        unauth = client.get("/api/internal/rail-segments")
+        assert unauth.status_code == 401
+
+        viewer_post = client.post(
+            "/api/internal/simulations/what-if",
+            headers={"Authorization": "Bearer viewer-demo-token"},
+            json={
+                "train_number": "IRN 473",
+                "restrictions": [
+                    {
+                        "segment_id": "M300_SEG_001",
+                        "length_km": 10.0,
+                        "baseline_speed_kmh": 100.0,
+                        "capped_speed_kmh": 60.0,
+                    }
+                ],
+            },
+        )
+        assert viewer_post.status_code == 403
+
+
+@pytest.mark.xfail(strict=False, reason="Pending station implementation")
+def test_p5_gps_expires_after_120s_and_rejects_discordant_pair() -> None:
+    """P5 Gate 3: GPS pings >120 s expire to NONE/fallback; discordant 2-user pair -> DISCORDANT."""
+    trip_key = TrainTripKey(
+        operator="CFR Călători",
+        train_number="IRN 473",
+        service_date=datetime(2026, 12, 12, tzinfo=UTC).date(),
+        direction="DOWN",
+        schedule_edition="2025-2026_OGL_20251208",
+    )
+    t0 = datetime(2026, 12, 12, 9, 0, 0, tzinfo=UTC)
+    agg = InMemoryGpsAggregator(window_sec=60, expiry_sec=120)
+
+    # Two discordant contributors on different segments -> DISCORDANT
+    agg.ingest_ping(
+        ephemeral_token="ephem-a",
+        trip_key=trip_key,
+        segment_id="M300_SEG_001",
+        progress_m=100.0,
+        observed_at_utc=t0,
+    )
+    agg.ingest_ping(
+        ephemeral_token="ephem-b",
+        trip_key=trip_key,
+        segment_id="M300_SEG_003",
+        progress_m=900.0,
+        observed_at_utc=t0 + timedelta(seconds=5),
+    )
+    discordant = agg.aggregate(trip_key=trip_key, now_utc=t0 + timedelta(seconds=20))
+    assert discordant.confidence_class == "DISCORDANT"
+
+    # After 125 seconds (>120 s staleness expiry), GPS observations must expire cleanly
+    expired = agg.aggregate(trip_key=trip_key, now_utc=t0 + timedelta(seconds=125))
+    assert expired.confidence_class == "NONE"
+    assert expired.source_type in {"SCHEDULE", "INFOFER_OPERATOR_GPS", "INFOFER_IRIS_APPROX"}

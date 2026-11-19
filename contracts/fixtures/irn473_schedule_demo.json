@@ -1,0 +1,58 @@
+{
+  "trip_key": {
+    "operator": "CFR Călători",
+    "train_number": "IRN 473",
+    "service_date": "2026-12-12",
+    "direction": "DOWN",
+    "schedule_edition": "2025-2026_OGL_20251208"
+  },
+  "corridor_id": "M300",
+  "origin": "Brașov",
+  "destination": "București Nord",
+  "source_license": "OGL-ROU-1.0",
+  "provenance": "OBSERVED",
+  "stops": [
+    {
+      "station_name": "Brașov",
+      "arrival_local": null,
+      "departure_local": "08:52",
+      "official_cfr_km": 166.3,
+      "segment_id": null
+    },
+    {
+      "station_name": "Predeal",
+      "arrival_local": "09:24",
+      "departure_local": "09:26",
+      "official_cfr_km": 140.4,
+      "segment_id": null
+    },
+    {
+      "station_name": "Ploiești Vest",
+      "arrival_local": "10:42",
+      "departure_local": "10:44",
+      "official_cfr_km": 59.0,
+      "segment_id": null
+    },
+    {
+      "station_name": "Brazi",
+      "arrival_local": "10:52",
+      "departure_local": "10:53",
+      "official_cfr_km": 50.2,
+      "segment_id": "M300_SEG_001"
+    },
+    {
+      "station_name": "Buftea",
+      "arrival_local": "11:16",
+      "departure_local": "11:17",
+      "official_cfr_km": 20.5,
+      "segment_id": "M300_SEG_003"
+    },
+    {
+      "station_name": "București Nord",
+      "arrival_local": "11:34",
+      "departure_local": null,
+      "official_cfr_km": 0.0,
+      "segment_id": null
+    }
+  ]
+}
