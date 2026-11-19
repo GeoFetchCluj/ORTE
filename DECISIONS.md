@@ -36,3 +36,5 @@
 - **D-15 (2026-11-20):** Require every station agent to push its branch and open/update its own Pull Request via `gh pr create` upon finishing a feature, AND explicitly state the exact next step, responsible owner (`P1`–`P5`), and any items needing human attention in both the PR description and final response — *Why:* Eliminates manual PR overhead, surfaces blockers early, and keeps multi-station handoffs crystal clear across all 5 stations.
 
 - **D-16 (2026-11-20):** Standardize a one-word `"review"` trigger for `P1` (`AGENTS.md` Section 6) that audits all open PRs against CI, tests, station lanes, and the 8 Guardrails, auto-merges green mergeable PRs (`gh pr merge --squash`), and comments exact fixes on blocked PRs — *Why:* Enables rapid continuous integration across all 5 parallel AI stations with zero guardrail regressions.
+
+- **D-17 (2026-11-20):** Require every station agent to automatically fetch and sync (`git fetch origin` + `rebase origin/main` + `uv sync`) both BEFORE starting any task and BEFORE pushing a PR (`AGENTS.md` Section 5A & 5B) — *Why:* Prevents stale-branch drift and merge conflicts across parallel multi-vendor AI sessions.

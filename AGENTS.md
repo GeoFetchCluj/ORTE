@@ -131,7 +131,20 @@ Violating ANY of the 8 rules below is an automatic PR rejection.
 
 ---
 
-## 5. Mandatory "After Every Task" Agent Checklist
+## 5. Mandatory Before-Task & After-Task Agent Checklists
+
+### 5A. Mandatory "Before Every Task" Auto-Sync (Do This First — Automatically)
+
+Every agent MUST pull the latest commits itself **before** reading files, planning, or editing code:
+
+1. **Fetch Latest Remote State:** Run `git fetch origin`.
+2. **Sync Your Branch:**
+   - **`P1` (on `main`):** Run `git pull --ff-only origin main`.
+   - **Stations `P2`–`P5` (on `feat/p<N>-*`):** Run `git pull --rebase origin <your-branch>` (if a prior shift pushed) and `git rebase origin/main` so you always build on the newest merged contracts, fixtures, and Parquet artifacts. *(If a rebase conflict touches files outside your station lane, abort and flag it under `Needs Human Attention`.)*
+3. **Sync Dependencies:** Run `uv sync` if `pyproject.toml` or `uv.lock` changed.
+4. **Read Fresh Repo Memory:** Only AFTER syncing, read `PLAN.md` (`## Current State`), `HANDOFF.md`, `DECISIONS.md`, and `contracts/schemas.py`.
+
+### 5B. Mandatory "After Every Task" Agent Checklist
 
 Before finishing ANY task or ending a session, execute every step in order:
 
@@ -140,7 +153,7 @@ Before finishing ANY task or ending a session, execute every step in order:
 3. **Update Repo Memory:**
    - Tick completed `- [x]` tasks and refresh the `## Current State` block at the top of `PLAN.md`.
    - Append any non-obvious engineering/scientific decision as a dated one-liner in `DECISIONS.md`.
-4. **Commit Small & Push on Your Station Branch:** Use conventional commits (`feat(p3): add what-if travel time delta simulator`, `fix(p2): enforce nearest-neighbor QA_PIXEL mask`) and push your station branch (`git push -u origin HEAD`). Never push directly to `main`.
+4. **Commit Small, Sync Latest `main` & Push on Your Station Branch:** Use conventional commits (`feat(p3): add what-if travel time delta simulator`, `fix(p2): enforce nearest-neighbor QA_PIXEL mask`), run `git fetch origin && git rebase origin/main` (re-running `./tests/smoke_test.sh` if `main` moved) so your PR is conflict-free, and push your station branch (`git push -u origin HEAD`, using `--force-with-lease` only on your own `feat/p<N>-*` branch after rebasing). Never push directly to `main`.
 5. **Agents Open & Update PRs Themselves (Mandatory):** Every agent MUST open or update its own Pull Request directly via `gh pr create --base main --title "<conventional title>" --body "..."` (or `gh pr edit` if a PR already exists for the branch) after finishing a feature or every 30–60 minutes. Do NOT leave PR creation for the human unless `gh` authentication is blocked (in which case report the exact blocker and copy-paste command).
 6. **Mandatory "Next Step, Owner & Needs Human Attention" Callout After Every Feature:** In BOTH your PR description and your final response to the user after finishing any feature, you MUST include dedicated **`Next Step & Owner`** and **`Needs Human Attention`** sections that state:
    - **What the exact next step is** (referencing the next `- [ ]` task or Gate in `PLAN.md`).
