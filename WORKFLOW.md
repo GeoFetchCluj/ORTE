@@ -14,21 +14,21 @@ Think of `GeoFetchCluj/ORTE` as a six-station Michelin kitchen serving Demo Day 
 
 ---
 
-## 2. November 2026 AI Fleet Routing (9 Active Subscriptions)
+## 2. November 2026 AI Fleet Routing (8 Active Subscriptions)
 
-Our team runs a 9-subscription multi-vendor AI fleet:
-- **4× Google AI Pro** (`Gemini 4 Neon` [Thinking: High] & `Gemini 4 Argon`)
-- **2× Claude Pro** (`Claude Sonnet 5.5` & `Claude Opus 5.5`)
-- **3× ChatGPT Plus** (`Codex GPT-6.2 Astra`, `Sol`, & `Luna`)
+Our team runs an 8-subscription multi-vendor AI fleet:
+- **3× Google AI Pro** (`Gemini 4 Neon` [Thinking: High] & `Gemini 4 Argon`) -> **`P1`**, **`P2`**, and **`P6`**
+- **2× Claude Pro** (`Claude Sonnet 5.5` & `Claude Opus 5.5`) -> **`P3`** and **`P4`**
+- **3× ChatGPT Plus** (`Codex GPT-6.2 Astra`, `Sol`, & `Luna`) -> **`P5`** (plus `P1` CI/test backup)
 
 | Station | Human Lead | Owned Scope | Primary AI Model | Escalation / Backup Model | Why This Routing Works |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **P1** | `P1_Vlad` | Architect, Contracts, Tests, CI & PR Integrator | **Gemini 4 Neon** *(Thinking: High, Antigravity Orchestrator)* | **Codex `GPT-6.2 Sol`** *(CI & test boilerplate)* | Massive cross-repo reasoning & contract consistency across all 6 stations. |
-| **P2** | `P2_David` | EO Open Pipeline, Local VHR Sandbox & `railtemp` Physics | **Gemini 4 Neon / Argon** *(huge context for `01_DATA_GUIDE.pdf`, GDAL/rasterio, multi-scene ETL)* | **Claude Opus 5.5** *(`railtemp` physics & thermal math verification)* | Gemini handles huge PDFs/metadata & geospatial pipelines; Opus verifies equations. |
-| **P3** | `P3_Radu` | App 1 Backend: Internal API (`:8001`), RBAC, CFR XML/OSM ETL, What-If & DES Sim | **Claude Sonnet 5.5** *(long-horizon backend endurance)* | **Claude Opus 5.5** *(single-track DES conflict & RBAC security audit)* + **Gemini 4 Argon** *(11.9 MB CFR XML parsing)* | Sonnet excels at clean FastAPI architecture; Opus catches subtle DES/RBAC edge cases. |
-| **P4** | `P4_Gurita` | App 1 Frontend: Internal Staff Dashboard (`frontend/internal/`) | **Claude Sonnet 5.5** *(UI polish, MapLibre layout, visual hierarchy)* | **Gemini 4 Neon** *(full contract + multi-layer integration)* | Sonnet builds crisp React/TypeScript UIs with clean provenance separation. |
-| **P5** | `P5_Cici` | App 2 Backend: Public API (`:8002`), Authorized Infofer Worker & In-Memory GPS Bridge (`backend/public_api/`) | **ChatGPT Plus Codex (`GPT-6.2 Astra` / `Sol` / `Luna`)** *(parallel high-throughput backend builds)* | **Claude Opus 5.5** *(GDPR, rate-limiter, backoff & isolation security audit)* | Codex parallelizes the Infofer worker, in-memory GPS aggregator, and one-way bridge cleanly. |
-| **P6** | `P6_Maria` | App 2 Frontend: Public Passenger Mobile-First PWA (`frontend/passenger/`) | **Gemini 4 Neon** *(Thinking: High — 4th Google AI Pro seat)* | **Claude Sonnet 5.5** *(mobile UX & MapLibre polish)* | Dedicated station for App 2's mobile-first PWA, QR onboarding, GDPR consent UI & Demo Replay without overloading P5. |
+| **P1** | `P1_Vlad` | Architect, Contracts, Tests, CI & PR Integrator | **Gemini 4 Neon** *(Google AI Pro #1 — Thinking: High, Antigravity Orchestrator)* | **Codex `GPT-6.2 Sol`** *(CI & test boilerplate)* | Massive cross-repo reasoning & contract consistency across all 6 stations. |
+| **P2** | `P2_David` | EO Open Pipeline, Local VHR Sandbox & `railtemp` Physics | **Gemini 4 Neon / Argon** *(Google AI Pro #2 — huge context for `01_DATA_GUIDE.pdf`, GDAL/rasterio, multi-scene ETL)* | **Claude Opus 5.5** *(`railtemp` physics & thermal math verification)* | Gemini handles huge PDFs/metadata & geospatial pipelines; Opus verifies equations. |
+| **P3** | `P3_Radu` | App 1 Backend: Internal API (`:8001`), RBAC, CFR XML/OSM ETL, What-If & DES Sim | **Claude Sonnet 5.5** *(Claude Pro #1 — long-horizon backend endurance)* | **Claude Opus 5.5** *(single-track DES conflict & RBAC security audit)* + **Gemini 4 Argon** *(11.9 MB CFR XML parsing)* | Sonnet excels at clean FastAPI architecture; Opus catches subtle DES/RBAC edge cases. |
+| **P4** | `P4_Gurita` | App 1 Frontend: Internal Staff Dashboard (`frontend/internal/`) | **Claude Sonnet 5.5** *(Claude Pro #2 — UI polish, MapLibre layout, visual hierarchy)* | **Gemini 4 Neon** *(full contract + multi-layer integration)* | Sonnet builds crisp React/TypeScript UIs with clean provenance separation. |
+| **P5** | `P5_Cici` | App 2 Backend: Public API (`:8002`), Authorized Infofer Worker & In-Memory GPS Bridge (`backend/public_api/`) | **ChatGPT Plus Codex (`GPT-6.2 Astra` / `Sol` / `Luna`)** *(3× ChatGPT Plus — parallel high-throughput backend builds)* | **Claude Opus 5.5** *(GDPR, rate-limiter, backoff & isolation security audit)* | Codex parallelizes the Infofer worker, in-memory GPS aggregator, and one-way bridge cleanly. |
+| **P6** | `P6_Maria` | App 2 Frontend: Public Passenger Mobile-First PWA (`frontend/passenger/`) | **Gemini 4 Neon** *(Google AI Pro #3 — Thinking: High)* | **Claude Sonnet 5.5** *(mobile UX & MapLibre polish)* | Dedicated station for App 2's mobile-first PWA, QR onboarding, GDPR consent UI & Demo Replay, putting the 3rd Google AI Pro seat to full-time work. |
 
 > **PRE-FLIGHT MODEL CHECK (CRITICAL):** Before starting any Antigravity or Google AI Pro session on `P1`/`P2`/`P6`, verify the active model is explicitly set to **Gemini 4 Neon (Thinking: High)** (or **Argon** for P2 bulk ETL) and has **NOT** silently fallen back to a Flash/Lite tier.
 
