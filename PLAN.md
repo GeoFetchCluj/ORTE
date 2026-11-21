@@ -2,8 +2,8 @@
 
 ## Current State
 
-- **Date:** 2026-11-19
-- **Milestone:** **Gate 0 — Repository Bootstrap Complete** (`GeoFetchCluj/ORTE`)
+- **Date:** 2026-11-21
+- **Milestone:** **Week 1 Gate 1 `[P2]` Complete** — `pipeline/eo_open.py` (`test_p2_landsat_scale_and_cloud_mask` XPASS), real OSM M300 segmentation (`data/processed/segments_m300.parquet`, 166 segments / 166.37 km in `EPSG:3844`), and 2 real USGS Landsat 9 C2 L2SP scenes (`LC09_L2SP_183029_20240709_02_T1` clear heatwave + `LC09_L2SP_183029_20240725_02_T1` partially cloud-occluded) aggregated into `data/processed/thermal_obs_m300.parquet` (332 validated rows).
 - **Next Gate:** **Gate 1 (Target: 2026-11-20)** — Render at least 1 real `Brazi–Buftea` segment on MapLibre with Landsat 9 LST, UTC acquisition timestamp, scene ID, valid coverage %, and linked `IRN 473` schedule.
 - **Demo Day:** 2026-12-12 (Submission: 2026-12-11 | Feature Freeze / Gate 4: 2026-12-07)
 - **Active Blockers:** None. All 6 stations (`P1`–`P6`) are unblocked against frozen contracts (`contracts/schemas.py`) and deterministic fixtures (`contracts/fixtures/`).
@@ -28,9 +28,9 @@
 *Goal: Prove the end-to-end M300 Brazi–Buftea thermal + IRN 473 + RBAC + Passenger schedule-first spine.*
 
 ### Acceptance Gate 1 (Target: Nov 20)
-- [ ] `[P2]` Extract M300 centerline (`Brașov–Predeal–Ploiești–Brazi–Buftea–București Nord`) from OSM in `pipeline/rail_network.py` and generate ~1 km station-bounded segments in `EPSG:3844` (`data/processed/segments_m300.parquet`).
-- [ ] `[P2]` Download 2 independent USGS EarthExplorer Landsat 9 C2 L2SP scenes over Brazi–Buftea (1 clear summer scene + 1 partially cloud-occluded scene) into `data/raw/`.
-- [ ] `[P2]` Implement `pipeline/eo_open.py`: `QA_PIXEL` nearest-neighbor masking (bits 1, 2, 3, 4, 5, 7), `DN == 0 -> NaN`, `T[°C] = DN * 0.00341802 + 149.0 - 273.15`, `< 50.0%` coverage -> `lst_median_c = None`, `shared_pixel_group` computation, and DAY/NIGHT separation. Pass `test_p2_landsat_scale_and_cloud_mask`.
+- [x] `[P2]` Extract M300 centerline (`Brașov–Predeal–Ploiești–Brazi–Buftea–București Nord`) from OSM in `pipeline/rail_network.py` and generate ~1 km station-bounded segments in `EPSG:3844` (`data/processed/segments_m300.parquet`).
+- [x] `[P2]` Download 2 independent USGS EarthExplorer Landsat 9 C2 L2SP scenes over Brazi–Buftea (1 clear summer scene + 1 partially cloud-occluded scene) into `data/raw/`.
+- [x] `[P2]` Implement `pipeline/eo_open.py`: `QA_PIXEL` nearest-neighbor masking (bits 1, 2, 3, 4, 5, 7), `DN == 0 -> NaN`, `T[°C] = DN * 0.00341802 + 149.0 - 273.15`, `< 50.0%` coverage -> `lst_median_c = None`, `shared_pixel_group` computation, and DAY/NIGHT separation. Pass `test_p2_landsat_scale_and_cloud_mask`.
 - [ ] `[P3]` Download & parse official `data.gov.ro` CFR Călători 2025–2026 XML (`OGL-ROU-1.0`) for `IRN 473` into `data/processed/irn473_schedule.parquet` and expose `GET /api/internal/trains/{train_number}` & `GET /api/internal/rail-segments`.
 - [ ] `[P4]` Bootstrap Vite + React + TypeScript + MapLibre GL JS app in `frontend/internal/` rendering M300 segments from `internal_api` (`:8001`), showing LST, UTC timestamp, scene ID, valid coverage %, and linked `IRN 473` schedule.
 
