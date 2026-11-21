@@ -40,7 +40,7 @@
 - [ ] `[P3]` Implement server-side JWT RBAC (`viewer` / `analyst` / `admin`) + structured audit log in `backend/internal_api/main.py`; pass `test_p3_internal_rbac_blocks_unauthenticated_and_wrong_role`.
 - [ ] `[P4]` Add GRAY (`Insufficient Data`) styling for `< 50.0%` valid coverage, `shared_pixel_group` callout on adjacent segments, and explicit three-way `OBSERVED` / `MODELED` / `HYPOTHETICAL` badges + Train Date vs. Scene Date separation.
 - [ ] `[P5]` Bootstrap `backend/public_api/` schedule-first endpoints (`GET /api/public/trains`, `GET /api/public/trains/{train_number}`, `GET /api/public/trains/{train_number}/position`) working at 0 GPS users.
-- [ ] `[P6]` Bootstrap mobile-first PWA shell in `frontend/passenger/` (React + TypeScript + Vite + MapLibre GL JS) consuming `public_api` (`:8002`) / `contracts/fixtures/` for schedule-first `IRN 473` lookup at 0 GPS users.
+- [x] `[P6]` Bootstrap mobile-first PWA shell in `frontend/passenger/` (React + TypeScript + Vite + MapLibre GL JS) consuming `public_api` (`:8002`) / `contracts/fixtures/` for schedule-first `IRN 473` lookup at 0 GPS users.
 - [ ] `[P1]` Review Week 1 PRs, run Gate 1 & Gate 2 acceptance checks, and refresh `data/processed/manifest.json`.
 
 ---

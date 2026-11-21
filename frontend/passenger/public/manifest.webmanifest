@@ -1,0 +1,18 @@
+{
+  "name": "ORTE Passenger — M300 Rail Tracker",
+  "short_name": "ORTE Rail",
+  "description": "Schedule-first public passenger PWA for Romanian Corridor M300 (IRN 473) with privacy-by-design foreground GPS.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f6f9",
+  "theme_color": "#0f2942",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

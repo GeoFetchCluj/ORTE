@@ -43,3 +43,23 @@
    - Include a dedicated toggleable **Demo Replay** drawer (clearly labeled `HYPOTHETICAL / DEMO_REPLAY`) so Demo Day works deterministically even inside a conference hall with zero trains nearby.
 5. **Battery Telemetry Note (Week 3 Scoreboard):**
    - Keep geolocation sampling throttled cleanly (`5–10 s` interval) and measure foreground battery consumption (`%/hr`) on volunteer devices for the Jury Scoreboard.
+
+---
+
+## 4. Local Development, Testing & Production Build
+
+```bash
+cd frontend/passenger
+npm install
+
+# Run Vitest unit & Zone 2 isolation guardrail tests
+npm run test
+
+# Type-check & production Vite build
+npm run build
+
+# Start mobile-first PWA dev server (http://127.0.0.1:5174)
+# Optional: VITE_PUBLIC_API_URL=http://127.0.0.1:8002 (default; :8001 is explicitly rejected)
+npm run dev
+```
+
