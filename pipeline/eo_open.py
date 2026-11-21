@@ -16,21 +16,24 @@ Scientific Guardrails (AGENTS.md):
 
 from __future__ import annotations
 
+import json
 import math
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
 import geopandas as gpd
+import httpx
 import numpy as np
 import pandas as pd
 import pyproj
 import rasterio
+import shapely
 from rasterio.transform import Affine
 from rasterio.warp import Resampling, reproject, transform_bounds
+from rasterio.windows import Window
 from rasterio.windows import from_bounds as window_from_bounds
 from shapely import transform as shapely_transform
-from shapely.geometry import box
 
 from contracts.schemas import SegmentThermalObservation
 from pipeline.rail_physics import estimate_rail_temp_and_stress
@@ -44,6 +47,18 @@ LANDSAT9_NATIVE_RESOLUTION_M: int = 100
 LANDSAT9_DELIVERED_GRID_M: int = 30
 TARGET_METRIC_CRS: str = "EPSG:3844"
 VALID_PASS_TYPES: frozenset[str] = frozenset({"DAY", "NIGHT"})
+PLANETARY_COMPUTER_STAC_URL: str = "https://planetarycomputer.microsoft.com/api/stac/v1"
+PLANETARY_COMPUTER_SAS_TOKEN_URL: str = (
+    "https://planetarycomputer.microsoft.com/api/sas/v1/token/landsat-c2-l2"
+)
+OPEN_METEO_ARCHIVE_URL: str = "https://archive-api.open-meteo.com/v1/archive"
+# Consecutive 16-day USGS Landsat 9 C2 L2SP Tier 1 summer pair (Path 183 / Row 029):
+# 1) 2024-07-09: clear Romania heatwave pass (0.61% scene cloud, >98% Brazi-Buftea valid)
+# 2) 2024-07-25: partially cloud-occluded pass (38.95% scene cloud, triggers <50% GRAY rule)
+DEFAULT_M300_L9_SCENES: tuple[str, str] = (
+    "LC09_L2SP_183029_20240709_02_T1",
+    "LC09_L2SP_183029_20240725_02_T1",
+)
 
 
 def build_qa_pixel_invalid_mask(qa_pixel: np.ndarray) -> np.ndarray:
@@ -100,15 +115,42 @@ def _weighted_median(values: np.ndarray, weights: np.ndarray) -> float:
     return float(sorted_vals[idx])
 
 
+def _slugify_station(name: str) -> str:
+    """Convert a Romanian station name into an ASCII uppercase slug for group IDs."""
+    replacements = str.maketrans(
+        {
+            "ă": "a",
+            "â": "a",
+            "î": "i",
+            "ș": "s",
+            "ş": "s",
+            "ț": "t",
+            "ţ": "t",
+            "Ă": "A",
+            "Â": "A",
+            "Î": "I",
+            "Ș": "S",
+            "Ş": "S",
+            "Ț": "T",
+            "Ţ": "T",
+        }
+    )
+    cleaned = name.translate(replacements).upper()
+    slug = "".join(ch if ch.isalnum() else "_" for ch in cleaned)
+    return "_".join(part for part in slug.split("_") if part) or "SEG"
+
+
 def compute_shared_pixel_groups(
     segment_native_cells: dict[str, set[tuple[int, int]]],
     corridor_id: str,
+    segment_blocks: dict[str, str] | None = None,
 ) -> dict[str, str]:
-    """Group segments whose 100 m native thermal pixel footprints overlap.
+    """Group adjacent segments whose valid 100 m native thermal pixel footprints overlap.
 
-    Adjacent segments sharing at least one native 100 m thermal pixel receive the
-    same deterministic ``shared_pixel_group`` identifier so the UI and Jury Scoreboard
-    transparently disclose shared native pixels.
+    When ``segment_blocks`` (e.g., ``from_station``) is supplied, grouping is scoped within
+    each inter-station block so transitive overlap along a 166 km contiguous centerline never
+    collapses distant stations into one giant group, while preserving exact native 100 m
+    pixel disclosure across adjacent segments (matching ``M300_PIXGRP_BRAZI_01`` format).
     """
     seg_ids = list(segment_native_cells.keys())
     parent: dict[str, str] = {seg_id: seg_id for seg_id in seg_ids}
@@ -124,22 +166,32 @@ def compute_shared_pixel_groups(
         if ra != rb:
             parent[rb] = ra
 
-    cell_owner: dict[tuple[int, int], str] = {}
+    cell_owner: dict[tuple[str, tuple[int, int]], str] = {}
     for seg_id in seg_ids:
+        block_key = segment_blocks.get(seg_id, "") if segment_blocks else ""
         for cell in segment_native_cells[seg_id]:
-            if cell in cell_owner:
-                union(cell_owner[cell], seg_id)
+            scoped_cell = (block_key, cell)
+            if scoped_cell in cell_owner:
+                union(cell_owner[scoped_cell], seg_id)
             else:
-                cell_owner[cell] = seg_id
+                cell_owner[scoped_cell] = seg_id
 
     root_to_label: dict[str, str] = {}
+    block_counters: dict[str, int] = {}
     result: dict[str, str] = {}
-    group_counter = 1
     for seg_id in seg_ids:
         root = find(seg_id)
         if root not in root_to_label:
-            root_to_label[root] = f"{corridor_id}_PIXGRP_{group_counter:03d}"
-            group_counter += 1
+            block_raw = segment_blocks.get(seg_id) if segment_blocks else None
+            if block_raw:
+                block_slug = _slugify_station(block_raw)
+                block_counters[block_slug] = block_counters.get(block_slug, 0) + 1
+                root_to_label[root] = (
+                    f"{corridor_id}_PIXGRP_{block_slug}_{block_counters[block_slug]:02d}"
+                )
+            else:
+                block_counters[""] = block_counters.get("", 0) + 1
+                root_to_label[root] = f"{corridor_id}_PIXGRP_{block_counters['']:03d}"
         result[seg_id] = root_to_label[root]
     return result
 
@@ -285,6 +337,9 @@ def aggregate_segment_thermal_observations(
             to_3844_tx = pyproj.Transformer.from_crs(
                 st_src.crs, TARGET_METRIC_CRS, always_xy=True
             )
+            from_3844_tx = pyproj.Transformer.from_crs(
+                TARGET_METRIC_CRS, st_src.crs, always_xy=True
+            )
             inv_win_transform = ~win_transform
             is_projected_metric = bool(st_src.crs.is_projected)
         else:
@@ -293,6 +348,7 @@ def aggregate_segment_thermal_observations(
             win_transform = st_src.transform
             inv_win_transform = ~win_transform
             to_3844_tx = None
+            from_3844_tx = None
             is_projected_metric = False
 
         # First pass: compute per-segment coverage, area-weighted median, and native 100 m cells
@@ -309,13 +365,20 @@ def aggregate_segment_thermal_observations(
             valid_weights: list[float] = []
             valid_area = 0.0
             valid_native_cells: set[tuple[int, int]] = set()
-            footprint_native_cells: set[tuple[int, int]] = set()
 
-            if has_raster_overlap and buf_area > 0.0 and to_3844_tx is not None:
-                s_minx, s_miny, s_maxx, s_maxy = buf_3844.bounds
-                sr_minx, sr_miny, sr_maxx, sr_maxy = transform_bounds(
-                    TARGET_METRIC_CRS, st_src.crs, s_minx, s_miny, s_maxx, s_maxy
+            if (
+                has_raster_overlap
+                and buf_area > 0.0
+                and to_3844_tx is not None
+                and from_3844_tx is not None
+            ):
+                buf_src = shapely_transform(
+                    buf_3844,
+                    lambda coords, tx=from_3844_tx: np.column_stack(
+                        tx.transform(coords[:, 0], coords[:, 1])
+                    ),
                 )
+                sr_minx, sr_miny, sr_maxx, sr_maxy = buf_src.bounds
                 c0, r0 = inv_win_transform * (sr_minx, sr_maxy)
                 c1, r1 = inv_win_transform * (sr_maxx, sr_miny)
                 c_start = max(0, int(math.floor(min(c0, c1))) - 1)
@@ -323,42 +386,73 @@ def aggregate_segment_thermal_observations(
                 r_start = max(0, int(math.floor(min(r0, r1))) - 1)
                 r_stop = min(n_rows, int(math.ceil(max(r0, r1))) + 1)
 
-                for r_i in range(r_start, r_stop):
-                    for c_i in range(c_start, c_stop):
-                        x0, y0 = win_transform * (c_i, r_i)
-                        x1, y1 = win_transform * (c_i + 1, r_i + 1)
-                        pix_box_src = box(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
-                        pix_poly_3844 = shapely_transform(
-                            pix_box_src,
+                if r_stop > r_start and c_stop > c_start:
+                    rr, cc = np.meshgrid(
+                        np.arange(r_start, r_stop, dtype=np.int64),
+                        np.arange(c_start, c_stop, dtype=np.int64),
+                        indexing="ij",
+                    )
+                    r_flat = rr.ravel()
+                    c_flat = cc.ravel()
+                    x0 = win_transform.c + c_flat * win_transform.a + r_flat * win_transform.b
+                    y0 = win_transform.f + c_flat * win_transform.d + r_flat * win_transform.e
+                    x1 = (
+                        win_transform.c
+                        + (c_flat + 1) * win_transform.a
+                        + (r_flat + 1) * win_transform.b
+                    )
+                    y1 = (
+                        win_transform.f
+                        + (c_flat + 1) * win_transform.d
+                        + (r_flat + 1) * win_transform.e
+                    )
+                    pix_src = shapely.box(
+                        np.minimum(x0, x1),
+                        np.minimum(y0, y1),
+                        np.maximum(x0, x1),
+                        np.maximum(y0, y1),
+                    )
+                    hit_mask = shapely.intersects(pix_src, buf_src)
+                    if np.any(hit_mask):
+                        hit_r = r_flat[hit_mask]
+                        hit_c = c_flat[hit_mask]
+                        hit_x0 = x0[hit_mask]
+                        hit_y0 = y0[hit_mask]
+                        hit_x1 = x1[hit_mask]
+                        hit_y1 = y1[hit_mask]
+                        hit_boxes_3844 = shapely_transform(
+                            pix_src[hit_mask],
                             lambda coords, tx=to_3844_tx: np.column_stack(
                                 tx.transform(coords[:, 0], coords[:, 1])
                             ),
                         )
-                        if not pix_poly_3844.intersects(buf_3844):
-                            continue
-                        inter_area = float(pix_poly_3844.intersection(buf_3844).area)
-                        if inter_area <= 0.0:
-                            continue
+                        inter_areas = shapely.area(shapely.intersection(hit_boxes_3844, buf_3844))
+                        vals_hit = lst_celsius[hit_r, hit_c]
 
                         if is_projected_metric:
-                            cx = 0.5 * (x0 + x1)
-                            cy = 0.5 * (y0 + y1)
+                            cxs = 0.5 * (hit_x0 + hit_x1)
+                            cys = 0.5 * (hit_y0 + hit_y1)
                         else:
-                            cent = pix_poly_3844.centroid
-                            cx, cy = cent.x, cent.y
+                            cents = shapely.centroid(hit_boxes_3844)
+                            cxs = shapely.get_x(cents)
+                            cys = shapely.get_y(cents)
 
-                        native_cell = (
-                            int(math.floor(cx / LANDSAT9_NATIVE_RESOLUTION_M)),
-                            int(math.floor(cy / LANDSAT9_NATIVE_RESOLUTION_M)),
-                        )
-                        footprint_native_cells.add(native_cell)
+                        nxs = np.floor(cxs / LANDSAT9_NATIVE_RESOLUTION_M).astype(np.int64)
+                        nys = np.floor(cys / LANDSAT9_NATIVE_RESOLUTION_M).astype(np.int64)
 
-                        val = float(lst_celsius[r_i, c_i])
-                        if math.isfinite(val):
-                            valid_area += inter_area
-                            valid_vals.append(val)
-                            valid_weights.append(inter_area)
-                            valid_native_cells.add(native_cell)
+                        for area_w, val, nx, ny in zip(
+                            inter_areas, vals_hit, nxs, nys, strict=True
+                        ):
+                            w = float(area_w)
+                            if w <= 0.0:
+                                continue
+                            native_cell = (int(nx), int(ny))
+                            v_f = float(val)
+                            if math.isfinite(v_f):
+                                valid_area += w
+                                valid_vals.append(v_f)
+                                valid_weights.append(w)
+                                valid_native_cells.add(native_cell)
 
             valid_cov_pct = (
                 round(min(100.0, max(0.0, 100.0 * valid_area / buf_area)), 2)
@@ -376,7 +470,7 @@ def aggregate_segment_thermal_observations(
             else:
                 lst_med = None
 
-            segment_native_cells[seg_id] = footprint_native_cells
+            segment_native_cells[seg_id] = valid_native_cells
             interim.append(
                 {
                     "row": row,
@@ -399,8 +493,15 @@ def aggregate_segment_thermal_observations(
     else:
         baseline_c = None
 
+    segment_blocks = {
+        str(item["row"]["segment_id"]): str(item["row"]["from_station"])
+        for item in interim
+        if "from_station" in item["row"] and pd.notna(item["row"]["from_station"])
+    }
     shared_groups = compute_shared_pixel_groups(
-        segment_native_cells, corridor_id=corridor_id_first
+        segment_native_cells,
+        corridor_id=corridor_id_first,
+        segment_blocks=segment_blocks or None,
     )
     t_sun, t_shade, stress_mpa = _estimate_rail_physics_or_placeholder(
         air_temp_c=air_temp_c,
@@ -466,3 +567,214 @@ def write_thermal_observations_parquet(
     df = pd.DataFrame(records)
     df.to_parquet(output_path, index=False)
     return output_path
+
+
+def fetch_landsat9_corridor_scene(
+    scene_id: str,
+    segments_parquet_path: Path,
+    output_root_dir: Path,
+    *,
+    pad_m: float = 2000.0,
+    timeout_sec: float = 60.0,
+) -> tuple[Path, Path, dict[str, object]]:
+    """Fetch official USGS Landsat 9 C2 L2SP ST_B10 & QA_PIXEL corridor COGs via STAC.
+
+    Writes native-grid, unresampled GeoTIFF clips (``EPSG:32635``) and scene metadata JSON
+    into ``output_root_dir / scene_id`` (must live inside gitignored ``data/raw/``).
+    """
+    scene_dir = output_root_dir / scene_id
+    st_path = scene_dir / f"{scene_id}_ST_B10.TIF"
+    qa_path = scene_dir / f"{scene_id}_QA_PIXEL.TIF"
+    meta_path = scene_dir / f"{scene_id}_metadata.json"
+
+    if st_path.exists() and qa_path.exists() and meta_path.exists():
+        metadata = json.loads(meta_path.read_text(encoding="utf-8"))
+        return st_path, qa_path, metadata
+
+    gdf = gpd.read_parquet(segments_parquet_path)
+    if gdf.crs is None:
+        gdf = gdf.set_crs(TARGET_METRIC_CRS)
+    elif gdf.crs.to_string() != TARGET_METRIC_CRS:
+        gdf = gdf.to_crs(TARGET_METRIC_CRS)
+    minx, miny, maxx, maxy = gdf.geometry.buffer(pad_m).total_bounds
+
+    with httpx.Client(timeout=timeout_sec) as client:
+        item_resp = client.get(
+            f"{PLANETARY_COMPUTER_STAC_URL}/collections/landsat-c2-l2/items/{scene_id}"
+        )
+        item_resp.raise_for_status()
+        item = item_resp.json()
+
+        tok_resp = client.get(PLANETARY_COMPUTER_SAS_TOKEN_URL)
+        tok_resp.raise_for_status()
+        sas_token = str(tok_resp.json()["token"])
+
+    st_href = f"{item['assets']['lwir11']['href']}?{sas_token}"
+    qa_href = f"{item['assets']['qa_pixel']['href']}?{sas_token}"
+    props = item["properties"]
+
+    scene_dir.mkdir(parents=True, exist_ok=True)
+    env_opts = {
+        "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
+        "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".TIF,.tif",
+        "GDAL_HTTP_TIMEOUT": str(int(timeout_sec)),
+        "GDAL_HTTP_MAX_RETRY": "3",
+    }
+
+    with (
+        rasterio.Env(**env_opts),
+        rasterio.open(st_href) as st_src,
+        rasterio.open(qa_href) as qa_src,
+    ):
+        rminx, rminy, rmaxx, rmaxy = transform_bounds(
+            TARGET_METRIC_CRS, st_src.crs, minx, miny, maxx, maxy
+        )
+        raw_win = window_from_bounds(rminx, rminy, rmaxx, rmaxy, transform=st_src.transform)
+        col_off = max(0, int(math.floor(raw_win.col_off)))
+        row_off = max(0, int(math.floor(raw_win.row_off)))
+        col_end = min(st_src.width, int(math.ceil(raw_win.col_off + raw_win.width)))
+        row_end = min(st_src.height, int(math.ceil(raw_win.row_off + raw_win.height)))
+        clipped_win = Window(
+            col_off=col_off,
+            row_off=row_off,
+            width=col_end - col_off,
+            height=row_end - row_off,
+        )
+        win_transform = st_src.window_transform(clipped_win)
+
+        st_data = st_src.read(1, window=clipped_win)
+        qa_data = qa_src.read(1, window=clipped_win)
+
+        base_profile = {
+            "driver": "GTiff",
+            "height": st_data.shape[0],
+            "width": st_data.shape[1],
+            "count": 1,
+            "crs": st_src.crs,
+            "transform": win_transform,
+            "compress": "deflate",
+        }
+        with rasterio.open(st_path, "w", dtype=st_data.dtype, **base_profile) as dst_st:
+            dst_st.write(st_data, 1)
+        with rasterio.open(qa_path, "w", dtype=qa_data.dtype, **base_profile) as dst_qa:
+            dst_qa.write(qa_data, 1)
+
+        metadata = {
+            "scene_id": scene_id,
+            "source_sensor": "LANDSAT9_TIRS2",
+            "collection": "USGS Landsat 9 Collection 2 Level-2 (L2SP)",
+            "stac_source": "Microsoft Planetary Computer STAC mirror (official USGS C2 L2SP COGs)",
+            "license": "USGS Public Domain",
+            "acq_time_utc": props["datetime"],
+            "wrs_path": props.get("landsat:wrs_path"),
+            "wrs_row": props.get("landsat:wrs_row"),
+            "scene_cloud_cover_pct": props.get("eo:cloud_cover"),
+            "native_resolution_m": LANDSAT9_NATIVE_RESOLUTION_M,
+            "delivered_grid_m": LANDSAT9_DELIVERED_GRID_M,
+            "crs": str(st_src.crs),
+            "clipped_shape": [int(st_data.shape[0]), int(st_data.shape[1])],
+        }
+        meta_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+
+    return st_path, qa_path, metadata
+
+
+def fetch_open_meteo_era5_hourly(
+    lat: float,
+    lon: float,
+    acq_time_utc: datetime,
+    *,
+    timeout_sec: float = 30.0,
+) -> tuple[float, float, float, datetime, str]:
+    """Fetch ERA5-Land hourly air temp (°C), shortwave radiation (W/m²), and wind (m/s)."""
+    day_str = acq_time_utc.strftime("%Y-%m-%d")
+    target_hour = acq_time_utc.replace(minute=0, second=0, microsecond=0)
+    params = {
+        "latitude": round(lat, 4),
+        "longitude": round(lon, 4),
+        "start_date": day_str,
+        "end_date": day_str,
+        "hourly": "temperature_2m,shortwave_radiation,wind_speed_10m",
+        "wind_speed_unit": "ms",
+        "timezone": "UTC",
+    }
+    resp = httpx.get(OPEN_METEO_ARCHIVE_URL, params=params, timeout=timeout_sec)
+    resp.raise_for_status()
+    hourly = resp.json()["hourly"]
+    hour_iso = target_hour.strftime("%Y-%m-%dT%H:00")
+    idx = hourly["time"].index(hour_iso)
+    air_temp = float(hourly["temperature_2m"][idx])
+    solar_rad = max(0.0, float(hourly["shortwave_radiation"][idx]))
+    wind_ms = max(0.0, float(hourly["wind_speed_10m"][idx]))
+    return (
+        round(air_temp, 2),
+        round(solar_rad, 1),
+        round(wind_ms, 2),
+        target_hour,
+        "ERA5-Land / Open-Meteo Archive (CC BY 4.0)",
+    )
+
+
+def build_m300_thermal_parquet(
+    segments_parquet_path: Path,
+    raw_landsat_dir: Path,
+    output_parquet_path: Path,
+    *,
+    scene_ids: tuple[str, ...] = DEFAULT_M300_L9_SCENES,
+    buffer_radius_m: float = 100.0,
+) -> list[SegmentThermalObservation]:
+    """Download/load Landsat 9 scenes, aggregate onto M300 segments, and write Parquet."""
+    gdf = gpd.read_parquet(segments_parquet_path)
+    bb_gdf = gdf[gdf["from_station"].isin(["Brazi", "Crivina", "Periș"])]
+    ref_lat = float(bb_gdf["center_lat"].mean()) if not bb_gdf.empty else 44.72
+    ref_lon = float(bb_gdf["center_lon"].mean()) if not bb_gdf.empty else 26.01
+
+    all_observations: list[SegmentThermalObservation] = []
+    for scene_id in scene_ids:
+        st_path, qa_path, meta = fetch_landsat9_corridor_scene(
+            scene_id=scene_id,
+            segments_parquet_path=segments_parquet_path,
+            output_root_dir=raw_landsat_dir,
+        )
+        acq_ts = datetime.fromisoformat(str(meta["acq_time_utc"]).replace("Z", "+00:00"))
+        try:
+            air_c, rad_wm2, wind_ms, meteo_ts, meteo_src = fetch_open_meteo_era5_hourly(
+                ref_lat, ref_lon, acq_ts
+            )
+        except Exception:  # noqa: BLE001
+            air_c, rad_wm2, wind_ms, meteo_ts, meteo_src = (
+                25.0,
+                0.0,
+                2.0,
+                acq_ts,
+                "PENDING_METEO_P2_GATE2",
+            )
+
+        scene_obs = aggregate_segment_thermal_observations(
+            st_b10_path=st_path,
+            qa_pixel_path=qa_path,
+            segments_parquet_path=segments_parquet_path,
+            scene_id=scene_id,
+            pass_type="DAY",
+            acq_time_utc=acq_ts,
+            buffer_radius_m=buffer_radius_m,
+            meteo_source=meteo_src,
+            meteo_issue_time_utc=meteo_ts,
+            air_temp_c=air_c,
+            solar_rad_wm2=rad_wm2,
+            wind_speed_ms=wind_ms,
+        )
+        all_observations.extend(scene_obs)
+
+    write_thermal_observations_parquet(all_observations, output_parquet_path)
+    return all_observations
+
+
+if __name__ == "__main__":
+    out_parquet = Path("data/processed/thermal_obs_m300.parquet")
+    obs = build_m300_thermal_parquet(
+        segments_parquet_path=Path("data/processed/segments_m300.parquet"),
+        raw_landsat_dir=Path("data/raw/landsat9"),
+        output_parquet_path=out_parquet,
+    )
+    print(f"Generated {len(obs)} M300 thermal observations -> {out_parquet}")
