@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
+import pyarrow.parquet as pq
 import pytest
 import yaml
 from fastapi.testclient import TestClient
@@ -93,13 +94,43 @@ def test_fixtures_validate_against_frozen_pydantic_contracts() -> None:
     assert telemetry.source_type == "DEMO_REPLAY"
     assert telemetry.provenance == "HYPOTHETICAL"
 
-    for manifest_path in (
-        FIXTURES_DIR / "manifest.json",
-        REPO_ROOT / "data" / "processed" / "manifest.json",
-    ):
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        assert manifest["status"] == "DEMO_FIXTURE_ONLY"
-        assert manifest["aim_space_included"] is False
+    fixture_manifest = json.loads((FIXTURES_DIR / "manifest.json").read_text(encoding="utf-8"))
+    assert fixture_manifest["status"] == "DEMO_FIXTURE_ONLY"
+    assert fixture_manifest["aim_space_included"] is False
+
+    processed_manifest = json.loads(
+        (REPO_ROOT / "data" / "processed" / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert processed_manifest["status"] in {
+        "DEMO_FIXTURE_ONLY",
+        "PARTIAL_REAL_ARTIFACTS",
+        "COMPLETE_OFFLINE_BUNDLE",
+    }
+    assert processed_manifest["aim_space_included"] is False
+    assert processed_manifest["offline_demo_ready"] is True
+
+
+def test_processed_m300_parquet_artifacts_validate_against_contracts() -> None:
+    """Gate 1 CI Guard: Real M300 segments & Landsat 9 thermal Parquet must satisfy all schemas."""
+    segments_path = REPO_ROOT / "data" / "processed" / "segments_m300.parquet"
+    thermal_path = REPO_ROOT / "data" / "processed" / "thermal_obs_m300.parquet"
+    assert segments_path.exists() and thermal_path.exists()
+
+    seg_df = pq.read_table(segments_path).to_pandas()
+    assert len(seg_df) == 166
+    for rec in seg_df.to_dict(orient="records"):
+        cleaned = {k: (None if v != v else v) for k, v in rec.items()}
+        RailSegment.model_validate(cleaned)
+
+    therm_df = pq.read_table(thermal_path).to_pandas()
+    assert len(therm_df) == 332
+    assert set(therm_df["native_resolution_m"].unique()) == {100}
+    assert set(therm_df["pass_type"].unique()) == {"DAY"}
+    assert (therm_df["valid_coverage_pct"] < 50.0).any()
+    assert (therm_df["valid_coverage_pct"] >= 50.0).any()
+    for rec in therm_df.to_dict(orient="records"):
+        cleaned = {k: (None if v != v else v) for k, v in rec.items()}
+        SegmentThermalObservation.model_validate(cleaned)
 
 
 def test_openapi_contracts_are_valid_yaml() -> None:
@@ -243,9 +274,8 @@ def test_ci_aim_space_educational_firewall_leak_guard() -> None:
 # ==============================================================================
 
 
-@pytest.mark.xfail(strict=False, reason="Pending station implementation")
 def test_p2_landsat_scale_and_cloud_mask() -> None:
-    """P2 Gate 1/3: Verify L9 ST_B10 DN->°C scaling, DN==0->NaN, and QA_PIXEL bits 1,2,3,4,5,7."""
+    """P2 Gate 1/3 (PROMOTED): Verify L9 ST_B10 DN->°C scaling, DN==0->NaN, QA_PIXEL masking."""
     # Clear pixel DN=48000 -> 48000 * 0.00341802 + 149.0 - 273.15 = 39.91496 °C
     # Fill pixel DN=0 -> NaN
     # Cloud pixel QA_PIXEL bit 3 set (1 << 3 = 8) -> NaN
