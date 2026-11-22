@@ -42,7 +42,7 @@ paths:
             default: M300
       responses:
         "200":
-          description: List of RailSegment records (OBSERVED)
+          description: List of RailSegment records (OBSERVED), including optional WGS84 geometry_geojson LineStrings for MapLibre rendering
         "401":
           description: Missing or invalid authentication token
   /api/internal/heatmap:

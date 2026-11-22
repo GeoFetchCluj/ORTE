@@ -66,6 +66,10 @@ def test_fixtures_validate_against_frozen_pydantic_contracts() -> None:
     segments = [RailSegment.model_validate(item) for item in segments_raw]
     assert len(segments) == 3
     assert [s.segment_id for s in segments] == ["M300_SEG_001", "M300_SEG_002", "M300_SEG_003"]
+    assert all(
+        s.geometry_geojson is not None and len(s.geometry_geojson.coordinates) >= 2
+        for s in segments
+    )
 
     thermal_raw = json.loads((FIXTURES_DIR / "thermal_obs_demo.json").read_text(encoding="utf-8"))
     thermal_obs = [SegmentThermalObservation.model_validate(item) for item in thermal_raw]

@@ -10,6 +10,14 @@
     "crs": "EPSG:3844",
     "center_lat": 44.8425,
     "center_lon": 26.0165,
+    "geometry_geojson": {
+      "type": "LineString",
+      "coordinates": [
+        [26.0178, 44.8468],
+        [26.0165, 44.8425],
+        [26.0152, 44.8382]
+      ]
+    },
     "line_speed_baseline_kmh": 100.0,
     "provenance": "OBSERVED"
   },
@@ -24,6 +32,14 @@
     "crs": "EPSG:3844",
     "center_lat": 44.8342,
     "center_lon": 26.0138,
+    "geometry_geojson": {
+      "type": "LineString",
+      "coordinates": [
+        [26.0152, 44.8382],
+        [26.0138, 44.8342],
+        [26.0124, 44.8301]
+      ]
+    },
     "line_speed_baseline_kmh": 100.0,
     "provenance": "OBSERVED"
   },
@@ -38,6 +54,14 @@
     "crs": "EPSG:3844",
     "center_lat": 44.5735,
     "center_lon": 25.9512,
+    "geometry_geojson": {
+      "type": "LineString",
+      "coordinates": [
+        [25.9526, 44.5778],
+        [25.9512, 44.5735],
+        [25.9498, 44.5692]
+      ]
+    },
     "line_speed_baseline_kmh": 100.0,
     "provenance": "OBSERVED"
   }

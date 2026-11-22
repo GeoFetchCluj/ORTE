@@ -40,6 +40,15 @@ class TrainTripKey(BaseModel):
     )
 
 
+class GeoJsonLineString(BaseModel):
+    """WGS84 (EPSG:4326) GeoJSON LineString geometry for MapLibre GL JS rendering."""
+
+    type: Literal["LineString"] = "LineString"
+    coordinates: list[tuple[float, float]] = Field(
+        ..., min_length=2, description="Ordered [lon, lat] WGS84 coordinate pairs"
+    )
+
+
 class RailSegment(BaseModel):
     """~1 km station-bounded railway corridor segment on Corridor M300."""
 
@@ -56,6 +65,10 @@ class RailSegment(BaseModel):
     crs: str = Field(default="EPSG:3844", description="Projected metric CRS used for segmentation")
     center_lat: float = Field(..., ge=-90.0, le=90.0)
     center_lon: float = Field(..., ge=-180.0, le=180.0)
+    geometry_geojson: GeoJsonLineString | None = Field(
+        default=None,
+        description="Optional WGS84 (EPSG:4326) GeoJSON LineString for MapLibre track rendering",
+    )
     line_speed_baseline_kmh: float = Field(default=100.0, gt=0.0, le=200.0)
     provenance: Literal["OBSERVED"] = "OBSERVED"
 
