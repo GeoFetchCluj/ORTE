@@ -13,7 +13,7 @@
 - **Anchor Corridor:** **Romanian Railway Corridor M300** (*Brașov – Predeal – Ploiești – Brazi – Buftea – București Nord*), specifically anchored on:
   1. **Brazi – Buftea** (summer thermal stress & rail-buckling inspection hotspot).
   2. **Predeal – Timișu de Sus** (May 28, 2025 landslide corridor / EGMS InSAR case study).
-- **Anchor Train:** **IRN 473** (from official CFR Călători 2025–2026 XML on `data.gov.ro`, `OGL-ROU-1.0`).
+- **Anchor Train:** **IRN 473** (scraped server-side from `mersultrenurilor.infofer.ro` / `infofer.ro` / `cfrcalatori.ro` into `data/processed/irn473_schedule.parquet`, with optional local CFR XML fallback).
 - **Offline Reproducibility Requirement:** Demo Day MUST run 100% offline from committed pre-computed artifacts in `data/processed/` and `contracts/fixtures/`.
 
 ---
@@ -118,13 +118,13 @@ Violating ANY of the 8 rules below is an automatic PR rejection.
 - Push **ONLY** `AggregatedTrainTelemetry` (Pydantic `extra="forbid"`, sparse groups suppressed) across the one-way service-authenticated bridge (`POST /api/internal/telemetry/aggregate`).
 - Compliance baseline: **GDPR** (Arts. 4–7, 13, 17, 25, 32, 35 DPIA), **ANSPDCP Decision 174/2018 Art. 1(1)(g)**, **Romanian Law 506/2004**, and **NIS2** (**OUG 155/2024** & **Law 124/2025**).
 
-### Guardrail 7 — Authorized Infofer Scraping Hygiene
-- Poll Infofer **strictly server-side** inside `backend/public_api/infofer_worker.py` — **NEVER** directly from passenger browsers/phones.
-- Enforce `>= 60 s` minimum polling interval plus exponential backoff on errors/429s.
+### Guardrail 7 — Authorized Infofer & CFR Călători Scraping Hygiene
+- Scrape/poll **`infofer.ro`**, **`https://mersultrenurilor.infofer.ro/ro-RO/TrainsMap`** (and train detail pages such as `/ro-RO/Train/473`), and **`cfrcalatori.ro`** **strictly server-side** (inside `P3`'s schedule ETL and `P5`'s `backend/public_api/infofer_worker.py`) — **NEVER** directly from passenger browsers/phones.
+- Enforce `>= 60 s` minimum polling interval plus exponential backoff on errors/429s for live status polling.
 - Gate live polling behind `.env` (`INFOFER_SCRAPING_AUTHORIZED=true` + authorization token).
 - Explicitly distinguish `INFOFER_OPERATOR_GPS` (TFC/ATC operator GPS) vs `INFOFER_IRIS_APPROX` (station-passage approximation).
-- Continuously record snapshots to `data/processed/infofer_snapshot.parquet` so Demo Day runs 100% offline.
-- Static timetables MUST always come from official `data.gov.ro` CFR Călători XML (`OGL-ROU-1.0`).
+- Continuously record scraped schedules and live snapshots to `data/processed/irn473_schedule.parquet` and `data/processed/infofer_snapshot.parquet` so Demo Day runs 100% offline.
+- Optional local CFR XML files (if manually placed in `data/raw/`) remain supported as an offline fallback.
 
 ### Guardrail 8 — Frozen Contracts First
 - `contracts/schemas.py`, `contracts/internal_api.yaml`, and `contracts/public_api.yaml` are the **frozen source of truth**.

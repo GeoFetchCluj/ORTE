@@ -207,7 +207,7 @@ BEFORE answering or editing any file, run these commands and inspect their outpu
 
 <non_negotiable_guardrails>
 - Server-side JWT RBAC (`viewer` / `analyst` / `admin`) + structured audit log (`401` unauthenticated, `403` wrong role).
-- Parse official `data.gov.ro` CFR Călători 2025–2026 XML (`OGL-ROU-1.0`) for `IRN 473`; keep Train Date separate from Satellite Scene Date and OSM distance separate from official CFR km.
+- Scrape official `IRN 473` timetable server-side from `mersultrenurilor.infofer.ro` (`infofer.ro` / `https://mersultrenurilor.infofer.ro/ro-RO/TrainsMap`) or `cfrcalatori.ro` (optional local XML fallback) into `data/processed/irn473_schedule.parquet`; keep Train Date separate from Satellite Scene Date and OSM distance separate from official CFR km.
 - Never average multi-hazard layers into one black-box scalar; never output "certified safe speed" or automated dispatch commands (use "inspection priority" and "hypothetical scenario cap" with AGIFER 46°C & EU Reg. 402/2013 disclaimer).
 - What-If simulator: 10 km capped 100 -> 60 km/h MUST add exactly `+4.0 min` (`HYPOTHETICAL`). Single-track DES MUST be labeled `SCHEMATIC_SINGLE_TRACK_3STATIONS` & `HYPOTHETICAL`.
 - One-way bridge `POST /api/internal/telemetry/aggregate` MUST require bridge service token and accept ONLY `AggregatedTrainTelemetry` (`extra="forbid"`, zero PII).
@@ -291,7 +291,7 @@ BEFORE answering or editing any file, run these commands and inspect their outpu
 - Two-Zone Isolation (AST-enforced in pytest): ZERO imports from `backend.internal_api`, ZERO Zone 1 DB access, ZERO staff credentials.
 - GDPR Privacy-by-Design: NEVER persist to disk, log, or back up `raw_lat`, `raw_lon`, `user_id`, `device_id`, or `session_id`. Aggregate GPS strictly in memory: `60 s` sliding window, `120 s` staleness expiry reverting cleanly to Infofer/Schedule, states `NONE` (0) / `LOW_SINGLE` (1, local-only) / `DISCORDANT` (2 discordant) / `HIGH_CONCORDANT` (>=3 concordant median).
 - One-Way Bridge: push ONLY `AggregatedTrainTelemetry` (`extra="forbid"`, sparse groups suppressed) to `POST /api/internal/telemetry/aggregate` using `BRIDGE_SERVICE_TOKEN`.
-- Infofer Hygiene: server-side polling ONLY (`>= 60 s` interval, exponential backoff, `.env` gate `INFOFER_SCRAPING_AUTHORIZED`), distinguish `INFOFER_OPERATOR_GPS` vs `INFOFER_IRIS_APPROX`, record offline `data/processed/infofer_snapshot.parquet`. Schedule-first lookup MUST work at 0 GPS users.
+- Infofer Hygiene: server-side scraping/polling ONLY targeting `https://mersultrenurilor.infofer.ro/ro-RO/TrainsMap`, `infofer.ro`, and `cfrcalatori.ro` (`>= 60 s` interval, exponential backoff, `.env` gate `INFOFER_SCRAPING_AUTHORIZED`), distinguish `INFOFER_OPERATOR_GPS` vs `INFOFER_IRIS_APPROX`, record offline `data/processed/infofer_snapshot.parquet`. Schedule-first lookup MUST work at 0 GPS users.
 </non_negotiable_guardrails>
 
 <workflow_protocol>

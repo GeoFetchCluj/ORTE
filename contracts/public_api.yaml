@@ -19,7 +19,7 @@ paths:
           description: Healthy public service status
   /api/public/trains:
     get:
-      summary: List available trains from official data.gov.ro CFR XML schedule (OGL-ROU-1.0)
+      summary: List available trains from cached server-side Infofer / CFR Călători schedule snapshot
       responses:
         "200":
           description: List of train summaries (anchored on IRN 473)
@@ -35,7 +35,7 @@ paths:
             example: "IRN 473"
       responses:
         "200":
-          description: TrainSchedule (OBSERVED, OGL-ROU-1.0)
+          description: TrainSchedule (OBSERVED, scraped server-side from infofer.ro / mersultrenurilor.infofer.ro / cfrcalatori.ro)
         "404":
           description: Train not found
   /api/public/trains/{train_number}/position:

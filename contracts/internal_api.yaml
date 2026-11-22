@@ -102,7 +102,7 @@ paths:
           description: Segment not found
   /api/internal/trains/{train_number}:
     get:
-      summary: Retrieve official CFR XML schedule (IRN 473) + latest anonymized telemetry
+      summary: Retrieve IRN 473 schedule (scraped server-side from infofer.ro / mersultrenurilor.infofer.ro / cfrcalatori.ro) + latest anonymized telemetry
       security:
         - StaffBearerJWT: []
       parameters:
