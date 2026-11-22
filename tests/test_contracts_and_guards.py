@@ -20,7 +20,9 @@ import yaml
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from backend.internal_api.auth import issue_hs256_token
 from backend.internal_api.main import app as internal_app
+from backend.internal_api.settings import InternalApiSettings, get_settings
 from backend.public_api.gps_aggregator import InMemoryGpsAggregator
 from backend.public_api.main import app as public_app
 from backend.simulator.what_if import simulate_what_if_speed_cap
@@ -290,9 +292,8 @@ def test_p2_landsat_scale_and_cloud_mask() -> None:
     assert np.isnan(celsius[1, 1])
 
 
-@pytest.mark.xfail(strict=False, reason="Pending station implementation")
 def test_p3_what_if_10km_100_to_60_adds_4_minutes() -> None:
-    """P3 Gate 3: 10 km capped from 100 km/h (6.0 min) to 60 km/h (10.0 min) adds +4.0 min."""
+    """P3 Gate 3 (PROMOTED): 10 km capped 100 -> 60 km/h (6.0 -> 10.0 min) adds +4.0 min."""
     req = WhatIfRequest(
         train_number="IRN 473",
         restrictions=[
@@ -311,9 +312,8 @@ def test_p3_what_if_10km_100_to_60_adds_4_minutes() -> None:
     assert pytest.approx(result.added_delay_min, abs=1e-4) == 4.0
 
 
-@pytest.mark.xfail(strict=False, reason="Pending station implementation")
 def test_p3_internal_rbac_blocks_unauthenticated_and_wrong_role() -> None:
-    """P3 Gate 2: Internal endpoints must return 401 without JWT and 403 for viewer on What-If."""
+    """P3 Gate 2 (PROMOTED): Internal API returns 401 without JWT and 403 for viewer on What-If."""
     with TestClient(internal_app) as client:
         unauth = client.get("/api/internal/rail-segments")
         assert unauth.status_code == 401
@@ -334,6 +334,84 @@ def test_p3_internal_rbac_blocks_unauthenticated_and_wrong_role() -> None:
             },
         )
         assert viewer_post.status_code == 403
+
+
+def test_p3_internal_rbac_jwt_security_and_demo_mode_gate() -> None:
+    """P3 Gate 2 Security Regression: HS256 JWT verification, role gates & demo-mode switch."""
+    payload = {
+        "train_number": "IRN 473",
+        "restrictions": [
+            {
+                "segment_id": "M300_SEG_001",
+                "length_km": 10.0,
+                "baseline_speed_kmh": 100.0,
+                "capped_speed_kmh": 60.0,
+            }
+        ],
+    }
+
+    with TestClient(internal_app) as client:
+        segs = client.get(
+            "/api/internal/rail-segments",
+            headers={"Authorization": "Bearer viewer-demo-token"},
+        )
+        assert segs.status_code == 200
+        assert len(segs.json()) == 166
+
+        ok_what_if = client.post(
+            "/api/internal/simulations/what-if",
+            headers={"Authorization": "Bearer analyst-demo-token"},
+            json=payload,
+        )
+        assert ok_what_if.status_code == 200
+        assert ok_what_if.json()["added_delay_min"] == pytest.approx(4.0, abs=1e-4)
+
+    # Verify non-demo mode rejects demo tokens, expired/wrong-secret JWTs, and accepts valid HS256
+    secret = "test-p1-ci-secret"
+    internal_app.dependency_overrides[get_settings] = lambda: InternalApiSettings(
+        internal_jwt_secret=secret,
+        offline_demo_mode=False,
+    )
+    try:
+        with TestClient(internal_app) as client:
+            demo_denied = client.get(
+                "/api/internal/rail-segments",
+                headers={"Authorization": "Bearer viewer-demo-token"},
+            )
+            assert demo_denied.status_code == 401
+
+            wrong_secret_tok = issue_hs256_token(subject="u1", role="analyst", secret="other")
+            assert (
+                client.post(
+                    "/api/internal/simulations/what-if",
+                    headers={"Authorization": f"Bearer {wrong_secret_tok}"},
+                    json=payload,
+                ).status_code
+                == 401
+            )
+
+            expired_tok = issue_hs256_token(
+                subject="u1", role="analyst", secret=secret, ttl_sec=10, now=1_000_000.0
+            )
+            assert (
+                client.post(
+                    "/api/internal/simulations/what-if",
+                    headers={"Authorization": f"Bearer {expired_tok}"},
+                    json=payload,
+                ).status_code
+                == 401
+            )
+
+            valid_tok = issue_hs256_token(subject="p3-ci", role="analyst", secret=secret)
+            valid_resp = client.post(
+                "/api/internal/simulations/what-if",
+                headers={"Authorization": f"Bearer {valid_tok}"},
+                json=payload,
+            )
+            assert valid_resp.status_code == 200
+            assert valid_resp.json()["provenance"] == "HYPOTHETICAL"
+    finally:
+        internal_app.dependency_overrides.pop(get_settings, None)
 
 
 @pytest.mark.xfail(strict=False, reason="Pending station implementation")
