@@ -32,7 +32,6 @@ from backend.internal_api.auth import (
     Principal,
     require_role,
 )
-from backend.internal_api.models import InternalTrainDetail
 from backend.internal_api.store import (
     TrainNotFoundError,
     TrainNotRunningError,
@@ -42,6 +41,7 @@ from backend.internal_api.store import (
 )
 from backend.simulator.what_if import simulate_what_if_speed_cap
 from contracts.schemas import (
+    InternalTrainDetail,
     RailSegment,
     SegmentThermalObservation,
     WhatIfRequest,
