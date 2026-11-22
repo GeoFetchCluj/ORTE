@@ -29,6 +29,7 @@ from backend.simulator.what_if import simulate_what_if_speed_cap
 from contracts.schemas import (
     AggregatedTrainTelemetry,
     HazardObservation,
+    InternalTrainDetail,
     RailSegment,
     SegmentThermalObservation,
     TrainSchedule,
@@ -433,8 +434,9 @@ def test_p3_internal_trains_irn473_schedule_endpoint() -> None:
             headers={"Authorization": "Bearer viewer-demo-token"},
         )
         assert resp.status_code == 200
-        body = resp.json()
-        schedule = TrainSchedule.model_validate(body["schedule"])
+        detail = InternalTrainDetail.model_validate(resp.json())
+        schedule = detail.schedule
+        assert detail.latest_telemetry is None
         assert schedule.source_license == "OGL-ROU-1.0"
         assert schedule.provenance == "OBSERVED"
         linked_segments = {s.segment_id for s in schedule.stops if s.segment_id is not None}

@@ -27,7 +27,7 @@ Designed for infrastructure engineers, dispatch analysts, and inspection planner
   - **Sentinel-2 L2A NDVI** seasonal corridor vegetation context (never marketed as real-time fallen-tree detection).
   - **EMSC FDSN** seismic event feed (`M_L`).
   - Multi-signal filters: `"At least 2 signals active"` and `"Missing observation"`.
-- **Official Train Timetable Integration (`IRN 473`):** Scraped server-side from **`mersultrenurilor.infofer.ro`** (`infofer.ro` / `TrainsMap`) and **`cfrcalatori.ro`** into offline `data/processed/irn473_schedule.parquet` (with optional local CFR XML fallback), displaying Train Circulation Date separately from Archived Satellite Scene Date and official CFR km separately from OSM geometric distance.
+- **Official CFR Călători Timetable Integration (`IRN 473`):** Parsed from the official 2025–2026 CFR Călători XML via the `data.gov.ro` CKAN API (`OGL-ROU-1.0`, valid `2025-12-14`–`2026-12-12`) into offline `data/processed/irn473_schedule.parquet` (74 timing points, 16 linked M300 segments), displaying Train Circulation Date separately from Archived Satellite Scene Date and official CFR km separately from OSM geometric distance.
 - **Decision-Support Simulators (Strictly Labeled `HYPOTHETICAL`):**
   - **Manual What-If Speed Cap Simulator:** Evaluates hypothetical travel-time delta across restricted corridor segments (e.g., 10 km capped from 100 km/h to 60 km/h adds `+4.0 min`). Never outputs automated safety orders.
   - **Schematic Single-Track DES Conflict Simulator:** Didactic 3-station / 1-crossing-loop / 2-opposing-train Discrete Event Simulator illustrating single-track delay cascades (justified by CFR DRR 2026: 7,600 km of 10,615 km of the Romanian network is single track).
@@ -141,7 +141,7 @@ See [`TEAM_PLAN.md`](TEAM_PLAN.md) for Weekly Acceptance Gates (Gates 1–5), De
 
 | Dataset | Provider | License / Terms |
 | :--- | :--- | :--- |
-| Train Timetables & Live Status (`IRN 473`) | `infofer.ro` / `mersultrenurilor.infofer.ro` (`TrainsMap`) / `cfrcalatori.ro` (server-side scrape + offline Parquet snapshot; optional local CFR XML fallback) | Authorized server-side fetch + offline snapshot |
+| CFR Călători 2025–2026 Train Timetables (XML) | `data.gov.ro` CKAN API / SNTFC CFR Călători S.A. | `OGL-ROU-1.0` |
 | Railway Centerlines & Station Geometry | OpenStreetMap Contributors | `ODbL 1.0` |
 | Sentinel-3 SLSTR LST, Sentinel-2 L2A, EGMS InSAR, CLMS SWI/FSC, DEM GLO-30 | European Union / Copernicus | Free & Open (`CC BY 4.0` / Copernicus License) |
 | Landsat 9 Collection 2 Level-2 (`ST_B10`) | USGS / NASA (independently downloaded via EarthExplorer) | Public Domain (USGS) |

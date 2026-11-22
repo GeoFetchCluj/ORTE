@@ -14,43 +14,61 @@
   "stops": [
     {
       "station_name": "Brașov",
+      "stop_type": "ORIGIN",
       "arrival_local": null,
       "departure_local": "08:52",
+      "arrival_day_offset": null,
+      "departure_day_offset": 0,
       "official_cfr_km": 166.3,
       "segment_id": null
     },
     {
       "station_name": "Predeal",
+      "stop_type": "COMMERCIAL",
       "arrival_local": "09:24",
       "departure_local": "09:26",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
       "official_cfr_km": 140.4,
       "segment_id": null
     },
     {
       "station_name": "Ploiești Vest",
+      "stop_type": "COMMERCIAL",
       "arrival_local": "10:42",
       "departure_local": "10:44",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
       "official_cfr_km": 59.0,
       "segment_id": null
     },
     {
       "station_name": "Brazi",
+      "stop_type": "PASS",
       "arrival_local": "10:52",
-      "departure_local": "10:53",
+      "departure_local": "10:52",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
       "official_cfr_km": 50.2,
       "segment_id": "M300_SEG_001"
     },
     {
       "station_name": "Buftea",
+      "stop_type": "PASS",
       "arrival_local": "11:16",
-      "departure_local": "11:17",
+      "departure_local": "11:16",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
       "official_cfr_km": 20.5,
       "segment_id": "M300_SEG_003"
     },
     {
       "station_name": "București Nord",
+      "stop_type": "DESTINATION",
       "arrival_local": "11:34",
       "departure_local": null,
+      "arrival_day_offset": 0,
+      "departure_day_offset": null,
       "official_cfr_km": 0.0,
       "segment_id": null
     }
