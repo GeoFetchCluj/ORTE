@@ -1,0 +1,132 @@
+/**
+ * TypeScript DTOs mirroring frozen Pydantic v2 contracts in `contracts/schemas.py`
+ * and OpenAPI 3.1 endpoints in `contracts/public_api.yaml` (Zone 2 ONLY).
+ */
+
+export type ProvenanceTag = "OBSERVED" | "MODELED" | "HYPOTHETICAL";
+
+export type PositionSourceType =
+  | "SCHEDULE"
+  | "INFOFER_OPERATOR_GPS"
+  | "INFOFER_IRIS_APPROX"
+  | "GPS_AGGREGATED"
+  | "DEMO_REPLAY";
+
+export type ConfidenceClass =
+  | "NONE"
+  | "LOW_SINGLE"
+  | "DISCORDANT"
+  | "HIGH_CONCORDANT";
+
+export interface TrainTripKey {
+  operator: string;
+  train_number: string;
+  service_date: string; // ISO YYYY-MM-DD (kept separate from EO scene dates)
+  direction: "UP" | "DOWN";
+  schedule_edition: string;
+}
+
+export interface RailSegment {
+  segment_id: string;
+  corridor_id: string;
+  from_station: string;
+  to_station: string;
+  geom_dist_start_m: number;
+  geom_dist_end_m: number;
+  official_cfr_km: string | null;
+  crs: string;
+  center_lat: number;
+  center_lon: number;
+  line_speed_baseline_kmh: number;
+  provenance: "OBSERVED";
+}
+
+export interface TrainScheduleStop {
+  station_name: string;
+  arrival_local: string | null;
+  departure_local: string | null;
+  official_cfr_km: number | null;
+  segment_id: string | null;
+}
+
+export interface TrainSchedule {
+  trip_key: TrainTripKey;
+  corridor_id: string;
+  origin: string;
+  destination: string;
+  source_license: string;
+  provenance: "OBSERVED";
+  stops: TrainScheduleStop[];
+}
+
+export interface InfoferTrainSnapshot {
+  trip_key: TrainTripKey;
+  source_type: "INFOFER_OPERATOR_GPS" | "INFOFER_IRIS_APPROX";
+  last_station: string;
+  delay_min: number;
+  fetched_at_utc: string;
+  is_cached_fallback: boolean;
+  provenance: "OBSERVED";
+}
+
+export interface AggregatedTrainTelemetry {
+  trip_key: TrainTripKey;
+  segment_id: string;
+  progress_m: number;
+  window_start_utc: string;
+  window_end_utc: string;
+  observation_age_sec: number;
+  source_type: PositionSourceType;
+  confidence_class: ConfidenceClass;
+  provenance: ProvenanceTag;
+}
+
+export interface PublicHealthResponse {
+  status: string;
+  service: string;
+  zone: string;
+  isolated_from_internal_db: boolean;
+}
+
+export interface PublicTrainSummary {
+  train_number: string;
+  operator: string;
+  corridor_id: string;
+  origin: string;
+  destination: string;
+  service_date: string;
+  schedule_edition: string;
+  source_license: string;
+  provenance: "OBSERVED";
+}
+
+export interface LocationSessionRequest {
+  action: "start" | "stop";
+  train_number: string;
+  ephemeral_token?: string;
+  consent_granted: boolean;
+}
+
+export interface LocationSessionResponse {
+  status: "started" | "stopped";
+  ephemeral_token: string;
+  window_sec: number;
+  expiry_sec: number;
+}
+
+export interface PassengerObservationRequest {
+  ephemeral_token: string;
+  trip_key: TrainTripKey;
+  segment_id: string;
+  progress_m: number;
+  observed_at_utc: string;
+}
+
+export interface DemoReplayRequest {
+  train_number: string;
+  step_index?: number;
+  confidence_class?: ConfidenceClass;
+  observation_age_sec?: number;
+}
+
+export type ApiConnectionMode = "LIVE_PUBLIC_API" | "OFFLINE_FIXTURE_FALLBACK";
