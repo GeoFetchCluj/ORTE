@@ -3,15 +3,31 @@
 Station Owner: P3 (P3_Radu)
 Contract Spec: contracts/internal_api.yaml
 
-Day-0 Runnable Skeleton exposing `/health`. Station P3 implements JWT RBAC
-(`viewer` / `analyst` / `admin`), audit logging, CFR XML / Parquet query routes,
-What-If & DES endpoints, Jury Scoreboard, and the service-authenticated one-way
-telemetry bridge (`POST /api/internal/telemetry/aggregate`).
+Implemented:
+- `/health` (public).
+- Server-side JWT RBAC (`viewer` / `analyst` / `admin`) + structured audit log
+  (`backend.internal_api.auth`, `backend.internal_api.audit`).
+- `GET /api/internal/rail-segments` (viewer+) from `data/processed/segments_m300.parquet`.
+- `POST /api/internal/simulations/what-if` (analyst | admin), `HYPOTHETICAL` only.
+
+Pending (see PLAN.md): CFR XML `IRN 473` schedule route, heatmap / hazard routes,
+DES endpoint, Jury Scoreboard, and the service-token one-way telemetry bridge.
 """
 
 from __future__ import annotations
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Query, Request
+
+from backend.internal_api.audit import audit_event
+from backend.internal_api.auth import (
+    ANALYST_OR_ABOVE,
+    VIEWER_OR_ABOVE,
+    Principal,
+    require_role,
+)
+from backend.internal_api.store import list_rail_segments
+from backend.simulator.what_if import simulate_what_if_speed_cap
+from contracts.schemas import RailSegment, WhatIfRequest, WhatIfResult
 
 app = FastAPI(
     title="ORTE Internal Platform API (Zone 1)",
@@ -29,3 +45,45 @@ async def health() -> dict[str, str | bool]:
         "zone": "ZONE_1_INTERNAL_STAFF",
         "isolated_from_public_db": True,
     }
+
+
+@app.get(
+    "/api/internal/rail-segments",
+    response_model=list[RailSegment],
+    tags=["corridor"],
+    summary="List Corridor M300 ~1 km station-bounded railway segments",
+)
+def get_rail_segments(
+    corridor_id: str = Query(default="M300", min_length=1),
+    _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
+) -> list[RailSegment]:
+    """Return `OBSERVED` segments with OSM geometric distance kept separate from CFR km."""
+    return list_rail_segments(corridor_id)
+
+
+@app.post(
+    "/api/internal/simulations/what-if",
+    response_model=WhatIfResult,
+    tags=["simulations"],
+    summary="Run manual hypothetical speed cap travel-time delta simulation (analyst | admin)",
+)
+def run_what_if_simulation(
+    body: WhatIfRequest,
+    request: Request,
+    principal: Principal = Depends(require_role(*ANALYST_OR_ABOVE)),
+) -> WhatIfResult:
+    """Return a `HYPOTHETICAL` scenario result with the mandatory disclaimer."""
+    result = simulate_what_if_speed_cap(body)
+    audit_event(
+        "simulation.what_if",
+        outcome="ALLOW",
+        request=request,
+        status_code=200,
+        subject=principal.subject,
+        role=principal.role,
+        auth_method=principal.auth_method,
+        train_number=body.train_number,
+        restriction_count=len(body.restrictions),
+        added_delay_min=result.added_delay_min,
+    )
+    return result

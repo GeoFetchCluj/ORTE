@@ -6,6 +6,7 @@
 - **Milestone:** **Week 1 Gate 1 `[P2]` Complete** — `pipeline/eo_open.py` (`test_p2_landsat_scale_and_cloud_mask` XPASS), real OSM M300 segmentation (`data/processed/segments_m300.parquet`, 166 segments / 166.37 km in `EPSG:3844`), and 2 real USGS Landsat 9 C2 L2SP scenes (`LC09_L2SP_183029_20240709_02_T1` clear heatwave + `LC09_L2SP_183029_20240725_02_T1` partially cloud-occluded) aggregated into `data/processed/thermal_obs_m300.parquet` (332 validated rows).
 - **Next Gate:** **Gate 1 (Target: 2026-11-20)** — Render at least 1 real `Brazi–Buftea` segment on MapLibre with Landsat 9 LST, UTC acquisition timestamp, scene ID, valid coverage %, and linked `IRN 473` schedule.
 - **Demo Day:** 2026-12-12 (Submission: 2026-12-11 | Feature Freeze / Gate 4: 2026-12-07)
+- **P3 Progress (2026-11-22):** Server-side JWT RBAC + JSON audit log, guarded `GET /api/internal/rail-segments` (166 real M300 segments) and `POST /api/internal/simulations/what-if` (`+4.0 min`, `HYPOTHETICAL`) on `feat/p3-internal-api`; `test_p3_internal_rbac_blocks_unauthenticated_and_wrong_role` & `test_p3_what_if_10km_100_to_60_adds_4_minutes` XPASS (awaiting `[P1]` promotion). Next `[P3]`: CFR XML `IRN 473` ETL + `GET /api/internal/trains/{train_number}`.
 - **Active Blockers:** None. All 6 stations (`P1`–`P6`) are unblocked against frozen contracts (`contracts/schemas.py`) and deterministic fixtures (`contracts/fixtures/`).
 
 > ### Day-10 Stop-Loss Rule (2026-11-29 Checkpoint)
@@ -37,7 +38,7 @@
 ### Acceptance Gate 2 (Target: Nov 25)
 - [ ] `[P2]` Implement Piloto et al. `railtemp` full-sun vs. shade rail temperature model and idealized axial thermal stress (`T_n` parameter) in `pipeline/rail_physics.py`; verify equations with Claude Opus 5.5 audit.
 - [ ] `[P2]` Generate national 1 km Sentinel-3 SLSTR L2 LST thermal backdrop (`data/processed/s3_romania_backdrop.parquet`) and update `data/processed/manifest.json`.
-- [ ] `[P3]` Implement server-side JWT RBAC (`viewer` / `analyst` / `admin`) + structured audit log in `backend/internal_api/main.py`; pass `test_p3_internal_rbac_blocks_unauthenticated_and_wrong_role`.
+- [x] `[P3]` Implement server-side JWT RBAC (`viewer` / `analyst` / `admin`) + structured audit log in `backend/internal_api/main.py`; pass `test_p3_internal_rbac_blocks_unauthenticated_and_wrong_role`.
 - [ ] `[P4]` Add GRAY (`Insufficient Data`) styling for `< 50.0%` valid coverage, `shared_pixel_group` callout on adjacent segments, and explicit three-way `OBSERVED` / `MODELED` / `HYPOTHETICAL` badges + Train Date vs. Scene Date separation.
 - [ ] `[P5]` Bootstrap `backend/public_api/` schedule-first endpoints (`GET /api/public/trains`, `GET /api/public/trains/{train_number}`, `GET /api/public/trains/{train_number}/position`) working at 0 GPS users.
 - [x] `[P6]` Bootstrap mobile-first PWA shell in `frontend/passenger/` (React + TypeScript + Vite + MapLibre GL JS) consuming `public_api` (`:8002`) / `contracts/fixtures/` for schedule-first `IRN 473` lookup at 0 GPS users.
@@ -50,7 +51,7 @@
 *Goal: Complete What-If & DES simulators, independent multi-hazard layers, Infofer/GPS hybrid + 120 s expiry, and Day-10 Stop-Loss verification.*
 
 ### Acceptance Gate 3 (Target: Dec 2)
-- [ ] `[P3]` Implement manual What-If speed cap travel-time delta simulator in `backend/simulator/what_if.py` (`POST /api/internal/simulations/what-if`); verify 10 km capped 100 -> 60 km/h adds `+4.0 min` and pass `test_p3_what_if_10km_100_to_60_adds_4_minutes`.
+- [x] `[P3]` Implement manual What-If speed cap travel-time delta simulator in `backend/simulator/what_if.py` (`POST /api/internal/simulations/what-if`); verify 10 km capped 100 -> 60 km/h adds `+4.0 min` and pass `test_p3_what_if_10km_100_to_60_adds_4_minutes`.
 - [ ] `[P3]` Implement schematic 3-station / 1-crossing-loop / 2-opposing-train single-track DES simulator in `backend/simulator/single_track_des.py` (`POST /api/internal/simulations/des`, labeled `SCHEMATIC_SINGLE_TRACK_3STATIONS` & `HYPOTHETICAL`); audit edge cases with Claude Opus 5.5.
 - [ ] `[P3]` Expose service-token protected one-way telemetry bridge `POST /api/internal/telemetry/aggregate` accepting strictly `AggregatedTrainTelemetry` (`extra="forbid"`).
 - [ ] `[P2]` Ingest independent multi-hazard layers into `data/processed/hazards_m300.parquet`: Copernicus EGMS InSAR (incl. Predeal–Timișu de Sus May 28, 2025 corridor case study), ERA5-Land/Open-Meteo precipitation & frost, CLMS SWI/FSC, DEM GLO-30 slope, Sentinel-2 L2A NDVI, and EMSC FDSN seismic events.
