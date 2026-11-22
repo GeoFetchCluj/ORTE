@@ -418,6 +418,39 @@ def test_p3_internal_rbac_jwt_security_and_demo_mode_gate() -> None:
         internal_app.dependency_overrides.pop(get_settings, None)
 
 
+def test_p3_internal_trains_irn473_schedule_endpoint() -> None:
+    """P3 Gate 1 Regression: Real OGL-ROU-1.0 IRN 473 Parquet served on /api/internal/trains."""
+    schedule_parquet = REPO_ROOT / "data" / "processed" / "irn473_schedule.parquet"
+    assert schedule_parquet.exists()
+    assert len(pq.read_table(schedule_parquet)) == 74
+
+    with TestClient(internal_app) as client:
+        assert client.get("/api/internal/trains/IRN%20473").status_code == 401
+
+        resp = client.get(
+            "/api/internal/trains/IRN%20473",
+            params={"service_date": "2026-12-11"},
+            headers={"Authorization": "Bearer viewer-demo-token"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        schedule = TrainSchedule.model_validate(body["schedule"])
+        assert schedule.source_license == "OGL-ROU-1.0"
+        assert schedule.provenance == "OBSERVED"
+        linked_segments = {s.segment_id for s in schedule.stops if s.segment_id is not None}
+        assert {"M300_SEG_001", "M300_SEG_017", "M300_SEG_116", "M300_SEG_151"}.issubset(
+            linked_segments
+        )
+
+        # Date outside 2025-12-14 .. 2026-12-12 validity window must return 404
+        out_of_window = client.get(
+            "/api/internal/trains/IRN%20473",
+            params={"service_date": "2027-01-05"},
+            headers={"Authorization": "Bearer viewer-demo-token"},
+        )
+        assert out_of_window.status_code == 404
+
+
 @pytest.mark.xfail(strict=False, reason="Pending station implementation")
 def test_p5_gps_expires_after_120s_and_rejects_discordant_pair() -> None:
     """P5 Gate 3: GPS pings >120 s expire to NONE/fallback; discordant 2-user pair -> DISCORDANT."""

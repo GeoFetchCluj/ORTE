@@ -53,11 +53,16 @@
       "provenance": "OBSERVED"
     },
     {
-      "artifact_id": "irn473_schedule_demo",
-      "path": "contracts/fixtures/irn473_schedule_demo.json",
-      "status": "DEMO_FIXTURE_ONLY",
-      "schedule_edition": "2025-2026_OGL_20251208",
-      "source": "data.gov.ro CFR Călători XML 2025-2026 (placeholder fixture pending P3 ETL)",
+      "artifact_id": "irn473_schedule",
+      "path": "data/processed/irn473_schedule.parquet",
+      "status": "REAL_PROCESSED",
+      "record_count": 74,
+      "linked_m300_segments": 16,
+      "sha256": "84c42f4e7531499371c8b5c5ad1bdf31806206dc194f5f14c8409a636053588f",
+      "schedule_edition": "2025-2026",
+      "valid_from": "2025-12-14",
+      "valid_to": "2026-12-12",
+      "source": "data.gov.ro CKAN API — Mers tren SNTFC CFR Călători S.A. 2025-2026 (trenuri-2025-2026_sntfc.xml, sha256 97bebe5d...c467)",
       "license": "OGL-ROU-1.0",
       "provenance": "OBSERVED"
     },
