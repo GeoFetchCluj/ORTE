@@ -38,6 +38,7 @@ from contracts.schemas import (
     WhatIfSegmentRestriction,
 )
 from pipeline.eo_open import scale_landsat9_st_b10_to_celsius
+from pipeline.rail_physics import estimate_rail_temp_and_stress
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FIXTURES_DIR = REPO_ROOT / "contracts" / "fixtures"
@@ -451,6 +452,81 @@ def test_p3_internal_trains_irn473_schedule_endpoint() -> None:
             headers={"Authorization": "Bearer viewer-demo-token"},
         )
         assert out_of_window.status_code == 404
+
+
+def test_p2_rail_physics_and_s3_backdrop_guardrails() -> None:
+    """P2 Gate 2 Regression: UIC 60 railtemp physics invariants & 1 km S3 SLSTR backdrop."""
+    hot = estimate_rail_temp_and_stress(35.0, 850.0, 1.5, t_neutral_c=25.0)
+    assert hot.provenance == "MODELED"
+    assert hot.t_rail_est_sun_c > hot.t_rail_est_shade_c > 35.0
+    assert hot.ideal_thermal_stress_mpa < 0.0  # compressive stress above T_n
+
+    cold = estimate_rail_temp_and_stress(5.0, 100.0, 3.0, t_neutral_c=25.0)
+    assert cold.ideal_thermal_stress_mpa > 0.0  # tensile stress below T_n
+
+    with pytest.raises(ValueError):
+        estimate_rail_temp_and_stress(30.0, -10.0, 1.0)
+
+    s3_path = REPO_ROOT / "data" / "processed" / "s3_romania_backdrop.parquet"
+    assert s3_path.exists()
+    s3_df = pq.read_table(
+        s3_path,
+        columns=[
+            "source_sensor",
+            "native_resolution_m",
+            "pass_type",
+            "provenance",
+            "lst_c",
+            "is_cloud_masked",
+        ],
+    ).to_pandas()
+    assert len(s3_df) == 233_566
+    assert set(s3_df["source_sensor"].unique()) == {"SENTINEL3_SLSTR"}
+    assert set(s3_df["native_resolution_m"].unique()) == {1000}
+    assert set(s3_df["pass_type"].unique()) == {"DAY"}
+    assert set(s3_df["provenance"].unique()) == {"OBSERVED"}
+    assert s3_df[s3_df["is_cloud_masked"]]["lst_c"].isna().all()
+
+
+def test_p3_internal_heatmap_geometry_and_stop_types() -> None:
+    """P3 Gate 1/2 Regression: /heatmap, WGS84 geometry_geojson & stop_type/day offsets."""
+    with TestClient(internal_app) as client:
+        assert client.get("/api/internal/heatmap").status_code == 401
+
+        hdr = {"Authorization": "Bearer viewer-demo-token"}
+        heatmap = client.get("/api/internal/heatmap", headers=hdr)
+        assert heatmap.status_code == 200
+        rows = heatmap.json()
+        assert len(rows) == 332
+        assert {r["pass_type"] for r in rows} == {"DAY"}
+
+        cloudy = client.get(
+            "/api/internal/heatmap",
+            params={"scene_id": "LC09_L2SP_183029_20240725_02_T1"},
+            headers=hdr,
+        )
+        assert cloudy.status_code == 200
+        cloudy_rows = cloudy.json()
+        assert len(cloudy_rows) == 166
+        assert any(
+            r["valid_coverage_pct"] < 50.0 and r["lst_median_c"] is None for r in cloudy_rows
+        )
+
+        segs = client.get("/api/internal/rail-segments", headers=hdr).json()
+        assert len(segs) == 166
+        assert all(
+            s["geometry_geojson"] is not None and len(s["geometry_geojson"]["coordinates"]) >= 2
+            for s in segs
+        )
+
+        train = client.get(
+            "/api/internal/trains/IRN%20473",
+            params={"service_date": "2026-12-11"},
+            headers=hdr,
+        ).json()
+        stops_by_seg = {s["segment_id"]: s for s in train["schedule"]["stops"] if s["segment_id"]}
+        assert stops_by_seg["M300_SEG_116"]["stop_type"] == "PASS"
+        assert stops_by_seg["M300_SEG_001"]["arrival_day_offset"] == 1
 
 
 @pytest.mark.xfail(strict=False, reason="Pending station implementation")
