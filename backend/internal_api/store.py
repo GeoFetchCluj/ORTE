@@ -12,45 +12,134 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 from functools import lru_cache
+from pathlib import Path
+from typing import Any, Literal, TypeVar
 
+import geopandas as gpd
 import pyarrow.parquet as pq
+from pydantic import BaseModel
 
 from backend.internal_api.settings import REPO_ROOT
-from contracts.schemas import RailSegment, TrainSchedule, TrainScheduleStop, TrainTripKey
+from contracts.schemas import (
+    GeoJsonLineString,
+    RailSegment,
+    SegmentThermalObservation,
+    TrainSchedule,
+    TrainScheduleStop,
+    TrainTripKey,
+)
 
 logger = logging.getLogger(__name__)
 
-SEGMENTS_PARQUET = REPO_ROOT / "data" / "processed" / "segments_m300.parquet"
-SEGMENTS_FIXTURE = REPO_ROOT / "contracts" / "fixtures" / "segments_demo.json"
-SCHEDULE_PARQUET = REPO_ROOT / "data" / "processed" / "irn473_schedule.parquet"
-SCHEDULE_FIXTURE = REPO_ROOT / "contracts" / "fixtures" / "irn473_schedule_demo.json"
+PROCESSED_DIR = REPO_ROOT / "data" / "processed"
+FIXTURES_DIR = REPO_ROOT / "contracts" / "fixtures"
+SEGMENTS_PARQUET = PROCESSED_DIR / "segments_m300.parquet"
+SEGMENTS_FIXTURE = FIXTURES_DIR / "segments_demo.json"
+THERMAL_PARQUET = PROCESSED_DIR / "thermal_obs_m300.parquet"
+THERMAL_FIXTURE = FIXTURES_DIR / "thermal_obs_demo.json"
+SCHEDULE_PARQUET = PROCESSED_DIR / "irn473_schedule.parquet"
+SCHEDULE_FIXTURE = FIXTURES_DIR / "irn473_schedule_demo.json"
 
 # Passenger stops are always served; passing/technical points only where they
 # link the train to a corridor segment (e.g. IRN 473 passing Brazi / Buftea).
 PASSENGER_STOP_TYPES = frozenset({"ORIGIN", "COMMERCIAL", "DESTINATION"})
+GEOJSON_DECIMALS = 6  # ~0.1 m at Romanian latitudes
+
+ModelT = TypeVar("ModelT", bound=BaseModel)
+
+
+def _parquet_records(parquet: Path, columns: Iterable[str]) -> list[dict[str, Any]]:
+    """Read the requested columns that exist in `parquet`, converting NaN / NA to None."""
+    available = set(pq.read_schema(parquet).names)
+    frame = pq.read_table(parquet, columns=[c for c in columns if c in available]).to_pandas()
+    return frame.astype(object).where(frame.notna(), None).to_dict(orient="records")
+
+
+def _load_validated(parquet: Path, fixture: Path, model: type[ModelT]) -> tuple[ModelT, ...]:
+    """Read contract columns from a processed Parquet or, if absent, the demo fixture."""
+    if parquet.exists():
+        records = _parquet_records(parquet, model.model_fields)
+    else:
+        logger.warning("%s missing; serving demo fixture %s", parquet, fixture)
+        records = json.loads(fixture.read_text(encoding="utf-8"))
+    return tuple(model.model_validate(record) for record in records)
+
+
+def _segment_geometries_wgs84() -> dict[str, GeoJsonLineString]:
+    """Reproject the GeoParquet track LineStrings (EPSG:3844) to WGS84 [lon, lat] (D-25)."""
+    frame = gpd.read_parquet(SEGMENTS_PARQUET, columns=["segment_id", "geometry"])
+    if frame.crs is None:
+        raise ValueError(f"{SEGMENTS_PARQUET} carries no CRS metadata; refusing to reproject")
+    geometries: dict[str, GeoJsonLineString] = {}
+    lines = frame.geometry.to_crs("EPSG:4326")
+    for segment_id, line in zip(frame["segment_id"], lines, strict=True):
+        if line is None or line.is_empty or line.geom_type != "LineString":
+            logger.warning(
+                "segment %s has no usable LineString; geometry_geojson omitted", segment_id
+            )
+            continue
+        coordinates = [
+            (round(x, GEOJSON_DECIMALS), round(y, GEOJSON_DECIMALS)) for x, y in line.coords
+        ]
+        geometries[segment_id] = GeoJsonLineString(coordinates=coordinates)
+    return geometries
 
 
 @lru_cache(maxsize=1)
 def load_rail_segments() -> tuple[RailSegment, ...]:
-    """Load and validate all corridor segments (OSM geometric distance + official CFR km)."""
-    if SEGMENTS_PARQUET.exists():
-        available = set(pq.read_schema(SEGMENTS_PARQUET).names)
-        columns = [name for name in RailSegment.model_fields if name in available]
-        frame = pq.read_table(SEGMENTS_PARQUET, columns=columns).to_pandas()
-        frame = frame.astype(object).where(frame.notna(), None)
-        records = frame.to_dict(orient="records")
-    else:
-        logger.warning("%s missing; serving demo fixture %s", SEGMENTS_PARQUET, SEGMENTS_FIXTURE)
-        records = json.loads(SEGMENTS_FIXTURE.read_text(encoding="utf-8"))
-    return tuple(RailSegment.model_validate(record) for record in records)
+    """Load corridor segments with WGS84 GeoJSON track geometry for MapLibre.
+
+    OSM geometric distance (`geom_dist_*_m`) stays separate from official CFR km.
+    """
+    if not SEGMENTS_PARQUET.exists():
+        return _load_validated(SEGMENTS_PARQUET, SEGMENTS_FIXTURE, RailSegment)
+    geometries = _segment_geometries_wgs84()
+    return tuple(
+        RailSegment.model_validate(
+            {
+                **record,
+                "geometry_geojson": record.get("geometry_geojson")
+                or geometries.get(record["segment_id"]),
+            }
+        )
+        for record in _parquet_records(SEGMENTS_PARQUET, RailSegment.model_fields)
+    )
 
 
 def list_rail_segments(corridor_id: str) -> list[RailSegment]:
     """Return the segments of one corridor in chainage order as stored."""
     return [segment for segment in load_rail_segments() if segment.corridor_id == corridor_id]
+
+
+# ------------------------------------------------------------------------------
+# Satellite LST (OBSERVED) + railtemp physics (MODELED) per segment
+# ------------------------------------------------------------------------------
+
+
+@lru_cache(maxsize=1)
+def load_thermal_observations() -> tuple[SegmentThermalObservation, ...]:
+    """Load validated observations ordered by scene acquisition time, then chainage.
+
+    Validation re-enforces Guardrail 1 at serve time: `< 50 %` coverage rows carry no
+    LST (GRAY) and Landsat 9 is always reported at its 100 m native resolution.
+    """
+    observations = _load_validated(THERMAL_PARQUET, THERMAL_FIXTURE, SegmentThermalObservation)
+    return tuple(sorted(observations, key=lambda o: (o.acq_time_utc, o.geom_dist_start_m)))
+
+
+def list_thermal_observations(
+    *, pass_type: Literal["DAY", "NIGHT"], scene_id: str | None = None
+) -> list[SegmentThermalObservation]:
+    """Filter to ONE pass type (DAY and NIGHT are never mixed), optionally one scene."""
+    return [
+        obs
+        for obs in load_thermal_observations()
+        if obs.pass_type == pass_type and (scene_id is None or obs.scene_id == scene_id)
+    ]
 
 
 # ------------------------------------------------------------------------------
@@ -118,6 +207,9 @@ def _timetables_from_parquet() -> list[StoredTimetable]:
                     departure_local=row["departure_local"],
                     official_cfr_km=row["official_cfr_km"],
                     segment_id=row["segment_id"],
+                    stop_type=row["stop_type"],
+                    arrival_day_offset=row["arrival_day_offset"],
+                    departure_day_offset=row["departure_day_offset"],
                 )
                 for row in served.to_dict(orient="records")
             ],
