@@ -38,7 +38,7 @@
 
 ### Acceptance Gate 2 (Target: Nov 25)
 - [ ] `[P2]` Implement Piloto et al. `railtemp` full-sun vs. shade rail temperature model and idealized axial thermal stress (`T_n` parameter) in `pipeline/rail_physics.py`; verify equations with Claude Opus 5.5 audit.
-- [ ] `[P2]` Generate national 1 km Sentinel-3 SLSTR L2 LST thermal backdrop (`data/processed/s3_romania_backdrop.parquet`) and update `data/processed/manifest.json`.
+- [x] `[P2]` Generate national 1 km Sentinel-3 SLSTR L2 LST thermal backdrop (`data/processed/s3_romania_backdrop.parquet`) and hand off `sha256` + metadata for `[P1]` to register in `data/processed/manifest.json`.
 - [x] `[P3]` Implement server-side JWT RBAC (`viewer` / `analyst` / `admin`) + structured audit log in `backend/internal_api/main.py`; pass `test_p3_internal_rbac_blocks_unauthenticated_and_wrong_role`.
 - [ ] `[P4]` Add GRAY (`Insufficient Data`) styling for `< 50.0%` valid coverage, `shared_pixel_group` callout on adjacent segments, and explicit three-way `OBSERVED` / `MODELED` / `HYPOTHETICAL` badges + Train Date vs. Scene Date separation.
 - [ ] `[P5]` Bootstrap `backend/public_api/` schedule-first endpoints (`GET /api/public/trains`, `GET /api/public/trains/{train_number}`, `GET /api/public/trains/{train_number}/position`) working at 0 GPS users.
