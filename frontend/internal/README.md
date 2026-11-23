@@ -15,6 +15,24 @@
 
 ---
 
+## 1b. Run It
+
+```bash
+cd frontend/internal
+npm install
+npm run dev        # http://127.0.0.1:5173  (proxies /api/internal + /health -> :8001)
+npm run build      # tsc --noEmit && vite build
+npm test           # vitest guardrail tests (GRAY rule, 100 m native, shared pixel, dates)
+```
+
+- **Live mode:** start Zone 1 first (`uv run uvicorn backend.internal_api.main:app --host 127.0.0.1 --port 8001`). The default bearer is `viewer-demo-token`, which internal_api only accepts while `OFFLINE_DEMO_MODE=true` (its default).
+- **Offline mode:** if `:8001` is down, times out or rejects the token, every panel falls back to the bundled `contracts/fixtures/` and the header badges switch to **Offline fixtures** (hover a badge for the reason).
+- **Overrides (optional, untracked `frontend/internal/.env.local` — never commit tokens):** `VITE_INTERNAL_API_TOKEN=<minted JWT>` (`uv run python -m backend.internal_api.auth --role viewer --sub p4-dev`), `VITE_INTERNAL_API_BASE=<origin>` (bypasses the proxy; the target then needs CORS). Point the proxy elsewhere with `ORTE_INTERNAL_API_TARGET=http://host:port npm run dev`.
+- **Demo deep links:** `?segment=M300_SEG_116` preselects a segment; `?scene=LC09_L2SP_183029_20240725_02_T1` opens the cloud-occluded GRAY scene (default = the clearest scene).
+- **Basemap:** OSM raster tiles are an online-only, toggleable layer under the data layers; track segments, GRAY states and stations render without them.
+
+---
+
 ## 2. Consumed Internal API Endpoints (`:8001`)
 
 | Endpoint | Purpose in UI |
