@@ -261,6 +261,7 @@ def aggregate_segment_thermal_observations(
     solar_rad_wm2: float = 0.0,
     wind_speed_ms: float = 2.0,
     t_neutral_assumed_c: float = 25.0,
+    segment_meteo: dict[str, tuple[float, float, float]] | None = None,
 ) -> list[SegmentThermalObservation]:
     """Aggregate masked Landsat 9 ST_B10 onto ~1 km M300 corridor segments in EPSG:3844.
 
@@ -503,12 +504,15 @@ def aggregate_segment_thermal_observations(
         corridor_id=corridor_id_first,
         segment_blocks=segment_blocks or None,
     )
-    t_sun, t_shade, stress_mpa = _estimate_rail_physics_or_placeholder(
+    default_physics = _estimate_rail_physics_or_placeholder(
         air_temp_c=air_temp_c,
         solar_rad_wm2=solar_rad_wm2,
         wind_speed_ms=wind_speed_ms,
         t_neutral_assumed_c=t_neutral_assumed_c,
     )
+    physics_cache: dict[tuple[float, float, float], tuple[float, float, float]] = {
+        (air_temp_c, solar_rad_wm2, wind_speed_ms): default_physics
+    }
 
     observations: list[SegmentThermalObservation] = []
     for item in interim:
@@ -523,6 +527,21 @@ def aggregate_segment_thermal_observations(
 
         official_km_raw = row.get("official_cfr_km")
         official_km = None if pd.isna(official_km_raw) else str(official_km_raw)
+
+        seg_air, seg_rad, seg_wind = (
+            segment_meteo[seg_id]
+            if segment_meteo is not None and seg_id in segment_meteo
+            else (air_temp_c, solar_rad_wm2, wind_speed_ms)
+        )
+        meteo_key = (seg_air, seg_rad, seg_wind)
+        if meteo_key not in physics_cache:
+            physics_cache[meteo_key] = _estimate_rail_physics_or_placeholder(
+                air_temp_c=seg_air,
+                solar_rad_wm2=seg_rad,
+                wind_speed_ms=seg_wind,
+                t_neutral_assumed_c=t_neutral_assumed_c,
+            )
+        t_sun, t_shade, stress_mpa = physics_cache[meteo_key]
 
         obs = SegmentThermalObservation(
             segment_id=seg_id,
@@ -542,9 +561,9 @@ def aggregate_segment_thermal_observations(
             shared_pixel_group=shared_groups[seg_id],
             meteo_source=meteo_source,
             meteo_issue_time_utc=meteo_ts,
-            air_temp_c=air_temp_c,
-            solar_rad_wm2=solar_rad_wm2,
-            wind_speed_ms=wind_speed_ms,
+            air_temp_c=seg_air,
+            solar_rad_wm2=seg_rad,
+            wind_speed_ms=seg_wind,
             t_rail_est_sun_c=t_sun,
             t_rail_est_shade_c=t_shade,
             t_neutral_assumed_c=t_neutral_assumed_c,
@@ -725,9 +744,15 @@ def build_m300_thermal_parquet(
 ) -> list[SegmentThermalObservation]:
     """Download/load Landsat 9 scenes, aggregate onto M300 segments, and write Parquet."""
     gdf = gpd.read_parquet(segments_parquet_path)
-    bb_gdf = gdf[gdf["from_station"].isin(["Brazi", "Crivina", "Periș"])]
-    ref_lat = float(bb_gdf["center_lat"].mean()) if not bb_gdf.empty else 44.72
-    ref_lon = float(bb_gdf["center_lon"].mean()) if not bb_gdf.empty else 26.01
+    # Three elevation-aware ERA5-Land climate anchors along Corridor M300:
+    # Mountain (Predeal ~1030 m), Foothills (Câmpina–Ploiești ~300 m), Plain (Brazi–Buftea ~110 m)
+    zone_anchors: dict[str, tuple[float, float]] = {
+        "mountain": (45.5051, 25.5749),
+        "foothills": (45.0299, 25.8101),
+        "plain": (44.7200, 26.0100),
+    }
+    mountain_stations = {"Brașov", "Timișu de Sus", "Predeal", "Azuga", "Bușteni", "Sinaia"}
+    foothills_stations = {"Posada", "Breaza Nord", "Breaza", "Câmpina", "Florești Prahova", "Buda"}
 
     all_observations: list[SegmentThermalObservation] = []
     for scene_id in scene_ids:
@@ -737,18 +762,30 @@ def build_m300_thermal_parquet(
             output_root_dir=raw_landsat_dir,
         )
         acq_ts = datetime.fromisoformat(str(meta["acq_time_utc"]).replace("Z", "+00:00"))
-        try:
-            air_c, rad_wm2, wind_ms, meteo_ts, meteo_src = fetch_open_meteo_era5_hourly(
-                ref_lat, ref_lon, acq_ts
-            )
-        except Exception:  # noqa: BLE001
-            air_c, rad_wm2, wind_ms, meteo_ts, meteo_src = (
-                25.0,
-                0.0,
-                2.0,
-                acq_ts,
-                "PENDING_METEO_P2_GATE2",
-            )
+        zone_meteo: dict[str, tuple[float, float, float]] = {}
+        meteo_ts = acq_ts
+        meteo_src = "PENDING_METEO_P2_GATE2"
+        for zone_name, (z_lat, z_lon) in zone_anchors.items():
+            try:
+                air_c, rad_wm2, wind_ms, z_ts, z_src = fetch_open_meteo_era5_hourly(
+                    z_lat, z_lon, acq_ts
+                )
+                zone_meteo[zone_name] = (air_c, rad_wm2, wind_ms)
+                meteo_ts = z_ts
+                meteo_src = z_src
+            except Exception:  # noqa: BLE001
+                continue
+
+        plain_default = zone_meteo.get("plain", (25.0, 0.0, 2.0))
+        seg_meteo: dict[str, tuple[float, float, float]] = {}
+        for _, row in gdf.iterrows():
+            from_st = str(row.get("from_station", ""))
+            if from_st in mountain_stations and "mountain" in zone_meteo:
+                seg_meteo[str(row["segment_id"])] = zone_meteo["mountain"]
+            elif from_st in foothills_stations and "foothills" in zone_meteo:
+                seg_meteo[str(row["segment_id"])] = zone_meteo["foothills"]
+            else:
+                seg_meteo[str(row["segment_id"])] = plain_default
 
         scene_obs = aggregate_segment_thermal_observations(
             st_b10_path=st_path,
@@ -760,9 +797,10 @@ def build_m300_thermal_parquet(
             buffer_radius_m=buffer_radius_m,
             meteo_source=meteo_src,
             meteo_issue_time_utc=meteo_ts,
-            air_temp_c=air_c,
-            solar_rad_wm2=rad_wm2,
-            wind_speed_ms=wind_ms,
+            air_temp_c=plain_default[0],
+            solar_rad_wm2=plain_default[1],
+            wind_speed_ms=plain_default[2],
+            segment_meteo=seg_meteo or None,
         )
         all_observations.extend(scene_obs)
 
