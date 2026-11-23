@@ -1,0 +1,122 @@
+/**
+ * TypeScript mirror of the frozen Pydantic v2 contracts in `contracts/schemas.py`.
+ * Read-only for P4: if a field changes there (P1 review), update this file to match.
+ */
+
+export type ProvenanceTag = "OBSERVED" | "MODELED" | "HYPOTHETICAL";
+
+export interface TrainTripKey {
+  operator: string;
+  train_number: string;
+  /** Train circulation date at origin (YYYY-MM-DD) — never a satellite scene date. */
+  service_date: string;
+  direction: "UP" | "DOWN";
+  schedule_edition: string;
+}
+
+export interface GeoJsonLineString {
+  type: "LineString";
+  /** Ordered [lon, lat] WGS84 pairs. */
+  coordinates: [number, number][];
+}
+
+export interface RailSegment {
+  segment_id: string;
+  corridor_id: string;
+  from_station: string;
+  to_station: string;
+  /** OSM geometric chainage (m) — never the official CFR kilometrage. */
+  geom_dist_start_m: number;
+  geom_dist_end_m: number;
+  official_cfr_km: string | null;
+  crs: string;
+  center_lat: number;
+  center_lon: number;
+  geometry_geojson?: GeoJsonLineString | null;
+  line_speed_baseline_kmh: number;
+  provenance: "OBSERVED";
+}
+
+export type StopType = "ORIGIN" | "COMMERCIAL" | "PASS" | "TECHNICAL" | "DESTINATION";
+
+export interface TrainScheduleStop {
+  station_name: string;
+  stop_type?: StopType | null;
+  arrival_local: string | null;
+  departure_local: string | null;
+  arrival_day_offset?: number | null;
+  departure_day_offset?: number | null;
+  official_cfr_km: number | null;
+  segment_id: string | null;
+}
+
+export interface TrainSchedule {
+  trip_key: TrainTripKey;
+  corridor_id: string;
+  origin: string;
+  destination: string;
+  source_license: string;
+  provenance: "OBSERVED";
+  stops: TrainScheduleStop[];
+}
+
+export type ThermalSensor = "LANDSAT9_TIRS2" | "SENTINEL3_SLSTR" | "ECOSTRESS";
+export type PassType = "DAY" | "NIGHT";
+
+export interface SegmentThermalObservation {
+  segment_id: string;
+  corridor_id: string;
+  geom_dist_start_m: number;
+  geom_dist_end_m: number;
+  official_cfr_km: string | null;
+
+  scene_id: string;
+  source_sensor: ThermalSensor;
+  native_resolution_m: number;
+  pass_type: PassType;
+  /** Archived satellite scene acquisition time (UTC) — never the train date. */
+  acq_time_utc: string;
+  valid_coverage_pct: number;
+  lst_median_c: number | null;
+  lst_anomaly_c: number | null;
+  native_pixel_count: number;
+  shared_pixel_group: string;
+
+  meteo_source: string;
+  meteo_issue_time_utc: string;
+  air_temp_c: number;
+  solar_rad_wm2: number;
+  wind_speed_ms: number;
+  t_rail_est_sun_c: number;
+  t_rail_est_shade_c: number;
+  t_neutral_assumed_c: number;
+  ideal_thermal_stress_mpa: number;
+
+  provenance_obs: "OBSERVED";
+  provenance_model: "MODELED";
+}
+
+export interface AggregatedTrainTelemetry {
+  trip_key: TrainTripKey;
+  segment_id: string;
+  progress_m: number;
+  window_start_utc: string;
+  window_end_utc: string;
+  observation_age_sec: number;
+  source_type: "SCHEDULE" | "INFOFER_OPERATOR_GPS" | "INFOFER_IRIS_APPROX" | "GPS_AGGREGATED" | "DEMO_REPLAY";
+  confidence_class: "NONE" | "LOW_SINGLE" | "DISCORDANT" | "HIGH_CONCORDANT";
+  provenance: ProvenanceTag;
+}
+
+export interface InternalTrainDetail {
+  schedule: TrainSchedule;
+  latest_telemetry: AggregatedTrainTelemetry | null;
+}
+
+/** Mirrors `STANDARD_WHAT_IF_DISCLAIMER` in contracts/schemas.py. */
+export const STANDARD_SAFETY_DISCLAIMER =
+  "HYPOTHETICAL SCENARIO ONLY — NOT AN AUTOMATED OPERATIONAL SAFETY ORDER. " +
+  "Supports inspection prioritization and delay sensitivity analysis. " +
+  "CFR's >=50°C heat measure is not an absolute buckling boundary " +
+  "(AGIFER Sîrca–Podu Iloaiei June 29, 2022 buckled at 46°C after track works); " +
+  "automated operational speed restrictions require EU Reg. 402/2013 safety assessment.";
