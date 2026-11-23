@@ -529,9 +529,8 @@ def test_p3_internal_heatmap_geometry_and_stop_types() -> None:
         assert stops_by_seg["M300_SEG_001"]["arrival_day_offset"] == 1
 
 
-@pytest.mark.xfail(strict=False, reason="Pending station implementation")
 def test_p5_gps_expires_after_120s_and_rejects_discordant_pair() -> None:
-    """P5 Gate 3: GPS pings >120 s expire to NONE/fallback; discordant 2-user pair -> DISCORDANT."""
+    """P5 Gate 3 (PROMOTED): GPS pings >120 s expire to NONE; discordant 2-user -> DISCORDANT."""
     trip_key = TrainTripKey(
         operator="CFR Călători",
         train_number="IRN 473",
@@ -564,3 +563,56 @@ def test_p5_gps_expires_after_120s_and_rejects_discordant_pair() -> None:
     expired = agg.aggregate(trip_key=trip_key, now_utc=t0 + timedelta(seconds=125))
     assert expired.confidence_class == "NONE"
     assert expired.source_type in {"SCHEDULE", "INFOFER_OPERATOR_GPS", "INFOFER_IRIS_APPROX"}
+
+
+def test_p5_public_api_schedule_first_and_gps_concordance() -> None:
+    """P5 Gate 2/3 Regression: Zone 2 schedule-first routes (0 GPS) + >=3 concordant median."""
+    with TestClient(public_app) as client:
+        trains = client.get("/api/public/trains")
+        assert trains.status_code == 200
+        assert any(t["train_number"] == "IRN 473" for t in trains.json())
+
+        sched_resp = client.get("/api/public/trains/IRN%20473")
+        assert sched_resp.status_code == 200
+        sched = TrainSchedule.model_validate(sched_resp.json())
+        assert sched.source_license == "OGL-ROU-1.0"
+        assert sched.provenance == "OBSERVED"
+
+        pos_resp = client.get("/api/public/trains/IRN%20473/position")
+        assert pos_resp.status_code == 200
+        pos = AggregatedTrainTelemetry.model_validate(pos_resp.json())
+        assert pos.source_type == "SCHEDULE"
+        assert pos.confidence_class == "NONE"
+        assert pos.provenance == "OBSERVED"
+
+    t0 = datetime(2026, 12, 12, 8, 10, 0, tzinfo=UTC)
+    agg = InMemoryGpsAggregator(window_sec=60, expiry_sec=120)
+    agg.ingest_ping(
+        ephemeral_token="tok-1",
+        trip_key=sched.trip_key,
+        segment_id="M300_SEG_116",
+        progress_m=200.0,
+        observed_at_utc=t0,
+    )
+    single = agg.aggregate(trip_key=sched.trip_key, now_utc=t0 + timedelta(seconds=5))
+    assert single.confidence_class == "LOW_SINGLE"
+
+    agg.ingest_ping(
+        ephemeral_token="tok-2",
+        trip_key=sched.trip_key,
+        segment_id="M300_SEG_116",
+        progress_m=450.0,
+        observed_at_utc=t0 + timedelta(seconds=10),
+    )
+    agg.ingest_ping(
+        ephemeral_token="tok-3",
+        trip_key=sched.trip_key,
+        segment_id="M300_SEG_116",
+        progress_m=600.0,
+        observed_at_utc=t0 + timedelta(seconds=15),
+    )
+    concordant = agg.aggregate(trip_key=sched.trip_key, now_utc=t0 + timedelta(seconds=25))
+    assert concordant.confidence_class == "HIGH_CONCORDANT"
+    assert concordant.source_type == "GPS_AGGREGATED"
+    assert concordant.segment_id == "M300_SEG_116"
+    assert concordant.progress_m == pytest.approx(450.0)
