@@ -699,3 +699,132 @@ def test_p5_passenger_post_consent_observations_and_demo_replay() -> None:
         replay_dto = AggregatedTrainTelemetry.model_validate(replay.json())
         assert replay_dto.source_type == "DEMO_REPLAY"
         assert replay_dto.provenance == "HYPOTHETICAL"
+
+
+def test_p3_bridge_rejects_bad_token_and_pii() -> None:
+    """P3 Gate 3 Regression: Zone 1 bridge fails closed, sanitizes PII 422, wires /trains."""
+    bridge_secret = "p1-ci-bridge-token"
+    internal_app.dependency_overrides[get_settings] = lambda: InternalApiSettings(
+        bridge_service_token=bridge_secret,
+        offline_demo_mode=True,
+    )
+    now = datetime.now(UTC)
+    valid_telemetry = {
+        "trip_key": {
+            "operator": "CFR Călători",
+            "train_number": "IRN 473",
+            "service_date": "2026-12-11",
+            "direction": "DOWN",
+            "schedule_edition": "2025-2026",
+        },
+        "segment_id": "M300_SEG_116",
+        "progress_m": 420.0,
+        "window_start_utc": (now - timedelta(seconds=60)).isoformat(),
+        "window_end_utc": now.isoformat(),
+        "observation_age_sec": 5,
+        "source_type": "GPS_AGGREGATED",
+        "confidence_class": "HIGH_CONCORDANT",
+        "provenance": "OBSERVED",
+    }
+    try:
+        with TestClient(internal_app) as client:
+            assert (
+                client.post("/api/internal/telemetry/aggregate", json=valid_telemetry).status_code
+                == 401
+            )
+            assert (
+                client.post(
+                    "/api/internal/telemetry/aggregate",
+                    headers={"X-Bridge-Service-Token": "wrong-token"},
+                    json=valid_telemetry,
+                ).status_code
+                == 401
+            )
+
+            pii_resp = client.post(
+                "/api/internal/telemetry/aggregate",
+                headers={"X-Bridge-Service-Token": bridge_secret},
+                json={**valid_telemetry, "raw_lat": 44.8425},
+            )
+            assert pii_resp.status_code == 422
+            assert "44.8425" not in pii_resp.text
+
+            low_single = client.post(
+                "/api/internal/telemetry/aggregate",
+                headers={"X-Bridge-Service-Token": bridge_secret},
+                json={**valid_telemetry, "confidence_class": "LOW_SINGLE"},
+            )
+            assert low_single.status_code == 202
+            assert low_single.json()["status"] == "suppressed_low_single"
+
+            ok = client.post(
+                "/api/internal/telemetry/aggregate",
+                headers={"X-Bridge-Service-Token": bridge_secret},
+                json=valid_telemetry,
+            )
+            assert ok.status_code == 202
+            assert ok.json()["status"] == "accepted"
+
+            train_detail = client.get(
+                "/api/internal/trains/IRN%20473",
+                params={"service_date": "2026-12-11"},
+                headers={"Authorization": "Bearer viewer-demo-token"},
+            )
+            assert train_detail.status_code == 200
+            parsed = InternalTrainDetail.model_validate(train_detail.json())
+            assert parsed.latest_telemetry is not None
+            assert parsed.latest_telemetry.segment_id == "M300_SEG_116"
+    finally:
+        internal_app.dependency_overrides.pop(get_settings, None)
+
+
+def test_p3_des_default_and_secondary_delay() -> None:
+    """P3 Gate 3 Regression: Single-track DES RBAC, topology label & secondary cascade delay."""
+    with TestClient(internal_app) as client:
+        assert client.post("/api/internal/simulations/des", json={}).status_code == 401
+        assert (
+            client.post(
+                "/api/internal/simulations/des",
+                headers={"Authorization": "Bearer viewer-demo-token"},
+                json={},
+            ).status_code
+            == 403
+        )
+
+        hdr = {"Authorization": "Bearer analyst-demo-token"}
+        default_resp = client.post("/api/internal/simulations/des", headers=hdr, json={})
+        assert default_resp.status_code == 200
+        d = default_resp.json()
+        assert d["topology_label"] == "SCHEMATIC_SINGLE_TRACK_3STATIONS"
+        assert d["provenance"] == "HYPOTHETICAL"
+        assert d["secondary_delay_min"] == pytest.approx(0.0, abs=1e-4)
+
+        cascade_resp = client.post(
+            "/api/internal/simulations/des",
+            headers=hdr,
+            json={"train_a_initial_delay_min": 10.0},
+        )
+        assert cascade_resp.status_code == 200
+        c = cascade_resp.json()
+        assert c["conflicts_detected"] >= 1
+        assert c["secondary_delay_min"] == pytest.approx(10.0, abs=1e-4)
+
+
+def test_p3_risk_never_averages_hazards() -> None:
+    """P3 Gate 3 Regression: /ground-motion & /segments/{id}/risk keep hazard units separate."""
+    with TestClient(internal_app) as client:
+        assert client.get("/api/internal/ground-motion").status_code == 401
+        hdr = {"Authorization": "Bearer viewer-demo-token"}
+
+        gm = client.get("/api/internal/ground-motion", headers=hdr)
+        assert gm.status_code == 200
+        assert all(item["hazard_type"] == "EGMS_GROUND_MOTION" for item in gm.json())
+
+        risk = client.get("/api/internal/segments/M300_SEG_001/risk", headers=hdr)
+        assert risk.status_code == 200
+        body = risk.json()
+        assert "risk_score" not in body
+        assert "combined_score" not in body
+        assert isinstance(body["at_least_2_signals_active"], bool)
+        assert isinstance(body["missing_observation_types"], list)
+        assert len(body["signals"]) >= 1
