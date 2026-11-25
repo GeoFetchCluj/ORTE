@@ -10,38 +10,44 @@
 ### Outgoing Agent & Station
 - **Station:** `P1` — System Architect & Lead Integrator (`P1_Vlad`)
 - **Model:** Gemini 4 Neon (Thinking: High)
-- **Timestamp (Local):** 2026-11-19
+- **Timestamp (Local):** 2026-11-25 22:35
 
 ### Branch & Last Commit
 - **Branch:** `main`
-- **Last Commit:** Initial Day-0 bootstrap (`chore(p1): bootstrap ROSPIN 2026 repo, governance docs, frozen contracts, fixtures & CI leak-guard`)
+- **Last Commit:** `feat(p1): close Gate 3 with E2E Zone 2->1 bridge CI test, manifest & handoff` (after squash-merging `PR #1`–`PR #17`)
 
 ### What Is Done
-- Complete repository directory layout initialized for all 6 stations (`P1`–`P6`) with zero overlapping owned folders.
-- Full governance documentation (`README.md`, `AGENTS.md` + `CLAUDE.md`/`GEMINI.md` symlinks, `WORKFLOW.md`, `DECISIONS.md`, `PLAN.md`, `TEAM_PLAN.md`, `HANDOFF.md`) written in full.
-- Frozen contracts (`contracts/schemas.py`, `contracts/internal_api.yaml`, `contracts/public_api.yaml`) and deterministic M300 / `IRN 473` fixtures (`contracts/fixtures/*.json`) created and validated.
-- Runnable Day-0 FastAPI skeletons (`backend/internal_api/main.py` on `:8001`, `backend/public_api/main.py` on `:8002`), typed stubs for `pipeline/` and `backend/simulator/`, CI workflow (`.github/workflows/ci.yml`), AIM Space leak-guard, and `tests/smoke_test.sh` all passing.
+- **Gates 0, 1, 2, and 3 + Day-10 Stop-Loss Check are 100% CLOSED** across all 6 stations (`P1`–`P6`, `PR #1`–`PR #17`) — **7 days ahead of the Dec 2 Gate 3 target**.
+- **All 5 real corridor Parquet bundles** are committed and SHA-256 verified in `data/processed/manifest.json`:
+  1. `segments_m300.parquet` (166 M300 segments, 166.374 km `EPSG:3844`, WGS84 GeoJSON).
+  2. `thermal_obs_m300.parquet` (332 rows: clear July 9 & cloudy July 25 Landsat 9 `100 m native / 30 m grid` + Opus-audited EN 13674-1 UIC 60 `railtemp` physics).
+  3. `s3_romania_backdrop.parquet` (233,566 1 km Sentinel-3A SLSTR national cells).
+  4. `irn473_schedule.parquet` (74 official `OGL-ROU-1.0` timing points, valid `2025-12-14`–`2026-12-12`).
+  5. `hazards_m300.parquet` (830 independent `HazardObservation` rows across 5 physical layers — zero black-box averaging, honest `INSUFFICIENT` EGMS fallback).
+- **Both apps redesigned to industry-standard UX/UI & live-wired:**
+  - **App 1 (`frontend/internal` + `backend/internal_api` `:8001`):** High-contrast `100vh` ops console, 3 Story Presets (`1`/`2`/`3`), 4 tabs (`Inspect`/`Simulate`/`Hazards`/`IRN 473`), live What-If + DES simulators, independent multi-hazard screening, AND **Week 3 Jury Scoreboard** (key `4`, honoring P3's `PENDING_INPUT` flags).
+  - **App 2 (`frontend/passenger` + `backend/public_api` `:8002`):** Consumer mobile-first PWA (`390×844` / `440px`), 3-tab nav (`Live Map`/`Timetable`/`Demo & QR`), Hero Live Train Card, Swiss-rail timetable, RAM-only GDPR consent + 120 s expiry + 5-step Brazi–Buftea Demo Replay + strict Zone 2 isolation.
+- **Full automated verification green (`85/85` total tests):**
+  - `./tests/smoke_test.sh`: `ruff` **0 errors**, `pytest` **29/29 PASSED (`0 xfail`)**, incl. `test_gate3_end_to_end_zone2_to_zone1_bridge_and_gdpr_isolation` & AIM Space leak-guard.
+  - `frontend/internal`: **49/49 Vitest PASSED** + `vite build` 0 errors.
+  - `frontend/passenger`: **7/7 Vitest PASSED** + `vite build` 0 errors.
 
 ### In Progress (Exact Files & Line State)
-- None on `main` — Gate 0 bootstrap is complete and clean.
+- None on `main` — clean working tree, 0 open PRs, ready for Week 3 Gate 4 sprint.
 
 ### What Is Broken / Failing Tests
-- **0 failing tests.**
-- 4 station acceptance tests in `tests/test_contracts_and_guards.py` are intentionally marked `@pytest.mark.xfail(strict=False, reason="Pending station implementation")` until `P2`, `P3`, and `P5` implement their modules:
-  1. `test_p2_landsat_scale_and_cloud_mask`
-  2. `test_p3_what_if_10km_100_to_60_adds_4_minutes`
-  3. `test_p3_internal_rbac_blocks_unauthenticated_and_wrong_role`
-  4. `test_p5_gps_expires_after_120s_and_rejects_discordant_pair`
+- **0 failing tests, 0 xfailed tests, 0 lint errors, 0 AIM Space leaks.**
 
 ### Next 3 Concrete Steps (with Owner)
-1. **`P2 (P2_David)` & `P3 (P3_Radu)` (App 1 Gate 1 Sprint, Target Nov 20):** `P2` produces real `Brazi–Buftea` M300 segments + Landsat 9 `ST_B10` Parquet on `feat/p2-eo-open`; `P3` ingests official `data.gov.ro` CFR XML for `IRN 473` on `feat/p3-internal-api`; then **`P4 (P4_Gurita)`** renders the first real segment on MapLibre on `feat/p4-internal-ui`.
-2. **`P5 (P5_Cici)` (App 2 Backend — `feat/p5-public-api`):** Build schedule-first Public API (`:8002`) + authorized Infofer worker + in-memory GPS aggregator & one-way bridge against `contracts/public_api.yaml`.
-3. **`P6 (P6_Maria)` (App 2 Frontend — `feat/p6-passenger-pwa`):** Build the Public Passenger Mobile-First PWA (`frontend/passenger/`) with schedule-first `IRN 473` lookup, QR onboarding, explicit GDPR consent screen, live source/staleness badges, and Synthetic Demo Replay drawer.
+1. **`P2 (P2_David)` (Week 3 Gate 4):** Run the **100 m vs. 250 m corridor buffer sensitivity analysis** (`buffer_sensitivity_100m_vs_250m_delta_c`) and hand off the verified delta to `P3` (`backend/internal_api/scoreboard_inputs.json`) + `P1`.
+2. **`P6 (P6_Maria)` & `P5 (P5_Cici)` (Week 3 Gate 4):** Measure foreground PWA battery drain (`%/hr`) on 2+ volunteer phones and record volunteer GPS coverage % so `P3` can replace the last two `PENDING_INPUT` tiles in `scoreboard_inputs.json`.
+3. **`P4 (P4_Gurita)` & `P1 (P1_Vlad)` (Gate 4 Feature Freeze Dec 7 -> Gate 5 Dec 8–11):** `P4` applies optional DES space-time chart readability polish (plain-English takeaway banner, `Passing siding` dotted reference line, non-overlapping labels) + projector pass; `P1` runs optional Claude Opus 5.5 independent Zone 1/2 security/GDPR desk sign-off, **Dec 7 airplane-mode Gate 4 verification**, and **Gate 5 timed 5-min pitch rehearsals** (`<= 4 min 50 s`) for **Dec 11 submission / Dec 12 Demo Day**.
 
 ### Gotchas & Quota Notes
-- Never commit anything inside `data/aim_space_private/` (CI & pytest leak-guard will fail immediately).
-- Never report Landsat 9 thermal resolution as `30 m` (`contracts/schemas.py` rejects `native_resolution_m != 100` for `LANDSAT9_TIRS2`).
-- Verify Google AI Pro / Antigravity sessions stay on **Gemini 4 Neon (Thinking: High)** and do not fall back to Flash.
+- Never commit anything inside `data/aim_space_private/` (except `.gitkeep`); mandatory local purge deadline is **31 January 2027**.
+- Never report Landsat 9 thermal resolution as `30 m` (`100 m native / 30 m grid` enforced by Pydantic + tests).
+- Never bypass reCAPTCHA/Turnstile on Infofer (`D-26`); default dev & Demo Day run 100% offline from committed `data/processed/`.
+- `IRN 473` Demo Day morning (Dec 12) belongs to overnight origin `service_date=2026-12-11` (`D-27`/`D-34`).
 
 ---
 

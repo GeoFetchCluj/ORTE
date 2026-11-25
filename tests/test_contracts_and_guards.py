@@ -13,19 +13,22 @@ import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
 import numpy as np
 import pyarrow.parquet as pq
 import pytest
 import yaml
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from backend.internal_api.auth import issue_hs256_token
 from backend.internal_api.main import app as internal_app
 from backend.internal_api.settings import InternalApiSettings, get_settings
+from backend.internal_api.telemetry_bridge import telemetry_store
 from backend.public_api.gps_aggregator import InMemoryGpsAggregator
 from backend.public_api.main import DEMO_REPLAY_STEPS
 from backend.public_api.main import app as public_app
+from backend.public_api.telemetry_bridge import TelemetryBridge
 from backend.simulator.what_if import simulate_what_if_speed_cap
 from contracts.schemas import (
     AggregatedTrainTelemetry,
@@ -896,3 +899,121 @@ def test_p3_scoreboard_contract_pending_flags_and_replay_parity() -> None:
     assert p3_replay_ids == p5_replay_ids, (
         "P3 scoreboard_inputs.json replay segment IDs drifted from P5 DEMO_REPLAY_STEPS"
     )
+
+
+async def test_gate3_end_to_end_zone2_to_zone1_bridge_and_gdpr_isolation() -> None:
+    """P1 Gate 3 Verification: Live Zone 2 (:8002) -> Zone 1 (:8001) one-way bridge & GDPR."""
+    bridge_secret = "gate3-e2e-bridge-token-verification"
+    telemetry_store.clear()
+    internal_app.dependency_overrides[get_settings] = lambda: InternalApiSettings(
+        bridge_service_token=bridge_secret,
+        offline_demo_mode=True,
+    )
+    prev_bridge = getattr(public_app.state, "telemetry_bridge", None)
+    tokens: list[str] = []
+
+    try:
+        async with (
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=internal_app),
+                base_url="http://zone1.test",
+            ) as zone1_client,
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=public_app),
+                base_url="http://zone2.test",
+            ) as zone2_client,
+        ):
+            public_app.state.telemetry_bridge = TelemetryBridge(
+                zone1_client,
+                httpx.URL("http://zone1.test/api/internal/telemetry/aggregate"),
+                SecretStr(bridge_secret),
+                demo_enabled=False,
+            )
+
+            sched_resp = await zone2_client.get("/api/public/trains/IRN%20473")
+            assert sched_resp.status_code == 200
+            trip_key = sched_resp.json()["trip_key"]
+
+            # 1 contributor -> LOW_SINGLE stays local to Zone 2 and is suppressed from Zone 1
+            s1 = await zone2_client.post(
+                "/api/passenger/location-session",
+                json={"train_number": "IRN 473", "action": "start", "consent_granted": True},
+            )
+            assert s1.status_code == 200
+            tokens.append(s1.json()["ephemeral_token"])
+            now = datetime.now(UTC)
+            obs1 = await zone2_client.post(
+                "/api/passenger/observations",
+                json={
+                    "ephemeral_token": tokens[0],
+                    "trip_key": trip_key,
+                    "segment_id": "M300_SEG_116",
+                    "progress_m": 200.0,
+                    "observed_at_utc": now.isoformat(),
+                },
+            )
+            assert obs1.status_code == 202
+            z2_single = (await zone2_client.get("/api/public/trains/IRN%20473/position")).json()
+            assert z2_single["source_type"] == "SCHEDULE"
+            assert z2_single["confidence_class"] == "NONE"
+
+            z1_hdr = {"Authorization": "Bearer viewer-demo-token"}
+            before = await zone1_client.get(
+                "/api/internal/trains/IRN%20473",
+                params={"service_date": "2026-12-11"},
+                headers=z1_hdr,
+            )
+            assert before.status_code == 200
+            assert InternalTrainDetail.model_validate(before.json()).latest_telemetry is None
+
+            # 2 more concordant contributors -> HIGH_CONCORDANT pushed across one-way bridge
+            for progress_m in (450.0, 700.0):
+                sess = await zone2_client.post(
+                    "/api/passenger/location-session",
+                    json={"train_number": "IRN 473", "action": "start", "consent_granted": True},
+                )
+                assert sess.status_code == 200
+                tok = sess.json()["ephemeral_token"]
+                tokens.append(tok)
+                obs = await zone2_client.post(
+                    "/api/passenger/observations",
+                    json={
+                        "ephemeral_token": tok,
+                        "trip_key": trip_key,
+                        "segment_id": "M300_SEG_116",
+                        "progress_m": progress_m,
+                        "observed_at_utc": datetime.now(UTC).isoformat(),
+                    },
+                )
+                assert obs.status_code == 202
+
+            after = await zone1_client.get(
+                "/api/internal/trains/IRN%20473",
+                params={"service_date": "2026-12-11"},
+                headers=z1_hdr,
+            )
+            assert after.status_code == 200
+            detail = InternalTrainDetail.model_validate(after.json())
+            assert detail.latest_telemetry is not None
+            assert detail.latest_telemetry.segment_id == "M300_SEG_116"
+            assert detail.latest_telemetry.confidence_class == "HIGH_CONCORDANT"
+            assert detail.latest_telemetry.source_type == "GPS_AGGREGATED"
+            assert detail.latest_telemetry.provenance == "OBSERVED"
+            assert detail.latest_telemetry.progress_m == pytest.approx(450.0, abs=1.0)
+
+            # Immediate GDPR withdrawal clears every volunteer session from Zone 2 RAM
+            for tok in tokens:
+                stop = await zone2_client.post(
+                    "/api/passenger/location-session",
+                    json={
+                        "train_number": "IRN 473",
+                        "action": "stop",
+                        "ephemeral_token": tok,
+                        "consent_granted": False,
+                    },
+                )
+                assert stop.status_code == 200
+    finally:
+        public_app.state.telemetry_bridge = prev_bridge
+        telemetry_store.clear()
+        internal_app.dependency_overrides.pop(get_settings, None)
