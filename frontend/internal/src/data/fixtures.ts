@@ -6,8 +6,10 @@ import segmentsJson from "@fixtures/segments_demo.json";
 import thermalJson from "@fixtures/thermal_obs_demo.json";
 import scheduleJson from "@fixtures/irn473_schedule_demo.json";
 import telemetryJson from "@fixtures/telemetry_demo.json";
+import hazardsJson from "@fixtures/hazards_demo.json";
 import type {
   AggregatedTrainTelemetry,
+  HazardObservation,
   InternalTrainDetail,
   RailSegment,
   SegmentThermalObservation,
@@ -20,3 +22,6 @@ export const FIXTURE_TRAIN_DETAIL: InternalTrainDetail = {
   schedule: scheduleJson as unknown as TrainSchedule,
   latest_telemetry: telemetryJson as unknown as AggregatedTrainTelemetry,
 };
+
+/** DEMO_FIXTURE hazard rows (3 segments). Their `source` strings carry the DEMO_FIXTURE tag. */
+export const FIXTURE_HAZARDS = hazardsJson as unknown as HazardObservation[];
