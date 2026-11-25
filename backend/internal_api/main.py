@@ -19,8 +19,10 @@ Implemented:
   served as `latest_telemetry` on `/trains/{train_number}` (`telemetry_bridge.py`).
 - `GET /api/internal/ground-motion` and `GET /api/internal/segments/{segment_id}/risk`
   (viewer+): independent hazard layers, never averaged (`risk.py`).
+- `GET /api/internal/scoreboard` (viewer+): deterministic Jury Scoreboard KPIs with
+  per-KPI status / source / methodology (`scoreboard.py`).
 
-Pending (see PLAN.md): Sentinel-3 national backdrop route and the Jury Scoreboard.
+Pending (see PLAN.md): Sentinel-3 national backdrop route.
 """
 
 from __future__ import annotations
@@ -41,6 +43,11 @@ from backend.internal_api.auth import (
     require_role,
 )
 from backend.internal_api.risk import SegmentRiskDetail, build_segment_risk
+from backend.internal_api.scoreboard import (
+    AimSpaceFirewallViolationError,
+    JuryScoreboardResponse,
+    build_scoreboard,
+)
 from backend.internal_api.store import (
     TrainNotFoundError,
     TrainNotRunningError,
@@ -347,3 +354,30 @@ def get_segment_risk(
     if segment is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Segment not found")
     return build_segment_risk(segment)
+
+
+@app.get(
+    "/api/internal/scoreboard",
+    response_model=JuryScoreboardResponse,
+    tags=["scoreboard"],
+    summary="Deterministic Jury Scoreboard metrics (JuryScoreboardMetrics + per-KPI status)",
+)
+def get_scoreboard(
+    request: Request,
+    principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
+) -> JuryScoreboardResponse:
+    """Return every KPI; `kpi_status == "PENDING_INPUT"` marks placeholders, not measurements."""
+    try:
+        return build_scoreboard()
+    except AimSpaceFirewallViolationError as exc:
+        audit_event(
+            "scoreboard.aim_space_firewall",
+            outcome="DENY",
+            request=request,
+            status_code=503,
+            subject=principal.subject,
+            role=principal.role,
+            auth_method=principal.auth_method,
+            reason="aim_space_files_tracked",
+        )
+        raise HTTPException(503, detail=f"AIM Space firewall violation: {exc}") from exc
