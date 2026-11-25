@@ -120,3 +120,73 @@ export const STANDARD_SAFETY_DISCLAIMER =
   "CFR's >=50°C heat measure is not an absolute buckling boundary " +
   "(AGIFER Sîrca–Podu Iloaiei June 29, 2022 buckled at 46°C after track works); " +
   "automated operational speed restrictions require EU Reg. 402/2013 safety assessment.";
+
+export type HazardType =
+  | "EGMS_GROUND_MOTION"
+  | "PRECIPITATION"
+  | "FROST_SNOW"
+  | "SEISMIC_EMSC"
+  | "VEGETATION_NDVI";
+
+/** Independent physical hazard observation (NEVER averaged into a black-box scalar). */
+export interface HazardObservation {
+  segment_id: string;
+  hazard_type: HazardType;
+  value: number;
+  unit: string;
+  acq_time_utc: string;
+  source: string;
+  confidence: "HIGH" | "MEDIUM" | "LOW" | "INSUFFICIENT";
+  provenance: "OBSERVED" | "MODELED";
+  notes?: string | null;
+}
+
+export interface WhatIfSegmentRestriction {
+  segment_id: string;
+  length_km: number;
+  baseline_speed_kmh: number;
+  capped_speed_kmh: number;
+}
+
+export interface WhatIfRequest {
+  train_number: string;
+  restrictions: WhatIfSegmentRestriction[];
+}
+
+export interface WhatIfResult {
+  train_number: string;
+  total_restricted_km: number;
+  baseline_travel_min: number;
+  scenario_travel_min: number;
+  added_delay_min: number;
+  provenance: "HYPOTHETICAL";
+  disclaimer: string;
+}
+
+export interface DesSimulationRequest {
+  train_a_id: string;
+  train_b_id: string;
+  section_length_km: number;
+  baseline_speed_kmh: number;
+  train_a_capped_speed_kmh: number;
+  train_a_initial_delay_min: number;
+  train_b_scheduled_departure_offset_min: number;
+  crossing_clearance_min: number;
+}
+
+export interface DesTrainOutcome {
+  train_id: string;
+  scheduled_arrival_min: number;
+  simulated_arrival_min: number;
+  crossing_wait_min: number;
+  total_delay_min: number;
+}
+
+export interface DesSimulationResult {
+  topology_label: "SCHEMATIC_SINGLE_TRACK_3STATIONS";
+  conflicts_detected: number;
+  secondary_delay_min: number;
+  trains: DesTrainOutcome[];
+  provenance: "HYPOTHETICAL";
+  disclaimer: string;
+}

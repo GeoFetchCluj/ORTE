@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { normalizeStation } from "../lib/schedule";
 import {
   INSUFFICIENT_GRAY,
   INSUFFICIENT_LABEL,
@@ -11,6 +12,12 @@ import {
 } from "../lib/thermal";
 import type { RailSegment, SegmentThermalObservation, TrainScheduleStop } from "../types/contracts";
 
+export interface ThermalMapHandle {
+  /** Smoothly fit the given segments (or all segments when empty). */
+  flyToSegments: (ids: string[], opts?: { maxZoom?: number }) => void;
+  flyToPoint: (lonLat: [number, number], zoom?: number) => void;
+}
+
 interface ThermalMapProps {
   segments: RailSegment[];
   sceneObs: Map<string, SegmentThermalObservation>;
@@ -18,6 +25,13 @@ interface ThermalMapProps {
   anchorSegmentIds: Set<string>;
   selectedSegmentId: string | null;
   sharedNeighborIds: string[];
+  /** Extra emphasis (story 2 GRAY segments, hazard filter matches). */
+  focusIds: string[];
+  basemap: boolean;
+  /** Right padding so fitted content is not hidden behind the inspector drawer. */
+  rightInset: number;
+  /** True once segments AND the timetable (anchor stretch) have settled. */
+  fitReady: boolean;
   onSelectSegment: (segmentId: string | null) => void;
 }
 
@@ -31,10 +45,20 @@ const OSM_SOURCE: maplibregl.RasterSourceSpecification = {
   attribution: "© OpenStreetMap contributors (ODbL)",
 };
 
+const W = (a: number, b: number): maplibregl.ExpressionSpecification => [
+  "interpolate",
+  ["linear"],
+  ["zoom"],
+  7,
+  a,
+  14,
+  b,
+];
+
 function segmentCoords(s: RailSegment): [number, number][] {
   const coords = s.geometry_geojson?.coordinates;
   if (coords && coords.length >= 2) return coords;
-  // No geometry: render a short stub at the segment centre rather than inventing a track.
+  // No geometry: a short stub at the segment centre rather than an invented track.
   return [
     [s.center_lon - 0.0008, s.center_lat],
     [s.center_lon + 0.0008, s.center_lat],
@@ -57,27 +81,66 @@ function boundsOf(segments: RailSegment[]): Bounds | null {
   return Number.isFinite(minX) ? [[minX, minY], [maxX, maxY]] : null;
 }
 
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-}
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-export function ThermalMap({
-  segments,
-  sceneObs,
-  stops,
-  anchorSegmentIds,
-  selectedSegmentId,
-  sharedNeighborIds,
-  onSelectSegment,
-}: ThermalMapProps) {
+/** Stations labelled on the map (DOM markers: no glyph server needed, works offline). */
+const LABELLED = new Set([
+  "brasov",
+  "predeal",
+  "timisu de sus",
+  "sinaia",
+  "campina",
+  "ploiesti vest",
+  "brazi",
+  "buftea",
+  "bucuresti nord",
+]);
+
+export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function ThermalMap(
+  {
+    segments,
+    sceneObs,
+    stops,
+    anchorSegmentIds,
+    selectedSegmentId,
+    sharedNeighborIds,
+    focusIds,
+    basemap,
+    rightInset,
+    fitReady,
+    onSelectSegment,
+  },
+  ref,
+) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const [ready, setReady] = useState(false);
-  const [basemap, setBasemap] = useState(true);
+  const markersRef = useRef<maplibregl.Marker[]>([]);
+  const tipsRef = useRef(new Map<string, string>());
   const onSelectRef = useRef(onSelectSegment);
   onSelectRef.current = onSelectSegment;
-  /** Hover tooltip HTML per segment_id, rebuilt whenever the scene changes. */
-  const tipsRef = useRef(new Map<string, string>());
+  const insetRef = useRef(rightInset);
+  insetRef.current = rightInset;
+  const [ready, setReady] = useState(false);
+
+  const byId = useMemo(() => new Map(segments.map((s) => [s.segment_id, s])), [segments]);
+  const padding = () => ({ top: 64, bottom: 150, left: 64, right: 64 + insetRef.current });
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      flyToSegments: (ids, opts) => {
+        const map = mapRef.current;
+        if (!map) return;
+        const list = ids.map((id) => byId.get(id)).filter((s): s is RailSegment => !!s);
+        const b = boundsOf(list.length ? list : segments);
+        if (b) map.fitBounds(b, { padding: padding(), maxZoom: opts?.maxZoom ?? 13, duration: 1400, essential: true });
+      },
+      flyToPoint: (lonLat, zoom = 12) => {
+        mapRef.current?.flyTo({ center: lonLat, zoom, duration: 1400, essential: true, padding: padding() });
+      },
+    }),
+    [byId, segments],
+  );
 
   const segmentsGeoJson = useMemo<GeoJSON.FeatureCollection>(
     () => ({
@@ -86,50 +149,41 @@ export function ThermalMap({
         const o = sceneObs.get(s.segment_id);
         return {
           type: "Feature",
-          id: s.segment_id,
           properties: {
             segment_id: s.segment_id,
             status: thermalStatus(o),
             color: segmentColor(o),
+            anchor: anchorSegmentIds.has(s.segment_id),
           },
           geometry: { type: "LineString", coordinates: segmentCoords(s) },
         };
       }),
     }),
-    [segments, sceneObs],
+    [segments, sceneObs, anchorSegmentIds],
   );
 
-  const stationsGeoJson = useMemo<GeoJSON.FeatureCollection>(() => {
-    const byId = new Map(segments.map((s) => [s.segment_id, s]));
-    const features: GeoJSON.Feature[] = [];
+  const stationFeatures = useMemo(() => {
+    const out: { name: string; stopping: boolean; coord: [number, number]; labelled: boolean }[] = [];
     for (const stop of stops) {
       const seg = stop.segment_id ? byId.get(stop.segment_id) : undefined;
       if (!seg) continue;
-      features.push({
-        type: "Feature",
-        properties: {
-          name: stop.station_name,
-          stopping: stop.stop_type !== "PASS" && stop.stop_type !== "TECHNICAL",
-        },
+      out.push({
+        name: stop.station_name,
+        stopping: stop.stop_type !== "PASS" && stop.stop_type !== "TECHNICAL",
         // Timing point sits at the start of its linked segment's OSM geometry.
-        geometry: { type: "Point", coordinates: segmentCoords(seg)[0] },
+        coord: segmentCoords(seg)[0],
+        labelled: LABELLED.has(normalizeStation(stop.station_name)),
       });
     }
-    return { type: "FeatureCollection", features };
-  }, [segments, stops]);
+    return out;
+  }, [stops, byId]);
 
-  const anchorBounds = useMemo(() => {
-    const anchor = segments.filter((s) => anchorSegmentIds.has(s.segment_id));
-    return boundsOf(anchor.length ? anchor : segments);
-  }, [segments, anchorSegmentIds]);
-  const fullBounds = useMemo(() => boundsOf(segments), [segments]);
-
-  // --- create map once -------------------------------------------------------
+  // --- create map once --------------------------------------------------------------
   useEffect(() => {
     if (!containerRef.current) return;
     const empty: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
-    // Data layers live in the inline style itself, so they render even when the online
-    // OSM basemap tiles never arrive (offline Demo Day).
+    // Data layers live in the inline style so they render even when the online OSM
+    // basemap never loads (airplane-mode Demo Day).
     const map = new maplibregl.Map({
       container: containerRef.current,
       style: {
@@ -141,13 +195,35 @@ export function ThermalMap({
         },
         layers: [
           { id: "bg", type: "background", paint: { "background-color": "#EEF2F6" } },
-          { id: "osm", type: "raster", source: "osm", paint: { "raster-opacity": 0.55, "raster-saturation": -0.7 } },
+          {
+            id: "osm",
+            type: "raster",
+            source: "osm",
+            layout: { visibility: "none" },
+            paint: { "raster-opacity": 0.6, "raster-saturation": -0.85 },
+          },
+          {
+            id: "seg-anchor-band",
+            type: "line",
+            source: "segments",
+            filter: ["==", ["get", "anchor"], true],
+            layout: { "line-cap": "round", "line-join": "round" },
+            paint: { "line-color": "#0F766E", "line-width": W(14, 28), "line-opacity": 0.1, "line-blur": 2 },
+          },
           {
             id: "seg-casing",
             type: "line",
             source: "segments",
             layout: { "line-cap": "round", "line-join": "round" },
-            paint: { "line-color": "#1F2937", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 4, 14, 10], "line-opacity": 0.55 },
+            paint: { "line-color": "#334155", "line-width": W(4.5, 11), "line-opacity": 0.5 },
+          },
+          {
+            id: "seg-focus-halo",
+            type: "line",
+            source: "segments",
+            filter: ["in", ["get", "segment_id"], ["literal", []]],
+            layout: { "line-cap": "round", "line-join": "round" },
+            paint: { "line-color": "#0284C7", "line-width": W(10, 22), "line-opacity": 0.35 },
           },
           {
             id: "seg-shared-halo",
@@ -155,7 +231,7 @@ export function ThermalMap({
             source: "segments",
             filter: ["in", ["get", "segment_id"], ["literal", []]],
             layout: { "line-cap": "round", "line-join": "round" },
-            paint: { "line-color": "#7C3AED", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 9, 14, 20], "line-opacity": 0.55 },
+            paint: { "line-color": "#7C3AED", "line-width": W(10, 22), "line-opacity": 0.5 },
           },
           {
             id: "seg-selected-halo",
@@ -163,7 +239,7 @@ export function ThermalMap({
             source: "segments",
             filter: ["==", ["get", "segment_id"], ""],
             layout: { "line-cap": "round", "line-join": "round" },
-            paint: { "line-color": "#0F172A", "line-width": ["interpolate", ["linear"], ["zoom"], 8, 10, 14, 22] },
+            paint: { "line-color": "#0F172A", "line-width": W(11, 24) },
           },
           {
             id: "seg-valid",
@@ -171,20 +247,16 @@ export function ThermalMap({
             source: "segments",
             filter: ["==", ["get", "status"], "VALID"],
             layout: { "line-cap": "round", "line-join": "round" },
-            paint: { "line-color": ["get", "color"], "line-width": ["interpolate", ["linear"], ["zoom"], 8, 3, 14, 8] },
+            paint: { "line-color": ["get", "color"], "line-width": W(3.2, 8) },
           },
-          // GRAY Insufficient Data: separate dashed layer (shape + color, never color alone).
+          // GRAY Insufficient Data: its own dashed layer (shape + color, never color alone).
           {
             id: "seg-insufficient",
             type: "line",
             source: "segments",
             filter: ["==", ["get", "status"], "INSUFFICIENT"],
             layout: { "line-join": "round" },
-            paint: {
-              "line-color": INSUFFICIENT_GRAY,
-              "line-width": ["interpolate", ["linear"], ["zoom"], 8, 3, 14, 8],
-              "line-dasharray": [1.2, 0.9],
-          },
+            paint: { "line-color": INSUFFICIENT_GRAY, "line-width": W(3.2, 8), "line-dasharray": [1.2, 0.9] },
           },
           {
             id: "seg-no-obs",
@@ -192,27 +264,28 @@ export function ThermalMap({
             source: "segments",
             filter: ["==", ["get", "status"], "NO_OBSERVATION"],
             layout: { "line-join": "round" },
-            paint: { "line-color": NO_OBSERVATION_COLOR, "line-width": ["interpolate", ["linear"], ["zoom"], 8, 2, 14, 6], "line-dasharray": [0.4, 1.2] },
+            paint: { "line-color": NO_OBSERVATION_COLOR, "line-width": W(2, 6), "line-dasharray": [0.4, 1.2] },
           },
           {
             id: "stations",
             type: "circle",
             source: "stations",
             paint: {
-              "circle-radius": ["case", ["get", "stopping"], 5, 3.5],
-              "circle-color": ["case", ["get", "stopping"], "#0F2942", "#FFFFFF"],
-              "circle-stroke-color": "#0F2942",
+              "circle-radius": ["case", ["get", "stopping"], 4.5, 3],
+              "circle-color": ["case", ["get", "stopping"], "#0F172A", "#FFFFFF"],
+              "circle-stroke-color": "#0F172A",
               "circle-stroke-width": 1.5,
-          },
+            },
           },
         ],
       },
       center: [25.98, 44.65],
       zoom: 10,
       attributionControl: { compact: true },
+      fadeDuration: 150,
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-    map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
+    map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "top-left");
 
     const markReady = () => {
       if (map.getSource("segments")) setReady(true);
@@ -220,87 +293,105 @@ export function ThermalMap({
     map.on("styledata", markReady);
     map.on("load", markReady);
 
-    const hoverPopup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 10, className: "map-tip" });
+    const tip = new maplibregl.Popup({
+      closeButton: false,
+      closeOnClick: false,
+      offset: 12,
+      className: "map-tip",
+      maxWidth: "280px",
+    });
     const hitLayers = ["seg-valid", "seg-insufficient", "seg-no-obs"];
+    const box = (p: maplibregl.Point): [maplibregl.PointLike, maplibregl.PointLike] => [
+      [p.x - 7, p.y - 7],
+      [p.x + 7, p.y + 7],
+    ];
     map.on("mousemove", (e) => {
       if (!map.getLayer("seg-valid")) return;
-      const box: [maplibregl.PointLike, maplibregl.PointLike] = [
-        [e.point.x - 6, e.point.y - 6],
-        [e.point.x + 6, e.point.y + 6],
-      ];
-      const segHit = map.queryRenderedFeatures(box, { layers: hitLayers })[0];
-      const stnHit = map.queryRenderedFeatures(box, { layers: ["stations"] })[0];
-      map.getCanvas().style.cursor = segHit ? "pointer" : "";
-      const html = stnHit
-        ? `<strong>${escapeHtml(String(stnHit.properties?.name))}</strong><br/>IRN 473 timing point`
-        : segHit
-          ? (tipsRef.current.get(String(segHit.properties?.segment_id)) ?? "")
-          : "";
-      if (html) hoverPopup.setLngLat(e.lngLat).setHTML(html).addTo(map);
-      else hoverPopup.remove();
+      const hit = map.queryRenderedFeatures(box(e.point), { layers: hitLayers })[0];
+      map.getCanvas().style.cursor = hit ? "pointer" : "";
+      const html = hit ? tipsRef.current.get(String(hit.properties?.segment_id)) : undefined;
+      if (html) tip.setLngLat(e.lngLat).setHTML(html).addTo(map);
+      else tip.remove();
     });
-    map.on("mouseout", () => hoverPopup.remove());
+    map.on("mouseout", () => tip.remove());
     map.on("click", (e) => {
       if (!map.getLayer("seg-valid")) return;
-      const box: [maplibregl.PointLike, maplibregl.PointLike] = [
-        [e.point.x - 6, e.point.y - 6],
-        [e.point.x + 6, e.point.y + 6],
-      ];
-      const hit = map.queryRenderedFeatures(box, { layers: hitLayers })[0];
+      const hit = map.queryRenderedFeatures(box(e.point), { layers: hitLayers })[0];
       onSelectRef.current(hit ? String(hit.properties?.segment_id) : null);
     });
 
+    const ro = new ResizeObserver(() => map.resize());
+    ro.observe(containerRef.current);
+
     mapRef.current = map;
     return () => {
-      hoverPopup.remove();
+      ro.disconnect();
+      tip.remove();
       map.remove();
       mapRef.current = null;
     };
   }, []);
 
-  // --- data updates ------------------------------------------------------------
+  // --- data -------------------------------------------------------------------------------
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
     (map.getSource("segments") as maplibregl.GeoJSONSource).setData(segmentsGeoJson);
-    (map.getSource("stations") as maplibregl.GeoJSONSource).setData(stationsGeoJson);
+    (map.getSource("stations") as maplibregl.GeoJSONSource).setData({
+      type: "FeatureCollection",
+      features: stationFeatures.map((s) => ({
+        type: "Feature",
+        properties: { name: s.name, stopping: s.stopping },
+        geometry: { type: "Point", coordinates: s.coord },
+      })),
+    });
 
     const tips = new Map<string, string>();
     for (const s of segments) {
       const o = sceneObs.get(s.segment_id);
-      const lst = displayLst(o);
       const status = thermalStatus(o);
-      const thermal =
+      const lst = displayLst(o);
+      const row = (k: string, v: string) => `<div class="tip-row"><span>${k}</span><b class="num">${v}</b></div>`;
+      const body =
         status === "VALID"
-          ? `Corridor LST ${lst!.toFixed(1)} °C <span class="tip-tag">OBSERVED</span>`
+          ? row("Corridor LST", `${lst!.toFixed(1)} °C`) +
+            row("Valid coverage", `${o!.valid_coverage_pct.toFixed(0)} %`) +
+            row("Rail model · full sun", `${o!.t_rail_est_sun_c.toFixed(1)} °C`)
           : status === "INSUFFICIENT"
-            ? `<span class="tip-gray">${INSUFFICIENT_LABEL}</span> (valid ${o!.valid_coverage_pct.toFixed(0)} % &lt; 50 %)`
-            : "No observation in this scene";
+            ? `<div class="tip-gray">${INSUFFICIENT_LABEL}</div>` +
+              row("Valid coverage", `${o!.valid_coverage_pct.toFixed(0)} % &lt; 50 %`)
+            : `<div class="tip-gray">No observation in this scene</div>`;
       tips.set(
         s.segment_id,
-        `<strong>${escapeHtml(s.segment_id)}</strong> · ${escapeHtml(s.from_station)} → ${escapeHtml(s.to_station)}<br/>${thermal}` +
-          (o && status === "VALID" ? `<br/>Valid coverage ${o.valid_coverage_pct.toFixed(0)} %` : ""),
+        `<div class="tip-head"><b class="num">${esc(s.segment_id)}</b><span>${esc(s.from_station)} → ${esc(s.to_station)}</span></div>${body}`,
       );
     }
     tipsRef.current = tips;
-  }, [ready, segmentsGeoJson, stationsGeoJson, segments, sceneObs]);
+  }, [ready, segmentsGeoJson, stationFeatures, segments, sceneObs]);
 
-  // --- selection & shared-pixel highlight ---------------------------------------
+  // --- station labels -----------------------------------------------------------------------
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    for (const m of markersRef.current) m.remove();
+    markersRef.current = stationFeatures
+      .filter((s) => s.labelled)
+      .map((s) => {
+        const el = document.createElement("div");
+        el.className = `stn-label${s.stopping ? "" : " stn-pass"}`;
+        el.textContent = s.name.replace(/\s+(Hm\.|Gr\.\s*A)$/i, "");
+        return new maplibregl.Marker({ element: el, anchor: "left", offset: [9, 0] }).setLngLat(s.coord).addTo(map);
+      });
+  }, [ready, stationFeatures]);
+
+  // --- emphasis layers ---------------------------------------------------------------------
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
     map.setFilter("seg-selected-halo", ["==", ["get", "segment_id"], selectedSegmentId ?? ""]);
     map.setFilter("seg-shared-halo", ["in", ["get", "segment_id"], ["literal", sharedNeighborIds]]);
-  }, [ready, selectedSegmentId, sharedNeighborIds]);
-
-  // --- initial fit to Brazi–Buftea ------------------------------------------------
-  const fittedRef = useRef(false);
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !ready || !anchorBounds || fittedRef.current) return;
-    map.fitBounds(anchorBounds, { padding: 60, duration: 0, maxZoom: 13 });
-    fittedRef.current = true;
-  }, [ready, anchorBounds]);
+    map.setFilter("seg-focus-halo", ["in", ["get", "segment_id"], ["literal", focusIds]]);
+  }, [ready, selectedSegmentId, sharedNeighborIds, focusIds]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -308,19 +399,18 @@ export function ThermalMap({
     map.setLayoutProperty("osm", "visibility", basemap ? "visible" : "none");
   }, [ready, basemap]);
 
-  const fit = (b: Bounds | null) => b && mapRef.current?.fitBounds(b, { padding: 60, maxZoom: 13 });
+  // Initial fit to Brazi–Buftea once data arrives.
+  const fittedRef = useRef(false);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !fitReady || fittedRef.current || !segments.length) return;
+    const anchor = segments.filter((s) => anchorSegmentIds.has(s.segment_id));
+    const b = boundsOf(anchor.length ? anchor : segments);
+    if (b) {
+      map.fitBounds(b, { padding: padding(), maxZoom: 12.5, duration: 0 });
+      fittedRef.current = true;
+    }
+  }, [ready, fitReady, segments, anchorSegmentIds]);
 
-  return (
-    <div className="map-wrap">
-      <div ref={containerRef} className="map" role="region" aria-label="Corridor M300 thermal map" />
-      <div className="map-tools">
-        <button type="button" onClick={() => fit(anchorBounds)}>Brazi–Buftea</button>
-        <button type="button" onClick={() => fit(fullBounds)}>Full M300</button>
-        <label className="map-toggle">
-          <input type="checkbox" checked={basemap} onChange={(e) => setBasemap(e.target.checked)} />
-          OSM basemap (online)
-        </label>
-      </div>
-    </div>
-  );
-}
+  return <div ref={containerRef} className="map" role="region" aria-label="Corridor M300 thermal map" />;
+});

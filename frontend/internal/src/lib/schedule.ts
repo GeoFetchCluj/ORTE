@@ -40,7 +40,8 @@ export function anchorRange(
   return a <= b ? [a, b] : [b, a];
 }
 
-const segNum = (id: string) => Number(id.replace(/\D+/g, ""));
+/** Trailing segment number ("M300_SEG_017" -> 17); never the corridor digits. */
+export const segNum = (id: string) => Number(/(\d+)$/.exec(id)?.[1] ?? NaN);
 
 /**
  * Segment ids covering the timetable stretch `range` (e.g. Brazi … Buftea), using the
