@@ -11,7 +11,9 @@ import { pickScene, CLEAR_SCENE_ID, CLOUDY_SCENE_ID } from "./story";
 import { indexScene, summarizeScenes, thermalStatus } from "./thermal";
 import type {
   JuryScoreboardMetrics,
+  JuryScoreboardResponse,
   ProvenanceTag,
+  ScoreboardKpiStatus,
   RailSegment,
   SegmentThermalObservation,
 } from "../types/contracts";
@@ -240,25 +242,66 @@ export interface KpiRow {
   def: KpiDef;
   status: KpiStatus;
   value: number | boolean | null;
+  /** P3's per-KPI status (MEASURED / HYPOTHETICAL / STATION_REPORTED / VERIFIED_CHECK / PENDING_INPUT). */
+  liveKind?: ScoreboardKpiStatus;
+  /** Owner that still has to deliver this KPI (from P3's kpi_sources "[P2] ..." prefix). */
+  owner: string;
+  /** Artifact or input P3 computed the value from. */
+  source?: string;
+  /** Methodology text (P3's when live, else the local definition). */
+  method: string;
   /** Browser recomputation shown next to a LIVE value when both exist. */
   crossCheck?: number | boolean;
 }
 
-/** LIVE wins; otherwise LOCAL when derivable; otherwise PENDING with value null. */
-export function buildRows(live: JuryScoreboardMetrics | null, local: LocalKpis): KpiRow[] {
+const OWNER_PREFIX = /^\s*\[(P\d(?:\/P\d)*)\]/;
+
+/**
+ * LIVE wins; otherwise LOCAL when derivable; otherwise PENDING with value null.
+ * A live KPI that P3 marks PENDING_INPUT (or lists in pending_inputs) is PENDING even
+ * though the frozen contract forces a numeric placeholder (e.g. 0.0): it is never shown
+ * as a measured value.
+ */
+export function buildRows(live: JuryScoreboardResponse | JuryScoreboardMetrics | null, local: LocalKpis): KpiRow[] {
+  const meta = (live ?? {}) as Partial<JuryScoreboardResponse>;
   return KPI_DEFS.map((def) => {
     const l = local[def.key];
+    const source = meta.kpi_sources?.[def.key];
+    const owner = source?.match(OWNER_PREFIX)?.[1] ?? def.owner;
+    const method = meta.methodology?.[def.key] ?? def.method;
     if (live) {
-      const v = live[def.key];
-      return {
-        def,
-        status: v === null && def.key === "pwa_battery_drain_pct_per_hr" ? "PENDING" : "LIVE",
-        value: v,
-        crossCheck: l,
-      };
+      const kind = meta.kpi_status?.[def.key];
+      const pending =
+        kind === "PENDING_INPUT" ||
+        (meta.pending_inputs ?? []).includes(def.key) ||
+        live[def.key] === null;
+      if (pending) return { def, status: "PENDING", value: null, liveKind: kind ?? "PENDING_INPUT", owner, source, method };
+      return { def, status: "LIVE", value: live[def.key], crossCheck: l, liveKind: kind, owner, source, method };
     }
-    return l === undefined ? { def, status: "PENDING", value: null } : { def, status: "LOCAL", value: l };
+    return l === undefined
+      ? { def, status: "PENDING", value: null, owner, method }
+      : { def, status: "LOCAL", value: l, owner, method };
   });
+}
+
+/** Human label for a row's provenance status. */
+export function statusLabel(row: KpiRow): string {
+  if (row.status === "PENDING") return `Pending · ${row.owner}`;
+  if (row.status === "LOCAL") {
+    return row.def.key === "aim_space_committed_files" ? "Enforced by contract + CI" : "Computed locally";
+  }
+  switch (row.liveKind) {
+    case "MEASURED":
+      return "Live · measured";
+    case "HYPOTHETICAL":
+      return "Live · hypothetical benchmark";
+    case "STATION_REPORTED":
+      return `Live · reported by ${row.owner}`;
+    case "VERIFIED_CHECK":
+      return "Live · verified check";
+    default:
+      return "Live · P3";
+  }
 }
 
 /** True when a LIVE value and its browser recomputation disagree beyond rounding. */

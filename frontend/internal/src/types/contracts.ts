@@ -210,3 +210,27 @@ export interface JuryScoreboardMetrics {
   offline_reproducible: boolean;
   aim_space_committed_files: number;
 }
+
+/** P3's per-KPI provenance (backend/internal_api/scoreboard.py `KpiStatus`). */
+export type ScoreboardKpiStatus =
+  | "MEASURED"
+  | "HYPOTHETICAL"
+  | "STATION_REPORTED"
+  | "VERIFIED_CHECK"
+  | "PENDING_INPUT"
+  | (string & {});
+
+/** `GET /api/internal/scoreboard` = frozen metrics + honest per-KPI rendering metadata. */
+export interface JuryScoreboardResponse extends JuryScoreboardMetrics {
+  kpi_status?: Record<string, ScoreboardKpiStatus>;
+  kpi_sources?: Record<string, string>;
+  methodology?: Record<string, string>;
+  pending_inputs?: string[];
+  scenario_breakdown?: {
+    scenario_id: string;
+    engine: string;
+    added_delay_min: number;
+    conflicts_detected: number;
+    provenance: "HYPOTHETICAL";
+  }[];
+}
