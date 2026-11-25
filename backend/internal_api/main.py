@@ -12,9 +12,15 @@ Implemented:
 - `GET /api/internal/trains/{train_number}` (viewer+) from the official CFR XML ETL
   output `data/processed/irn473_schedule.parquet` (`backend/internal_api/cfr_xml_etl.py`).
 - `POST /api/internal/simulations/what-if` (analyst | admin), `HYPOTHETICAL` only.
+- `POST /api/internal/simulations/des` (analyst | admin), schematic single-track DES,
+  `HYPOTHETICAL` only (`backend/simulator/single_track_des.py`).
+- `POST /api/internal/telemetry/aggregate`: one-way Zone 2 -> Zone 1 bridge protected by
+  `X-Bridge-Service-Token`; latest anonymized telemetry is held in memory per trip and
+  served as `latest_telemetry` on `/trains/{train_number}` (`telemetry_bridge.py`).
+- `GET /api/internal/ground-motion` and `GET /api/internal/segments/{segment_id}/risk`
+  (viewer+): independent hazard layers, never averaged (`risk.py`).
 
-Pending (see PLAN.md): Sentinel-3 national backdrop (awaiting P2 artifact), hazard routes,
-DES endpoint, Jury Scoreboard, and the service-token one-way telemetry bridge.
+Pending (see PLAN.md): Sentinel-3 national backdrop route and the Jury Scoreboard.
 """
 
 from __future__ import annotations
@@ -23,24 +29,41 @@ from datetime import date, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response, status
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 
-from backend.internal_api.audit import audit_event
+from backend.internal_api.audit import AuditOutcome, audit_event
 from backend.internal_api.auth import (
     ANALYST_OR_ABOVE,
     VIEWER_OR_ABOVE,
     Principal,
     require_role,
 )
+from backend.internal_api.risk import SegmentRiskDetail, build_segment_risk
 from backend.internal_api.store import (
     TrainNotFoundError,
     TrainNotRunningError,
+    corridor_segment_ids,
+    get_rail_segment,
     get_train_schedule,
     list_rail_segments,
     list_thermal_observations,
+    load_hazard_observations,
 )
+from backend.internal_api.telemetry_bridge import (
+    BRIDGE_SUBJECT,
+    MAX_BRIDGE_BODY_BYTES,
+    require_bridge_service_token,
+    telemetry_store,
+)
+from backend.simulator.single_track_des import DesInputError, run_single_track_des
 from backend.simulator.what_if import simulate_what_if_speed_cap
 from contracts.schemas import (
+    AggregatedTrainTelemetry,
+    DesSimulationRequest,
+    DesSimulationResult,
+    HazardObservation,
     InternalTrainDetail,
     RailSegment,
     SegmentThermalObservation,
@@ -126,7 +149,7 @@ def get_train(
     ),
     _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
 ) -> InternalTrainDetail:
-    """Return the `OBSERVED` official timetable; telemetry stays null until the bridge lands."""
+    """Return the `OBSERVED` official timetable plus the latest bridged telemetry (<= 120 s)."""
     circulation_date = service_date or datetime.now(LOCAL_TZ).date()
     try:
         schedule = get_train_schedule(train_number, circulation_date)
@@ -134,7 +157,8 @@ def get_train(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Train not found") from exc
     except TrainNotRunningError as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    return InternalTrainDetail(schedule=schedule, latest_telemetry=None)
+    latest = telemetry_store.latest(schedule.trip_key.train_number, circulation_date)
+    return InternalTrainDetail(schedule=schedule, latest_telemetry=latest)
 
 
 @app.post(
@@ -163,3 +187,163 @@ def run_what_if_simulation(
         added_delay_min=result.added_delay_min,
     )
     return result
+
+
+@app.post(
+    "/api/internal/simulations/des",
+    response_model=DesSimulationResult,
+    tags=["simulations"],
+    summary="Run schematic 3-station / 1-loop / 2-train single-track DES (analyst | admin)",
+)
+def run_des_simulation(
+    body: DesSimulationRequest,
+    request: Request,
+    principal: Principal = Depends(require_role(*ANALYST_OR_ABOVE)),
+) -> DesSimulationResult:
+    """Return a didactic `HYPOTHETICAL` crossing-conflict / secondary-delay result."""
+    identity = {
+        "subject": principal.subject,
+        "role": principal.role,
+        "auth_method": principal.auth_method,
+    }
+    try:
+        result = run_single_track_des(body)
+    except DesInputError as exc:
+        audit_event(
+            "simulation.des",
+            outcome="DENY",
+            request=request,
+            status_code=422,
+            reason="invalid_des_parameters",
+            **identity,
+        )
+        raise HTTPException(422, detail=str(exc)) from exc
+    audit_event(
+        "simulation.des",
+        outcome="ALLOW",
+        request=request,
+        status_code=200,
+        **identity,
+        train_a_id=body.train_a_id,
+        train_b_id=body.train_b_id,
+        conflicts_detected=result.conflicts_detected,
+        secondary_delay_min=result.secondary_delay_min,
+    )
+    return result
+
+
+_BRIDGE_REQUEST_BODY = {
+    "required": True,
+    "content": {
+        "application/json": {"schema": {"$ref": "#/components/schemas/AggregatedTrainTelemetry"}}
+    },
+}
+
+
+def _bridge_audit(
+    request: Request, outcome: AuditOutcome, status_code: int, **details: object
+) -> None:
+    audit_event(
+        "bridge.telemetry_aggregate",
+        outcome=outcome,
+        request=request,
+        status_code=status_code,
+        subject=BRIDGE_SUBJECT,
+        auth_method="service_token",
+        **details,
+    )
+
+
+@app.post(
+    "/api/internal/telemetry/aggregate",
+    status_code=status.HTTP_202_ACCEPTED,
+    tags=["bridge"],
+    summary="One-way service-authenticated bridge receiving anonymized AggregatedTrainTelemetry",
+    dependencies=[Depends(require_bridge_service_token)],
+    openapi_extra={"requestBody": _BRIDGE_REQUEST_BODY},
+    responses={
+        401: {"description": "Invalid or missing bridge service token"},
+        422: {"description": "Schema violation (e.g. forbidden raw PII field); values not echoed"},
+    },
+)
+async def ingest_bridge_telemetry(request: Request) -> JSONResponse:
+    """Validate strictly (`extra="forbid"`) AFTER token auth; store latest per trip in memory.
+
+    The body is parsed manually so 422 responses and audit records carry only field
+    locations and error types, never the submitted values (no PII echo).
+    """
+    raw = await request.body()
+    if len(raw) > MAX_BRIDGE_BODY_BYTES:
+        _bridge_audit(request, "DENY", 413, reason="body_too_large")
+        raise HTTPException(413, detail="Body too large")
+    try:
+        telemetry = AggregatedTrainTelemetry.model_validate_json(raw)
+    except ValidationError as exc:
+        errors = [
+            {"loc": [str(part) for part in err["loc"]], "type": err["type"]}
+            for err in exc.errors(include_url=False, include_input=False, include_context=False)
+        ]
+        _bridge_audit(request, "DENY", 422, reason="schema_violation", errors=errors)
+        return JSONResponse(status_code=422, content={"detail": errors})
+
+    outcome = telemetry_store.ingest(telemetry)
+    _bridge_audit(
+        request,
+        "ALLOW",
+        202,
+        reason=outcome,
+        train_number=telemetry.trip_key.train_number,
+        service_date=telemetry.trip_key.service_date,
+        source_type=telemetry.source_type,
+        confidence_class=telemetry.confidence_class,
+    )
+    return JSONResponse(
+        status_code=status.HTTP_202_ACCEPTED,
+        content={
+            "status": outcome,
+            "train_number": telemetry.trip_key.train_number,
+            "service_date": telemetry.trip_key.service_date.isoformat(),
+        },
+    )
+
+
+@app.get(
+    "/api/internal/ground-motion",
+    response_model=list[HazardObservation],
+    tags=["hazards"],
+    summary="Copernicus EGMS InSAR ground-motion observations (mm/yr), independent layer",
+)
+def get_ground_motion(
+    response: Response,
+    corridor_id: str = Query(default="M300", min_length=1),
+    _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
+) -> list[HazardObservation]:
+    """Return only `EGMS_GROUND_MOTION` rows of the corridor (never fused with other layers).
+
+    `X-ORTE-Hazard-Source` reports `PROCESSED_PARQUET` or `DEMO_FIXTURE`.
+    """
+    store = load_hazard_observations()
+    segment_ids = corridor_segment_ids(corridor_id)
+    response.headers["X-ORTE-Hazard-Source"] = store.data_source
+    return [
+        o
+        for o in store.observations
+        if o.hazard_type == "EGMS_GROUND_MOTION" and o.segment_id in segment_ids
+    ]
+
+
+@app.get(
+    "/api/internal/segments/{segment_id}/risk",
+    response_model=SegmentRiskDetail,
+    tags=["hazards"],
+    summary="Independent multi-hazard detail (never averaged into one black-box scalar)",
+)
+def get_segment_risk(
+    segment_id: str = Path(..., min_length=1, max_length=64),
+    _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
+) -> SegmentRiskDetail:
+    """Thermal scenes + every hazard observation + per-layer ACTIVE / MISSING metadata."""
+    segment = get_rail_segment(segment_id)
+    if segment is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Segment not found")
+    return build_segment_risk(segment)
