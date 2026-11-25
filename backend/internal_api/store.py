@@ -21,11 +21,12 @@ from typing import Any, Literal, TypeVar
 
 import geopandas as gpd
 import pyarrow.parquet as pq
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from backend.internal_api.settings import REPO_ROOT
 from contracts.schemas import (
     GeoJsonLineString,
+    HazardObservation,
     RailSegment,
     SegmentThermalObservation,
     TrainSchedule,
@@ -248,3 +249,57 @@ def get_train_schedule(train_number: str, service_date: date) -> TrainSchedule:
             trip_key = timetable.schedule.trip_key.model_copy(update={"service_date": service_date})
             return timetable.schedule.model_copy(update={"trip_key": trip_key})
     raise TrainNotFoundError(train_number)
+
+
+# ------------------------------------------------------------------------------
+# Independent multi-hazard observations (P2 `hazards_m300.parquet`, NEVER averaged)
+# ------------------------------------------------------------------------------
+
+HAZARDS_PARQUET = PROCESSED_DIR / "hazards_m300.parquet"
+HAZARDS_FIXTURE = FIXTURES_DIR / "hazards_demo.json"
+
+HazardDataSource = Literal["PROCESSED_PARQUET", "DEMO_FIXTURE"]
+
+
+@dataclass(frozen=True, slots=True)
+class HazardStore:
+    """Validated hazard observations plus where they came from."""
+
+    observations: tuple[HazardObservation, ...]
+    data_source: HazardDataSource
+    rejected_rows: int
+
+
+@lru_cache(maxsize=1)
+def load_hazard_observations() -> HazardStore:
+    """Load hazards from the processed Parquet, falling back to the demo fixture.
+
+    Rows failing contract validation (e.g. a NaN value encoding a missing observation)
+    are skipped and logged, never patched: the layer then surfaces as missing.
+    """
+    if HAZARDS_PARQUET.exists():
+        records = _parquet_records(HAZARDS_PARQUET, HazardObservation.model_fields)
+        source: HazardDataSource = "PROCESSED_PARQUET"
+    else:
+        logger.warning("%s missing; serving demo fixture %s", HAZARDS_PARQUET, HAZARDS_FIXTURE)
+        records = json.loads(HAZARDS_FIXTURE.read_text(encoding="utf-8"))
+        source = "DEMO_FIXTURE"
+    observations: list[HazardObservation] = []
+    rejected = 0
+    for record in records:
+        try:
+            observations.append(HazardObservation.model_validate(record))
+        except ValidationError:
+            rejected += 1
+    if rejected:
+        logger.warning("skipped %d hazard rows failing contract validation", rejected)
+    observations.sort(key=lambda o: (o.segment_id, o.hazard_type, o.acq_time_utc))
+    return HazardStore(tuple(observations), source, rejected)
+
+
+def corridor_segment_ids(corridor_id: str) -> frozenset[str]:
+    return frozenset(s.segment_id for s in load_rail_segments() if s.corridor_id == corridor_id)
+
+
+def get_rail_segment(segment_id: str) -> RailSegment | None:
+    return next((s for s in load_rail_segments() if s.segment_id == segment_id), None)

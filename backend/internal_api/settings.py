@@ -32,6 +32,13 @@ class InternalApiSettings(BaseSettings):
             "When unset or empty, every JWT is rejected with 401."
         ),
     )
+    bridge_service_token: str | None = Field(
+        default=None,
+        description=(
+            "BRIDGE_SERVICE_TOKEN shared with the Zone 2 bridge client. When unset or empty, "
+            "every `POST /api/internal/telemetry/aggregate` is rejected with 401 (fail closed)."
+        ),
+    )
     offline_demo_mode: bool = Field(
         default=True,
         description=(
