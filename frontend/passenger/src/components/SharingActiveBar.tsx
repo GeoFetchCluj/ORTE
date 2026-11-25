@@ -10,42 +10,48 @@ interface SharingActiveBarProps {
 export function SharingActiveBar({ gpsState, onStopSharing }: SharingActiveBarProps) {
   if (gpsState.status === "idle") return null;
 
+  const isPaused = gpsState.status === "paused_background";
+  const isError = gpsState.status === "error" || gpsState.status === "unsupported";
+
   return (
-    <aside className="sharing-sticky-bar" aria-live="polite" aria-label="Active location sharing controls">
+    <aside
+      className={`sharing-sticky-bar ${isError ? "sharing-sticky-bar--error" : ""}`}
+      aria-live="polite"
+      aria-label="Active location sharing controls"
+    >
       <div className="sharing-bar-info">
         <div className="sharing-bar-title">
-          {gpsState.status === "paused_background" ? (
-            <PauseCircle size={16} className="text-amber" />
+          {isPaused ? (
+            <PauseCircle size={15} aria-hidden="true" />
           ) : (
-            <Radio size={16} className="sharing-pulse-icon" />
+            <Radio size={15} className="sharing-pulse-icon" aria-hidden="true" />
           )}
           <strong>
-            {gpsState.status === "paused_background"
+            {isPaused
               ? "Paused (Tab Hidden)"
-              : gpsState.status === "error" || gpsState.status === "unsupported"
+              : isError
                 ? "Location Unavailable"
-                : "Foreground GPS Active (RAM-only)"}
+                : "Sharing Foreground GPS"}
           </strong>
         </div>
 
-        <p className="sharing-bar-meta">
+        <p className="sharing-bar-meta tabular-nums">
           {gpsState.errorMessage ? (
             gpsState.errorMessage
           ) : (
             <>
-              Pings: <strong>{gpsState.pingsSent}</strong> ({gpsState.sampleIntervalSec}s) ·
-              Elapsed: <strong>{formatAgeSeconds(gpsState.sessionElapsedSec)}</strong>
+              {gpsState.pingsSent} pings · {formatAgeSeconds(gpsState.sessionElapsedSec)}
               {gpsState.lastProjectedSegmentId && (
                 <>
                   {" "}
-                  · Projected: <code>{gpsState.lastProjectedSegmentId}</code> (
-                  {gpsState.lastProjectedProgressM} m)
+                  · <code>{gpsState.lastProjectedSegmentId}</code> ({gpsState.lastProjectedProgressM}{" "}
+                  m)
                 </>
               )}
               {gpsState.batteryCurrentPct !== null && (
                 <>
                   {" "}
-                  · <BatteryCharging size={12} className="inline-icon" />{" "}
+                  · <BatteryCharging size={11} className="inline-icon" aria-hidden="true" />{" "}
                   {gpsState.batteryCurrentPct}%
                 </>
               )}
@@ -55,7 +61,7 @@ export function SharingActiveBar({ gpsState, onStopSharing }: SharingActiveBarPr
       </div>
 
       <button type="button" className="btn-stop-sharing" onClick={onStopSharing}>
-        <Square size={14} />
+        <Square size={13} fill="currentColor" aria-hidden="true" />
         <span>Stop Sharing</span>
       </button>
     </aside>

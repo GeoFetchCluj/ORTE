@@ -1,18 +1,12 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { Check, Copy, QrCode, Smartphone, X } from "lucide-react";
+import { Check, Copy, QrCode, Smartphone } from "lucide-react";
 
 interface QrOnboardingBannerProps {
-  expanded: boolean;
-  onToggle: () => void;
   trainNumber: string;
 }
 
-export function QrOnboardingBanner({
-  expanded,
-  onToggle,
-  trainNumber,
-}: QrOnboardingBannerProps) {
+export function QrOnboardingBanner({ trainNumber }: QrOnboardingBannerProps) {
   const defaultUrl =
     typeof window !== "undefined" ? window.location.href : "http://127.0.0.1:5174/";
   const [shareUrl, setShareUrl] = useState<string>(defaultUrl);
@@ -20,14 +14,13 @@ export function QrOnboardingBanner({
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    if (!expanded) return;
     let active = true;
     QRCode.toString(shareUrl || defaultUrl, {
       type: "svg",
       margin: 1,
-      width: 176,
+      width: 184,
       color: {
-        dark: "#0f2942",
+        dark: "#0f172a",
         light: "#ffffff",
       },
     })
@@ -40,7 +33,7 @@ export function QrOnboardingBanner({
     return () => {
       active = false;
     };
-  }, [expanded, shareUrl, defaultUrl]);
+  }, [shareUrl, defaultUrl]);
 
   const handleCopy = async () => {
     try {
@@ -52,70 +45,52 @@ export function QrOnboardingBanner({
     }
   };
 
-  if (!expanded) {
-    return (
-      <section className="qr-compact-banner" aria-label="QR code onboarding banner">
-        <div className="qr-compact-copy">
-          <Smartphone size={17} className="qr-compact-icon" />
+  return (
+    <section className="surface-card qr-card" aria-label="QR code onboarding">
+      <div className="card-heading-row">
+        <div className="card-heading-left">
+          <span className="icon-chip icon-chip--navy" aria-hidden="true">
+            <QrCode size={17} />
+          </span>
           <div>
-            <strong>Zero-install QR Onboarding</strong>
-            <span>Open {trainNumber} on any phone browser — no app store needed</span>
+            <h2 className="section-title">Scan to Open on Phone</h2>
+            <p className="section-subtitle">Zero-install PWA for {trainNumber}</p>
           </div>
         </div>
-        <button type="button" className="btn-secondary-sm" onClick={onToggle}>
-          <QrCode size={15} />
-          <span>Show QR</span>
-        </button>
-      </section>
-    );
-  }
-
-  return (
-    <section className="qr-expanded-card" aria-label="QR code onboarding card">
-      <div className="card-header-row">
-        <div className="card-title-group">
-          <QrCode size={18} />
-          <h2>Scan to Join on Mobile ({trainNumber})</h2>
-        </div>
-        <button
-          type="button"
-          className="icon-btn icon-btn--light"
-          onClick={onToggle}
-          aria-label="Collapse QR onboarding"
-        >
-          <X size={17} />
-        </button>
+        <span className="pill pill--slate">
+          <Smartphone size={11} aria-hidden="true" />
+          <span>0 GPS Ready</span>
+        </span>
       </div>
 
-      <div className="qr-body-grid">
+      <div className="qr-stage">
         <div
-          className="qr-svg-frame"
-          aria-label="QR code for ORTE Passenger PWA"
+          className="qr-svg-box"
+          aria-label={`QR code for ${trainNumber} Passenger PWA`}
           dangerouslySetInnerHTML={{ __html: qrSvg }}
         />
-        <div className="qr-instructions">
-          <p className="qr-lead">
-            Instant zero-install Progressive Web App for Android &amp; iOS browsers. Works
-            immediately at <strong>0 GPS users</strong> with official CFR schedules, or join
-            voluntary foreground crowdsourcing after GDPR consent.
-          </p>
-          <label className="qr-url-label">
-            <span>Demo / LAN URL encoded in QR:</span>
-            <div className="qr-url-row">
-              <input
-                type="url"
-                value={shareUrl}
-                onChange={(e) => setShareUrl(e.target.value)}
-                className="qr-url-input"
-              />
-              <button type="button" className="btn-secondary-sm" onClick={handleCopy}>
-                {copied ? <Check size={14} /> : <Copy size={14} />}
-                <span>{copied ? "Copied" : "Copy"}</span>
-              </button>
-            </div>
-          </label>
-        </div>
+        <p className="qr-caption">
+          Offline-generated SVG QR code. Scan with any Android or iOS camera to view official CFR
+          schedules immediately or opt into anonymous GPS sharing.
+        </p>
       </div>
+
+      <label className="qr-url-field">
+        <span className="field-label">Demo / LAN URL encoded in QR</span>
+        <div className="qr-input-group">
+          <input
+            type="url"
+            value={shareUrl}
+            onChange={(e) => setShareUrl(e.target.value)}
+            className="qr-url-input"
+            aria-label="URL encoded in QR code"
+          />
+          <button type="button" className="btn-copy-url" onClick={handleCopy}>
+            {copied ? <Check size={15} aria-hidden="true" /> : <Copy size={15} aria-hidden="true" />}
+            <span>{copied ? "Copied" : "Copy"}</span>
+          </button>
+        </div>
+      </label>
     </section>
   );
 }
