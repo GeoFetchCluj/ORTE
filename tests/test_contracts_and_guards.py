@@ -616,3 +616,86 @@ def test_p5_public_api_schedule_first_and_gps_concordance() -> None:
     assert concordant.source_type == "GPS_AGGREGATED"
     assert concordant.segment_id == "M300_SEG_116"
     assert concordant.progress_m == pytest.approx(450.0)
+
+
+def test_p5_passenger_post_consent_observations_and_demo_replay() -> None:
+    """P5 Gate 3 Regression: GDPR consent session, sanitized errors, withdrawal & Demo Replay."""
+    with TestClient(public_app) as client:
+        denied = client.post(
+            "/api/passenger/location-session",
+            json={"action": "start", "train_number": "IRN 473", "consent_granted": False},
+        )
+        assert denied.status_code == 403
+
+        sched = client.get("/api/public/trains/IRN%20473").json()
+        trip_key = sched["trip_key"]
+
+        # Start 3 consented ephemeral sessions and verify HIGH_CONCORDANT + sanitized PII rejection
+        tokens: list[str] = []
+        for _ in range(3):
+            s = client.post(
+                "/api/passenger/location-session",
+                json={"action": "start", "train_number": "IRN 473", "consent_granted": True},
+            )
+            assert s.status_code == 200
+            tokens.append(s.json()["ephemeral_token"])
+
+        now_iso = datetime.now(UTC).isoformat()
+        pii_rejected = client.post(
+            "/api/passenger/observations",
+            json={
+                "ephemeral_token": tokens[0],
+                "trip_key": trip_key,
+                "segment_id": "M300_SEG_116",
+                "progress_m": 250.0,
+                "observed_at_utc": now_iso,
+                "raw_lat": 44.8425,
+            },
+        )
+        assert pii_rejected.status_code == 422
+        assert "44.8425" not in pii_rejected.text
+        assert tokens[0] not in pii_rejected.text
+
+        for tok, prog in zip(tokens, (200.0, 450.0, 700.0), strict=True):
+            obs = client.post(
+                "/api/passenger/observations",
+                json={
+                    "ephemeral_token": tok,
+                    "trip_key": trip_key,
+                    "segment_id": "M300_SEG_116",
+                    "progress_m": prog,
+                    "observed_at_utc": now_iso,
+                },
+            )
+            assert obs.status_code == 202
+
+        live_pos = client.get("/api/public/trains/IRN%20473/position").json()
+        assert live_pos["source_type"] == "GPS_AGGREGATED"
+        assert live_pos["confidence_class"] == "HIGH_CONCORDANT"
+        assert live_pos["progress_m"] == pytest.approx(450.0)
+
+        # Withdrawing consent removes that contributor's ping & reverts below 3 concordant users
+        for tok in tokens:
+            stop = client.post(
+                "/api/passenger/location-session",
+                json={
+                    "action": "stop",
+                    "train_number": "IRN 473",
+                    "ephemeral_token": tok,
+                    "consent_granted": False,
+                },
+            )
+            assert stop.status_code == 200
+
+        reverted = client.get("/api/public/trains/IRN%20473/position").json()
+        assert reverted["source_type"] == "SCHEDULE"
+        assert reverted["confidence_class"] == "NONE"
+
+        replay = client.post(
+            "/api/passenger/demo-replay",
+            json={"train_number": "IRN 473", "step_index": 0},
+        )
+        assert replay.status_code == 200
+        replay_dto = AggregatedTrainTelemetry.model_validate(replay.json())
+        assert replay_dto.source_type == "DEMO_REPLAY"
+        assert replay_dto.provenance == "HYPOTHETICAL"
