@@ -347,7 +347,7 @@ function Overview(p: InspectTabProps) {
       </div>
       <div className="empty-hint">
         <p>
-          <b>Click a segment</b> on the map, or press <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> for a guided story.
+          <b>Click a segment</b> on the map, or press <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> for a guided story, <kbd>4</kbd> for the Jury Scoreboard.
         </p>
         <p className="muted small">Inspection priority screening. Nothing here is an operational order.</p>
       </div>

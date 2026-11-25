@@ -19,6 +19,7 @@ import type {
   DesSimulationResult,
   HazardObservation,
   InternalTrainDetail,
+  JuryScoreboardMetrics,
   PassType,
   RailSegment,
   SegmentThermalObservation,
@@ -265,6 +266,24 @@ export async function fetchCorridorRisk(
   } catch (err) {
     if (signal?.aborted) throw err;
     return { data: null, fallbackReason: describe(err) };
+  }
+}
+
+// --- jury scoreboard -----------------------------------------------------------------------
+
+/**
+ * P3's deterministic Jury Scoreboard. There is no scoreboard fixture yet, so when the
+ * route is unavailable this resolves with `data: null` and the view computes only the KPIs
+ * it can derive honestly from loaded data (everything else stays "Pending").
+ */
+export async function fetchScoreboard(
+  signal?: AbortSignal,
+): Promise<{ data: JuryScoreboardMetrics; origin: "LIVE_API" } | { data: null; fallbackReason: string }> {
+  try {
+    return { data: await request<JuryScoreboardMetrics>("/api/internal/scoreboard", {}, signal), origin: "LIVE_API" };
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return { data: null, fallbackReason: err instanceof NotFoundError ? "P3 /scoreboard route not merged yet" : describe(err) };
   }
 }
 

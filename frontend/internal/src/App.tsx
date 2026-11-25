@@ -7,6 +7,7 @@ import {
   fetchGroundMotion,
   fetchHeatmap,
   fetchRailSegments,
+  fetchScoreboard,
   fetchTrain,
   getRole,
   setRole as setApiRole,
@@ -19,6 +20,7 @@ import { FIXTURE_HAZARDS } from "./data/fixtures";
 import { HazardsTab } from "./components/HazardsTab";
 import { InspectTab } from "./components/InspectTab";
 import { RouteTab } from "./components/RouteTab";
+import { Scoreboard } from "./components/Scoreboard";
 import { SimulateTab } from "./components/SimulateTab";
 import { ThermalMap, type ThermalMapHandle } from "./components/ThermalMap";
 import { Info, Prov } from "./components/ui";
@@ -33,6 +35,7 @@ import {
   type LayerSignal,
 } from "./lib/hazards";
 import { T_NEUTRAL_DEFAULT_C } from "./lib/physics";
+import { buildRows, computeLocalKpis } from "./lib/scoreboard";
 import { anchorRange, anchorSegments } from "./lib/schedule";
 import {
   CLEAR_SCENE_ID,
@@ -58,6 +61,7 @@ import {
 import type {
   HazardObservation,
   InternalTrainDetail,
+  JuryScoreboardMetrics,
   PassType,
   RailSegment,
   SegmentThermalObservation,
@@ -103,11 +107,16 @@ export function App() {
   const [selectedId, setSelectedId] = useState<string | null>(() => params.get("segment"));
   const [basemap, setBasemap] = useState(false); // airplane-mode safe default
   const [role, setRoleState] = useState<StaffRole>(getRole());
-  const [story, setStory] = useState<StoryId | null>(null);
+  const [story, setStory] = useState<StoryId | null>(() => (params.get("view") === "scoreboard" ? 4 : null));
   const [toast, setToast] = useState<string | null>(null);
   const [tNeutral, setTNeutral] = useState(T_NEUTRAL_DEFAULT_C);
   const [enabledLayers, setEnabledLayers] = useState<LayerId[]>(LAYERS.map((l) => l.id));
   const [hazardFilter, setHazardFilter] = useState<HazardFilter | null>(null);
+  const [view, setView] = useState<"map" | "scoreboard">(() => (params.get("view") === "scoreboard" ? "scoreboard" : "map"));
+  const [board, setBoard] = useState<
+    | { state: "idle" | "loading" }
+    | { state: "ok"; live: JuryScoreboardMetrics | null; reason?: string }
+  >({ state: "idle" });
 
   useEffect(() => {
     const ctl = new AbortController();
@@ -265,6 +274,38 @@ export function App() {
   );
   const focusIds = story === 2 ? grayAnchorIds : tab === "hazards" && hazardFilter ? matchingIds : [];
 
+  // The scoreboard takes the full width for the jury; the drawer comes back on exit.
+  const drawerBeforeBoard = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (view === "scoreboard") {
+      if (drawerBeforeBoard.current === null) drawerBeforeBoard.current = drawerOpen;
+      setDrawerOpen(false);
+    } else if (drawerBeforeBoard.current !== null) {
+      setDrawerOpen(drawerBeforeBoard.current);
+      drawerBeforeBoard.current = null;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view]);
+
+  // Jury Scoreboard: P3's deterministic KPIs when available, else only honest local ones.
+  const boardStarted = useRef(false);
+  useEffect(() => {
+    if (view !== "scoreboard" || boardStarted.current) return;
+    boardStarted.current = true;
+    setBoard({ state: "loading" });
+    fetchScoreboard()
+      .then((r) => setBoard(r.data ? { state: "ok", live: r.data } : { state: "ok", live: null, reason: r.fallbackReason }))
+      .catch(() => {
+        boardStarted.current = false;
+        setBoard({ state: "idle" });
+      });
+  }, [view]);
+  const local = useMemo(() => computeLocalKpis(segments, observations), [segments, observations]);
+  const boardRows = useMemo(
+    () => buildRows(board.state === "ok" ? board.live : null, local.kpis),
+    [board, local],
+  );
+
   // --- actions -------------------------------------------------------------------------------
   const flash = useCallback((msg: string) => {
     setToast(msg);
@@ -288,6 +329,11 @@ export function App() {
   const runStory = useCallback(
     (id: StoryId) => {
       setStory(id);
+      if (id === 4) {
+        setView("scoreboard");
+        return;
+      }
+      setView("map");
       setDrawerOpen(true);
       setHazardFilter(null);
       const has = (segId: string) => segments.some((s) => s.segment_id === segId);
@@ -328,8 +374,13 @@ export function App() {
       const t = e.target as HTMLElement | null;
       if (t && (t.closest("input, select, textarea") || t.isContentEditable)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "1" || e.key === "2" || e.key === "3") runStory(Number(e.key) as StoryId);
+      if (["1", "2", "3", "4"].includes(e.key)) runStory(Number(e.key) as StoryId);
       else if (e.key === "Escape") {
+        if (view === "scoreboard") {
+          setView("map");
+          setStory(null);
+          return;
+        }
         setSelectedId(null);
         setStory(null);
         setHazardFilter(null);
@@ -337,7 +388,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [runStory]);
+  }, [runStory, view]);
 
   const changeRole = (r: StaffRole) => {
     setApiRole(r);
@@ -454,6 +505,20 @@ export function App() {
             />
           )}
           {loading && <div className="map-loading">Loading corridor…</div>}
+          {view === "scoreboard" && (
+            <Scoreboard
+              loading={board.state !== "ok" || loading}
+              rows={boardRows}
+              live={board.state === "ok" && board.live !== null}
+              generatedAt={board.state === "ok" && board.live ? board.live.generated_at_utc : null}
+              fallbackReason={board.state === "ok" ? board.reason : undefined}
+              ctx={local.ctx}
+              onClose={() => {
+                setView("map");
+                setStory(null);
+              }}
+            />
+          )}
           {toast && (
             <div className="toast" role="status">
               {toast}
