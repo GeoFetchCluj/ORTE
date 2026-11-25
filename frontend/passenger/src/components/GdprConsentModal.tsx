@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Lock, Navigation, ShieldCheck, X } from "lucide-react";
+import { Clock, Eye, Lock, Navigation, ShieldCheck, X } from "lucide-react";
 
 interface GdprConsentModalProps {
   open: boolean;
@@ -27,68 +27,93 @@ export function GdprConsentModal({
 
   return (
     <div
-      className="modal-backdrop"
+      className="sheet-backdrop"
       role="dialog"
       aria-modal="true"
       aria-labelledby="gdpr-consent-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="modal-sheet">
-        <div className="modal-header">
-          <div className="card-title-group">
-            <ShieldCheck size={20} className="text-emerald" />
-            <h2 id="gdpr-consent-title">GDPR Privacy-by-Design Consent</h2>
+      <div className="bottom-sheet">
+        <div className="sheet-handle" aria-hidden="true" />
+
+        <div className="sheet-header">
+          <div className="sheet-title-wrap">
+            <span className="sheet-icon-badge" aria-hidden="true">
+              <ShieldCheck size={20} />
+            </span>
+            <div>
+              <h2 id="gdpr-consent-title" className="sheet-title">
+                Share Anonymous Progress
+              </h2>
+              <p className="sheet-subtitle">
+                Optional for <strong>{trainNumber}</strong> · Works at 0 GPS users
+              </p>
+            </div>
           </div>
           <button
             type="button"
-            className="icon-btn icon-btn--light"
+            className="sheet-close-btn"
             onClick={onClose}
-            aria-label="Cancel consent and stay in 0-GPS schedule mode"
+            aria-label="Close privacy consent sheet"
           >
-            <X size={18} />
+            <X size={18} aria-hidden="true" />
           </button>
         </div>
 
-        <p className="modal-intro">
-          Voluntarily help improve anonymous live corridor progress for{" "}
-          <strong>{trainNumber}</strong>. Sharing is completely optional — this app remains fully
-          useful at <strong>0 GPS users</strong>.
-        </p>
+        {/* 3 scannable icon bullets */}
+        <ul className="gdpr-icon-list">
+          <li className="gdpr-icon-item">
+            <span className="gdpr-bullet-icon gdpr-bullet-icon--blue" aria-hidden="true">
+              <Eye size={17} />
+            </span>
+            <div>
+              <strong>Foreground only while tab is open</strong>
+              <p>
+                Automatically pauses if you switch apps or lock your screen. Stop anytime with one
+                tap.
+              </p>
+            </div>
+          </li>
 
-        <ul className="gdpr-bullet-list">
-          <li>
-            <strong>Foreground-Only While Tab Is Open:</strong> Uses browser{" "}
-            <code>navigator.geolocation.watchPosition</code> only while this tab is visible.
-            Automatically pauses if you switch apps or lock your screen.
+          <li className="gdpr-icon-item">
+            <span className="gdpr-bullet-icon gdpr-bullet-icon--teal" aria-hidden="true">
+              <Clock size={17} />
+            </span>
+            <div>
+              <strong>Aggregated in RAM only — 60 s window, 120 s auto-delete</strong>
+              <p>
+                Combined in memory with other riders. Expired fixes disappear after 120 s and
+                revert to Official Schedule.
+              </p>
+            </div>
           </li>
-          <li>
-            <strong>60 s In-Memory Aggregation Window:</strong> Pings are combined strictly in
-            server RAM (Zone 2 Public API) using a 60-second sliding window.
-          </li>
-          <li>
-            <strong>120 s Automatic Expiry:</strong> Observations older than 120 seconds are
-            deleted from memory and the display reverts cleanly to Infofer / Official CFR Schedule.
-          </li>
-          <li>
-            <strong>Zero Stored Coordinates or Identifiers:</strong> Raw latitude/longitude,{" "}
-            <code>user_id</code>, <code>device_id</code>, and <code>session_id</code> are NEVER
-            saved to disk, localStorage, or server logs. A single contributor stays{" "}
-            <code>LOW_SINGLE</code> (local-only, suppressed from cross-zone broadcast).
-          </li>
-          <li>
-            <strong>Instant Withdrawal:</strong> Tap the sticky <strong>Stop Sharing</strong>{" "}
-            button at any time to terminate GPS tracking and wipe your ephemeral RAM token
-            immediately.
+
+          <li className="gdpr-icon-item">
+            <span className="gdpr-bullet-icon gdpr-bullet-icon--emerald" aria-hidden="true">
+              <Lock size={17} />
+            </span>
+            <div>
+              <strong>Zero coordinates or device IDs stored or logged</strong>
+              <p>
+                Raw GPS, user IDs, and device IDs are never saved to disk. A single rider stays
+                local-only (<code>LOW_SINGLE</code>).
+              </p>
+            </div>
           </li>
         </ul>
 
-        <div className="interval-picker">
-          <span className="interval-label">Battery-friendly ping interval (5–10 s):</span>
-          <div className="interval-options" role="radiogroup" aria-label="Ping interval">
+        <div className="cadence-row">
+          <span className="cadence-label">Battery-friendly ping interval</span>
+          <div className="cadence-pills" role="radiogroup" aria-label="Ping interval">
             {[5, 8, 10].map((sec) => (
               <button
                 key={sec}
                 type="button"
-                className={`interval-btn ${intervalSec === sec ? "interval-btn--selected" : ""}`}
+                className={`cadence-pill tabular-nums ${
+                  intervalSec === sec ? "cadence-pill--active" : ""
+                }`}
                 onClick={() => setIntervalSec(sec)}
                 aria-pressed={intervalSec === sec}
               >
@@ -98,40 +123,36 @@ export function GdprConsentModal({
           </div>
         </div>
 
-        <p className="gdpr-legal-ref">
-          <Lock size={12} />
-          <span>
-            Legal baseline: GDPR Arts. 4–7, 13, 17, 25, 32; ANSPDCP Decision 174/2018 Art.
-            1(1)(g); Romanian Law 506/2004.
-          </span>
-        </p>
-
-        <label className="consent-checkbox-row">
+        <label className="consent-check-card">
           <input
             type="checkbox"
             checked={checked}
             onChange={(e) => setChecked(e.target.checked)}
           />
           <span>
-            I explicitly consent to ephemeral, foreground-only location sharing for{" "}
-            <strong>{trainNumber}</strong> under the terms above.
+            I consent to optional, foreground-only anonymous corridor sharing for{" "}
+            <strong>{trainNumber}</strong>.
           </span>
         </label>
 
-        <div className="modal-actions">
-          <button type="button" className="btn-secondary-full" onClick={onClose}>
-            Decline (Keep 0-GPS Mode)
+        <div className="sheet-actions">
+          <button type="button" className="btn-sheet-secondary" onClick={onClose}>
+            Not Now
           </button>
           <button
             type="button"
-            className="btn-primary-full"
+            className="btn-sheet-primary"
             disabled={!checked}
             onClick={handleConfirm}
           >
-            <Navigation size={16} />
-            <span>Accept &amp; Start Sharing</span>
+            <Navigation size={16} aria-hidden="true" />
+            <span>Accept &amp; Share</span>
           </button>
         </div>
+
+        <p className="sheet-legal-foot">
+          GDPR Arts. 4–7, 13, 17, 25, 32 · ANSPDCP Decision 174/2018 Art. 1(1)(g) · Law 506/2004
+        </p>
       </div>
     </div>
   );

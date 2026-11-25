@@ -1,0 +1,286 @@
+{
+  "trip_key": {
+    "operator": "CFR Călători",
+    "train_number": "IRN 473",
+    "service_date": "2026-12-11",
+    "direction": "DOWN",
+    "schedule_edition": "2025-2026_OGL_20251203"
+  },
+  "corridor_id": "M300",
+  "origin": "Lokoshaza",
+  "destination": "Bucureşti Nord Gr.A",
+  "source_license": "OGL-ROU-1.0",
+  "provenance": "OBSERVED",
+  "stops": [
+    {
+      "station_name": "Lokoshaza",
+      "stop_type": "ORIGIN",
+      "arrival_local": null,
+      "departure_local": "23:27",
+      "arrival_day_offset": null,
+      "departure_day_offset": 0,
+      "official_cfr_km": 0.0,
+      "segment_id": null
+    },
+    {
+      "station_name": "Curtici",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "23:37",
+      "departure_local": "23:39",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 11.182,
+      "segment_id": null
+    },
+    {
+      "station_name": "Arad",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "23:51",
+      "departure_local": "00:02",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 1,
+      "official_cfr_km": 28.17,
+      "segment_id": null
+    },
+    {
+      "station_name": "Deva",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "02:02",
+      "departure_local": "02:03",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 176.13,
+      "segment_id": null
+    },
+    {
+      "station_name": "Simeria",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "02:12",
+      "departure_local": "02:44",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 185.311,
+      "segment_id": null
+    },
+    {
+      "station_name": "Orăştie Hm.",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "02:54",
+      "departure_local": "02:55",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 201.519,
+      "segment_id": null
+    },
+    {
+      "station_name": "Vinţu de Jos",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "03:14",
+      "departure_local": "03:15",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 228.78,
+      "segment_id": null
+    },
+    {
+      "station_name": "Sebeş Alba",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "03:26",
+      "departure_local": "03:27",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 237.982,
+      "segment_id": null
+    },
+    {
+      "station_name": "Sibiu",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "04:53",
+      "departure_local": "04:58",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 311.658,
+      "segment_id": null
+    },
+    {
+      "station_name": "Făgăraş",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "06:28",
+      "departure_local": "06:31",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 395.563,
+      "segment_id": null
+    },
+    {
+      "station_name": "Codlea Hm.",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "07:33",
+      "departure_local": "07:34",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 446.74,
+      "segment_id": null
+    },
+    {
+      "station_name": "Braşov",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "07:57",
+      "departure_local": "08:11",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 460.587,
+      "segment_id": "M300_SEG_001"
+    },
+    {
+      "station_name": "Timişu de Sus Hm.",
+      "stop_type": "PASS",
+      "arrival_local": "08:31",
+      "departure_local": "08:31",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 476.9,
+      "segment_id": "M300_SEG_017"
+    },
+    {
+      "station_name": "Predeal",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "08:46",
+      "departure_local": "08:47",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 486.901,
+      "segment_id": "M300_SEG_027"
+    },
+    {
+      "station_name": "Azuga Hm.",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "08:56",
+      "departure_local": "08:57",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 494.175,
+      "segment_id": "M300_SEG_034"
+    },
+    {
+      "station_name": "Buşteni Hm.",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "09:02",
+      "departure_local": "09:03",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 498.115,
+      "segment_id": "M300_SEG_038"
+    },
+    {
+      "station_name": "Sinaia",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "09:11",
+      "departure_local": "09:12",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 505.677,
+      "segment_id": "M300_SEG_046"
+    },
+    {
+      "station_name": "Câmpina",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "09:37",
+      "departure_local": "09:38",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 535.099,
+      "segment_id": "M300_SEG_076"
+    },
+    {
+      "station_name": "Floreşti Prahova Hm.",
+      "stop_type": "PASS",
+      "arrival_local": "09:47",
+      "departure_local": "09:47",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 549.288,
+      "segment_id": "M300_SEG_090"
+    },
+    {
+      "station_name": "Buda",
+      "stop_type": "PASS",
+      "arrival_local": "09:53",
+      "departure_local": "09:53",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 560.997,
+      "segment_id": "M300_SEG_102"
+    },
+    {
+      "station_name": "Ploieşti Vest",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "09:59",
+      "departure_local": "10:00",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 567.945,
+      "segment_id": "M300_SEG_109"
+    },
+    {
+      "station_name": "Brazi",
+      "stop_type": "PASS",
+      "arrival_local": "10:06",
+      "departure_local": "10:06",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 575.473,
+      "segment_id": "M300_SEG_116"
+    },
+    {
+      "station_name": "Crivina Hm.",
+      "stop_type": "PASS",
+      "arrival_local": "10:12",
+      "departure_local": "10:12",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 587.199,
+      "segment_id": "M300_SEG_128"
+    },
+    {
+      "station_name": "Periş",
+      "stop_type": "PASS",
+      "arrival_local": "10:17",
+      "departure_local": "10:17",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 596.702,
+      "segment_id": "M300_SEG_138"
+    },
+    {
+      "station_name": "Buftea Hm.",
+      "stop_type": "PASS",
+      "arrival_local": "10:23",
+      "departure_local": "10:23",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 610.024,
+      "segment_id": "M300_SEG_151"
+    },
+    {
+      "station_name": "Chitila",
+      "stop_type": "PASS",
+      "arrival_local": "10:27",
+      "departure_local": "10:27",
+      "arrival_day_offset": 1,
+      "departure_day_offset": 1,
+      "official_cfr_km": 617.467,
+      "segment_id": "M300_SEG_158"
+    },
+    {
+      "station_name": "Bucureşti Nord Gr.A",
+      "stop_type": "DESTINATION",
+      "arrival_local": "10:37",
+      "departure_local": null,
+      "arrival_day_offset": 1,
+      "departure_day_offset": null,
+      "official_cfr_km": 626.922,
+      "segment_id": "M300_SEG_166"
+    }
+  ]
+}

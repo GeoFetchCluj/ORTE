@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  generateEphemeralRamToken,
   postLocationSession,
   postPassengerObservation,
 } from "../services/publicApi";
@@ -54,9 +53,10 @@ interface UseForegroundGpsArgs {
  * Guarantees:
  * 1. NEVER invokes navigator.geolocation.watchPosition until explicit consent is granted.
  * 2. Foreground-only: pauses geolocation watcher automatically when tab becomes hidden.
- * 3. Strictly RAM-only ephemeral token: zero writes to localStorage, sessionStorage, cookies, or logs.
+ * 3. Strictly RAM-only server-issued ephemeral token: zero writes to localStorage,
+ *    sessionStorage, cookies, or logs.
  * 4. Throttles pings to 5-10 s (default 8 s) for mobile battery conservation.
- * 5. One-tap stopSharing() clears watchPosition and wipes ephemeral state immediately.
+ * 5. One-tap stopSharing() clears watchPosition, calls Zone 2 withdrawal, and wipes RAM state.
  */
 export function useForegroundGps({
   schedule,
@@ -97,7 +97,7 @@ export function useForegroundGps({
         ...prev,
         status: "unsupported",
         errorMessage:
-          "Browser Geolocation API is unavailable in this environment. Schedule-first mode and Demo Replay remain fully available.",
+          "Browser Geolocation API is unavailable here. Official Schedule & Demo Replay remain ready.",
       }));
       return;
     }
@@ -116,7 +116,7 @@ export function useForegroundGps({
         const token = ephemeralTokenRef.current;
         if (!token || !isSharingRef.current) return;
 
-        // Project immediately in RAM; discard raw latitude/longitude without storing or logging
+        // Project immediately in RAM onto real M300 segment; discard raw lat/lon
         const projected = projectLatLonToSegment(
           position.coords.latitude,
           position.coords.longitude,
@@ -131,6 +131,29 @@ export function useForegroundGps({
           segment_id: projected.segment_id,
           progress_m: projected.progress_m,
           observed_at_utc: nowIso,
+        }).then((res) => {
+          if (!isSharingRef.current) return;
+          if (res.data.sessionExpired) {
+            isSharingRef.current = false;
+            ephemeralTokenRef.current = null;
+            clearGeoWatch();
+            setState((prev) => ({
+              ...prev,
+              status: "error",
+              consentGranted: false,
+              errorMessage:
+                res.data.rejectedReason ??
+                "Sharing session expired after 120 s idle. Reverted to Official Schedule.",
+            }));
+            onStopRevert();
+            return;
+          }
+          if (!res.data.accepted && res.data.rejectedReason) {
+            setState((prev) => ({
+              ...prev,
+              errorMessage: res.data.rejectedReason ?? null,
+            }));
+          }
         });
 
         setState((prev) => ({
@@ -142,7 +165,7 @@ export function useForegroundGps({
           errorMessage: null,
         }));
 
-        // Honest local-only feedback: 1 contributor is LOW_SINGLE (suppressed from cross-zone broadcast)
+        // Honest local-only feedback: 1 contributor stays LOW_SINGLE until >=3 riders agree
         onLocalSingleTelemetry({
           trip_key: schedule.trip_key,
           segment_id: projected.segment_id,
@@ -161,7 +184,7 @@ export function useForegroundGps({
           status: "error",
           errorMessage:
             geoError.code === geoError.PERMISSION_DENIED
-              ? "Location permission denied by browser. You can keep using official Schedule & Infofer data with 0 GPS."
+              ? "Location permission denied. Official Schedule & Infofer stay fully available."
               : `Location temporarily unavailable (${geoError.message}). Official Schedule remains active.`,
         }));
       },
@@ -171,7 +194,7 @@ export function useForegroundGps({
         timeout: 10000,
       }
     );
-  }, [clearGeoWatch, onLocalSingleTelemetry, schedule.trip_key, segments]);
+  }, [clearGeoWatch, onLocalSingleTelemetry, onStopRevert, schedule.trip_key, segments]);
 
   const startSharing = useCallback(
     async (explicitConsent: boolean, intervalSec = 8) => {
@@ -181,10 +204,6 @@ export function useForegroundGps({
 
       const clampedInterval = Math.max(5, Math.min(10, Math.round(intervalSec)));
       sampleIntervalSecRef.current = clampedInterval;
-
-      const token = generateEphemeralRamToken();
-      ephemeralTokenRef.current = token;
-      isSharingRef.current = true;
       lastPingMsRef.current = 0;
 
       // Optional browser battery level capture for Week 3 volunteer telemetry
@@ -199,31 +218,40 @@ export function useForegroundGps({
         }
       }
 
-      const sessionRes = await postLocationSession({
-        action: "start",
-        train_number: schedule.trip_key.train_number,
-        ephemeral_token: token,
-        consent_granted: true,
-      });
+      try {
+        const sessionRes = await postLocationSession({
+          action: "start",
+          train_number: schedule.trip_key.train_number,
+          consent_granted: true,
+        });
 
-      if (sessionRes.data.ephemeral_token) {
         ephemeralTokenRef.current = sessionRes.data.ephemeral_token;
+        isSharingRef.current = true;
+
+        setState({
+          status: "active",
+          consentGranted: true,
+          sampleIntervalSec: clampedInterval,
+          pingsSent: 0,
+          sessionElapsedSec: 0,
+          lastProjectedSegmentId: null,
+          lastProjectedProgressM: null,
+          errorMessage: null,
+          batteryStartPct: startBattery,
+          batteryCurrentPct: startBattery,
+        });
+
+        attachGeoWatch();
+      } catch {
+        isSharingRef.current = false;
+        ephemeralTokenRef.current = null;
+        setState((prev) => ({
+          ...prev,
+          status: "error",
+          consentGranted: false,
+          errorMessage: "Could not start consent session. Official Schedule remains active.",
+        }));
       }
-
-      setState({
-        status: "active",
-        consentGranted: true,
-        sampleIntervalSec: clampedInterval,
-        pingsSent: 0,
-        sessionElapsedSec: 0,
-        lastProjectedSegmentId: null,
-        lastProjectedProgressM: null,
-        errorMessage: null,
-        batteryStartPct: startBattery,
-        batteryCurrentPct: startBattery,
-      });
-
-      attachGeoWatch();
     },
     [attachGeoWatch, schedule.trip_key.train_number]
   );
@@ -235,12 +263,16 @@ export function useForegroundGps({
     clearGeoWatch();
 
     if (token) {
-      await postLocationSession({
-        action: "stop",
-        train_number: schedule.trip_key.train_number,
-        ephemeral_token: token,
-        consent_granted: false,
-      });
+      try {
+        await postLocationSession({
+          action: "stop",
+          train_number: schedule.trip_key.train_number,
+          ephemeral_token: token,
+          consent_granted: false,
+        });
+      } catch {
+        // Local RAM token is already cleared; proceed to revert view
+      }
     }
 
     setState((prev) => ({
@@ -275,7 +307,7 @@ export function useForegroundGps({
     };
   }, [attachGeoWatch, clearGeoWatch]);
 
-  // Session elapsed timer + battery poll while active
+  // Session elapsed timer while active
   useEffect(() => {
     if (state.status !== "active") return;
     const timer = window.setInterval(() => {

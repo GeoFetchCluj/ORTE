@@ -1,174 +1,234 @@
 import {
   Clock,
   FlaskConical,
+  MapPin,
   Pause,
   Play,
   RotateCcw,
   StepForward,
-  X,
 } from "lucide-react";
-import type { ConfidenceClass, PositionSourceType } from "../types/contracts";
+import { DEMO_REPLAY_STEP_LABELS } from "../data/fixtures";
+import {
+  STALENESS_EXPIRY_SEC,
+  formatAgeSeconds,
+  type ResolvedTelemetryState,
+} from "../services/telemetryLogic";
+import type { PositionSourceType } from "../types/contracts";
+
+export type DemoScenarioKind =
+  | "SCHEDULE"
+  | "INFOFER_OPERATOR_GPS"
+  | "INFOFER_IRIS_APPROX"
+  | "HIGH_CONCORDANT"
+  | "LOW_SINGLE"
+  | "DISCORDANT"
+  | "STALENESS_EXPIRY";
 
 interface DemoReplayDrawerProps {
-  open: boolean;
   isPlaying: boolean;
   stepIndex: number;
   totalSteps: number;
+  resolved: ResolvedTelemetryState;
   currentSource: PositionSourceType;
-  onClose: () => void;
   onTogglePlay: () => void;
   onStepReplay: () => void;
-  onTriggerScenario: (
-    scenario:
-      | "SCHEDULE"
-      | "INFOFER_OPERATOR_GPS"
-      | "INFOFER_IRIS_APPROX"
-      | "HIGH_CONCORDANT"
-      | "LOW_SINGLE"
-      | "DISCORDANT"
-      | "STALENESS_EXPIRY"
-  ) => void;
+  onSelectStep: (idx: number) => void;
+  onTriggerScenario: (scenario: DemoScenarioKind) => void;
   onExitDemo: () => void;
+  onViewMap: () => void;
 }
 
 export function DemoReplayDrawer({
-  open,
   isPlaying,
   stepIndex,
   totalSteps,
+  resolved,
   currentSource,
-  onClose,
   onTogglePlay,
   onStepReplay,
+  onSelectStep,
   onTriggerScenario,
   onExitDemo,
+  onViewMap,
 }: DemoReplayDrawerProps) {
-  if (!open) return null;
-
-  const triggerConfidenceLabel: Record<ConfidenceClass, string> = {
-    NONE: "0 GPS",
-    LOW_SINGLE: "1 User (Local-Only)",
-    DISCORDANT: "2 Users (Discordant)",
-    HIGH_CONCORDANT: "≥3 Users (Concordant)",
-  };
+  const isHypothetical = resolved.effective.provenance === "HYPOTHETICAL";
+  const isVolatile =
+    resolved.effective.source_type === "DEMO_REPLAY" ||
+    resolved.effective.source_type === "GPS_AGGREGATED";
+  const freshnessPct = isVolatile
+    ? Math.max(0, Math.min(100, (resolved.remainingFreshSec / STALENESS_EXPIRY_SEC) * 100))
+    : 100;
 
   return (
     <section
-      className="demo-drawer"
-      aria-label="Hypothetical Synthetic Demo Replay Drawer"
+      className="surface-card demo-card"
+      aria-label="Hypothetical Synthetic Demo Replay Controls"
     >
-      <div className="demo-drawer-banner">
-        <div className="card-title-group">
-          <FlaskConical size={18} />
+      <div className="demo-card-banner">
+        <div className="demo-banner-head">
+          <span className="icon-chip icon-chip--amber" aria-hidden="true">
+            <FlaskConical size={17} />
+          </span>
           <div>
-            <h2>Synthetic Demo Replay Drawer</h2>
-            <p className="demo-banner-sub">
-              <strong>HYPOTHETICAL · DEMO_REPLAY</strong> — Deterministic conference-hall
-              playback (not live train GPS)
+            <div className="demo-title-row">
+              <h2 className="section-title">Synthetic Demo Replay</h2>
+              <span className="pill pill--prov-amber">HYPOTHETICAL</span>
+            </div>
+            <p className="demo-subcopy">
+              Deterministic Brazi–Buftea playback (<code>DEMO_REPLAY</code>) for Demo Day — not live
+              train GPS.
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          className="icon-btn icon-btn--amber"
-          onClick={onClose}
-          aria-label="Close Demo Replay drawer"
-        >
-          <X size={17} />
-        </button>
       </div>
 
-      <div className="demo-drawer-body">
-        <div className="demo-playback-row">
-          <button type="button" className="btn-amber-primary" onClick={onTogglePlay}>
-            {isPlaying ? <Pause size={15} /> : <Play size={15} />}
-            <span>{isPlaying ? "Pause Replay" : "Play M300 Replay"}</span>
-          </button>
+      <div className="demo-card-body">
+        {/* Live countdown preview right inside Demo tab */}
+        {(isHypothetical || resolved.isStaleExpired) && (
+          <div className="demo-live-status">
+            <div className="demo-live-status-top tabular-nums">
+              <span>
+                Active: <strong>{resolved.effective.source_type}</strong> ·{" "}
+                <code>{resolved.effective.segment_id}</code>
+              </span>
+              {isVolatile ? (
+                <span className="demo-live-age">
+                  {formatAgeSeconds(resolved.effectiveAgeSec)} / 120 s
+                </span>
+              ) : (
+                <span className="demo-live-reverted">Reverted cleanly</span>
+              )}
+            </div>
+            {isVolatile && (
+              <div className="staleness-track">
+                <div
+                  className={`staleness-fill ${
+                    resolved.remainingFreshSec <= 25
+                      ? "staleness-fill--danger"
+                      : "staleness-fill--amber"
+                  }`}
+                  style={{ width: `${freshnessPct}%` }}
+                />
+              </div>
+            )}
+          </div>
+        )}
 
-          <button type="button" className="btn-secondary-sm" onClick={onStepReplay}>
-            <StepForward size={15} />
-            <span>
-              Step ({stepIndex + 1}/{totalSteps})
+        {/* Primary Playback Controls */}
+        <div className="demo-play-controls">
+          <button type="button" className="btn-amber-solid" onClick={onTogglePlay}>
+            {isPlaying ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
+            <span>{isPlaying ? "Pause Replay" : "Play Brazi–Buftea"}</span>
+          </button>
+          <button type="button" className="btn-outline-sm" onClick={onStepReplay}>
+            <StepForward size={15} aria-hidden="true" />
+            <span className="tabular-nums">
+              Step {stepIndex + 1}/{totalSteps}
             </span>
-          </button>
-
-          <button type="button" className="btn-secondary-sm" onClick={onExitDemo}>
-            <RotateCcw size={15} />
-            <span>Reset to Observed</span>
           </button>
         </div>
 
+        {/* 5-step real M300 corridor stepper */}
+        <div className="demo-stepper" role="group" aria-label="Brazi to Buftea replay stops">
+          {DEMO_REPLAY_STEP_LABELS.map((label, idx) => {
+            const active = isHypothetical && stepIndex === idx;
+            return (
+              <button
+                key={label}
+                type="button"
+                className={`stepper-chip ${active ? "stepper-chip--active" : ""}`}
+                onClick={() => onSelectStep(idx)}
+              >
+                <span className="stepper-num tabular-nums">{idx + 1}</span>
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* 1-tap 114 s -> 120 s Auto-Expiry Demo */}
+        <button
+          type="button"
+          className="btn-expiry-demo"
+          onClick={() => onTriggerScenario("STALENESS_EXPIRY")}
+        >
+          <Clock size={16} aria-hidden="true" />
+          <span>Run 114 s → 120 s Auto-Expiry Demo</span>
+        </button>
+
+        {/* Confidence & Official Fallback Scenarios */}
         <div className="demo-group">
           <span className="demo-group-label">
-            1. Synthetic GPS Confidence &amp; 120 s Expiry States (<code>HYPOTHETICAL</code>):
+            Synthetic Confidence States (<code>HYPOTHETICAL</code>)
           </span>
-          <div className="demo-chip-grid">
+          <div className="demo-grid">
             <button
               type="button"
-              className="demo-scenario-btn"
+              className="scenario-btn"
               onClick={() => onTriggerScenario("HIGH_CONCORDANT")}
             >
-              {triggerConfidenceLabel.HIGH_CONCORDANT}
+              ≥3 Concordant
             </button>
             <button
               type="button"
-              className="demo-scenario-btn"
+              className="scenario-btn"
               onClick={() => onTriggerScenario("LOW_SINGLE")}
             >
-              {triggerConfidenceLabel.LOW_SINGLE}
+              1 User (Local-Only)
             </button>
             <button
               type="button"
-              className="demo-scenario-btn"
+              className="scenario-btn"
               onClick={() => onTriggerScenario("DISCORDANT")}
             >
-              {triggerConfidenceLabel.DISCORDANT}
+              2 Users (Discordant)
             </button>
-            <button
-              type="button"
-              className="demo-scenario-btn demo-scenario-btn--warn"
-              onClick={() => onTriggerScenario("STALENESS_EXPIRY")}
-            >
-              <Clock size={13} />
-              <span>Test 120 s Auto-Expiry (Starts at 114 s)</span>
+            <button type="button" className="scenario-btn" onClick={onViewMap}>
+              <MapPin size={13} aria-hidden="true" />
+              <span>Watch on Map</span>
             </button>
           </div>
         </div>
 
         <div className="demo-group">
           <span className="demo-group-label">
-            2. Compare Official 0-GPS Fallback Sources (<code>OBSERVED</code>):
+            Official 0-GPS Sources (<code>OBSERVED</code>)
           </span>
-          <div className="demo-chip-grid">
+          <div className="demo-grid demo-grid--three">
             <button
               type="button"
-              className={`demo-scenario-btn ${
-                currentSource === "SCHEDULE" ? "demo-scenario-btn--active" : ""
+              className={`scenario-btn ${
+                currentSource === "SCHEDULE" ? "scenario-btn--selected" : ""
               }`}
               onClick={() => onTriggerScenario("SCHEDULE")}
             >
-              SCHEDULE (0 GPS)
+              Schedule
             </button>
             <button
               type="button"
-              className={`demo-scenario-btn ${
-                currentSource === "INFOFER_IRIS_APPROX" ? "demo-scenario-btn--active" : ""
+              className={`scenario-btn ${
+                currentSource === "INFOFER_IRIS_APPROX" ? "scenario-btn--selected" : ""
               }`}
               onClick={() => onTriggerScenario("INFOFER_IRIS_APPROX")}
             >
-              INFOFER_IRIS_APPROX
+              Infofer IRIS
             </button>
             <button
               type="button"
-              className={`demo-scenario-btn ${
-                currentSource === "INFOFER_OPERATOR_GPS" ? "demo-scenario-btn--active" : ""
+              className={`scenario-btn ${
+                currentSource === "INFOFER_OPERATOR_GPS" ? "scenario-btn--selected" : ""
               }`}
               onClick={() => onTriggerScenario("INFOFER_OPERATOR_GPS")}
             >
-              INFOFER_OPERATOR_GPS
+              Infofer GPS
             </button>
           </div>
         </div>
+
+        <button type="button" className="btn-reset-observed" onClick={onExitDemo}>
+          <RotateCcw size={14} aria-hidden="true" />
+          <span>Reset to Live / Observed State</span>
+        </button>
       </div>
     </section>
   );

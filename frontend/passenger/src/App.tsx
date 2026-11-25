@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight } from "lucide-react";
+import { BottomTabBar } from "./components/BottomTabBar";
 import { CorridorMap } from "./components/CorridorMap";
-import { DemoReplayDrawer } from "./components/DemoReplayDrawer";
+import { DemoReplayDrawer, type DemoScenarioKind } from "./components/DemoReplayDrawer";
 import { GdprConsentModal } from "./components/GdprConsentModal";
 import { HeaderBar } from "./components/HeaderBar";
 import { PositionStatusCard } from "./components/PositionStatusCard";
@@ -9,7 +11,7 @@ import { ScheduleTimeline } from "./components/ScheduleTimeline";
 import { SharingActiveBar } from "./components/SharingActiveBar";
 import {
   DEMO_REPLAY_STEPS,
-  IRN473_SCHEDULE_FIXTURE,
+  IRN473_OFFICIAL_FALLBACK,
   OFFLINE_INFOFER_SNAPSHOTS,
   PUBLIC_TRAINS_FIXTURE,
   buildScheduleFirstTelemetry,
@@ -20,11 +22,12 @@ import {
   fetchPublicTrains,
   fetchTrainPosition,
   fetchTrainSchedule,
-  getOfflineCorridorSegments,
+  getCorridorSegments,
   postDemoReplay,
 } from "./services/publicApi";
-import { resolveEffectiveTelemetry } from "./services/telemetryLogic";
+import { formatDayOffset, resolveEffectiveTelemetry } from "./services/telemetryLogic";
 import type {
+  ActiveTab,
   AggregatedTrainTelemetry,
   ApiConnectionMode,
   InfoferTrainSnapshot,
@@ -33,34 +36,43 @@ import type {
 } from "./types/contracts";
 
 export function App() {
-  const segments = useMemo(() => getOfflineCorridorSegments(), []);
+  const segments = useMemo(() => getCorridorSegments(), []);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const [activeTab, setActiveTab] = useState<ActiveTab>("map");
+
+  const handleChangeTab = useCallback((nextTab: ActiveTab) => {
+    setActiveTab(nextTab);
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0 });
+    }
+  }, []);
+
   const [trains, setTrains] = useState<PublicTrainSummary[]>(PUBLIC_TRAINS_FIXTURE);
   const [selectedTrain, setSelectedTrain] = useState<string>("IRN 473");
-  const [schedule, setSchedule] = useState<TrainSchedule>(IRN473_SCHEDULE_FIXTURE);
+  const [schedule, setSchedule] = useState<TrainSchedule>(IRN473_OFFICIAL_FALLBACK);
   const [apiMode, setApiMode] = useState<ApiConnectionMode>("OFFLINE_FIXTURE_FALLBACK");
 
-  const [infoferSnapshot, setInfoferSnapshot] = useState<InfoferTrainSnapshot>(
-    OFFLINE_INFOFER_SNAPSHOTS.INFOFER_IRIS_APPROX
-  );
+  const [infoferSnapshot, setInfoferSnapshot] = useState<InfoferTrainSnapshot | null>(null);
   const [rawTelemetry, setRawTelemetry] = useState<AggregatedTrainTelemetry>(() =>
-    buildScheduleFirstTelemetry(IRN473_SCHEDULE_FIXTURE)
+    buildScheduleFirstTelemetry(IRN473_OFFICIAL_FALLBACK)
   );
   const [elapsedSinceFetchSec, setElapsedSinceFetchSec] = useState<number>(0);
 
-  // UI drawers / modals
-  const [qrExpanded, setQrExpanded] = useState(false);
+  // Modals & Demo Replay state
   const [consentOpen, setConsentOpen] = useState(false);
-  const [demoDrawerOpen, setDemoDrawerOpen] = useState(false);
   const [demoPlaying, setDemoPlaying] = useState(false);
   const [demoStepIndex, setDemoStepIndex] = useState(0);
 
   const loadObservedTrainData = useCallback(async (trainNumber: string) => {
-    const [healthRes, trainsRes, schedRes, posRes] = await Promise.all([
+    const [healthRes, trainsRes, schedRes] = await Promise.all([
       fetchPublicHealth(),
       fetchPublicTrains(),
       fetchTrainSchedule(trainNumber),
-      fetchTrainPosition(trainNumber),
     ]);
+    const posRes = await fetchTrainPosition(trainNumber, schedRes.data);
 
     setApiMode(
       healthRes.mode === "LIVE_PUBLIC_API" && schedRes.mode === "LIVE_PUBLIC_API"
@@ -103,6 +115,33 @@ export function App() {
     onStopRevert: handleStopRevert,
   });
 
+  // Gentle 15 s background refresh when connected live to :8002 and not in Demo Replay
+  useEffect(() => {
+    if (
+      apiMode !== "LIVE_PUBLIC_API" ||
+      rawTelemetry.source_type === "DEMO_REPLAY" ||
+      demoPlaying
+    ) {
+      return;
+    }
+    const poll = window.setInterval(() => {
+      void fetchTrainPosition(selectedTrain, schedule).then((posRes) => {
+        if (posRes.mode !== "LIVE_PUBLIC_API") return;
+        // Preserve local LOW_SINGLE feedback if the server still reports 0-GPS schedule
+        if (
+          gpsState.status === "active" &&
+          posRes.data.telemetry.confidence_class !== "HIGH_CONCORDANT"
+        ) {
+          return;
+        }
+        setRawTelemetry(posRes.data.telemetry);
+        setInfoferSnapshot(posRes.data.infoferSnapshot);
+        setElapsedSinceFetchSec(0);
+      });
+    }, 15_000);
+    return () => window.clearInterval(poll);
+  }, [apiMode, demoPlaying, gpsState.status, rawTelemetry.source_type, schedule, selectedTrain]);
+
   // Auto-advance Demo Replay when playing
   useEffect(() => {
     if (!demoPlaying) return;
@@ -122,7 +161,7 @@ export function App() {
         void runStep(next);
         return next;
       });
-    }, 2500);
+    }, 2600);
 
     return () => window.clearInterval(interval);
   }, [demoPlaying, selectedTrain]);
@@ -138,17 +177,29 @@ export function App() {
     [rawTelemetry, elapsedSinceFetchSec, schedule, infoferSnapshot]
   );
 
+  const runDemoStep = useCallback(
+    async (stepIdx: number) => {
+      const normalized = ((stepIdx % DEMO_REPLAY_STEPS.length) + DEMO_REPLAY_STEPS.length) % DEMO_REPLAY_STEPS.length;
+      setDemoStepIndex(normalized);
+      const res = await postDemoReplay({
+        train_number: selectedTrain,
+        step_index: normalized,
+        confidence_class: "HIGH_CONCORDANT",
+      });
+      setRawTelemetry(res.data);
+      setElapsedSinceFetchSec(0);
+    },
+    [selectedTrain]
+  );
+
   const handleStepReplay = async () => {
     setDemoPlaying(false);
-    const nextIdx = (demoStepIndex + 1) % DEMO_REPLAY_STEPS.length;
-    setDemoStepIndex(nextIdx);
-    const res = await postDemoReplay({
-      train_number: selectedTrain,
-      step_index: nextIdx,
-      confidence_class: "HIGH_CONCORDANT",
-    });
-    setRawTelemetry(res.data);
-    setElapsedSinceFetchSec(0);
+    await runDemoStep(demoStepIndex + 1);
+  };
+
+  const handleSelectStep = async (idx: number) => {
+    setDemoPlaying(false);
+    await runDemoStep(idx);
   };
 
   const handleTogglePlay = async () => {
@@ -156,29 +207,15 @@ export function App() {
       setDemoPlaying(false);
       return;
     }
-    const res = await postDemoReplay({
-      train_number: selectedTrain,
-      step_index: demoStepIndex,
-      confidence_class: "HIGH_CONCORDANT",
-    });
-    setRawTelemetry(res.data);
-    setElapsedSinceFetchSec(0);
+    await runDemoStep(demoStepIndex);
     setDemoPlaying(true);
   };
 
-  const handleTriggerScenario = async (
-    scenario:
-      | "SCHEDULE"
-      | "INFOFER_OPERATOR_GPS"
-      | "INFOFER_IRIS_APPROX"
-      | "HIGH_CONCORDANT"
-      | "LOW_SINGLE"
-      | "DISCORDANT"
-      | "STALENESS_EXPIRY"
-  ) => {
+  const handleTriggerScenario = async (scenario: DemoScenarioKind) => {
     setDemoPlaying(false);
 
     if (scenario === "SCHEDULE") {
+      setInfoferSnapshot(null);
       setRawTelemetry(buildScheduleFirstTelemetry(schedule));
       setElapsedSinceFetchSec(0);
       return;
@@ -189,7 +226,7 @@ export function App() {
       setInfoferSnapshot(snap);
       setRawTelemetry({
         trip_key: schedule.trip_key,
-        segment_id: "M300_SEG_001",
+        segment_id: "M300_SEG_116",
         progress_m: scenario === "INFOFER_OPERATOR_GPS" ? 310 : 0,
         window_start_utc: snap.fetched_at_utc,
         window_end_utc: snap.fetched_at_utc,
@@ -203,7 +240,7 @@ export function App() {
     }
 
     if (scenario === "STALENESS_EXPIRY") {
-      // Start at 114 s so presenter can watch live countdown 114..120 s -> auto-revert
+      // Start at 114 s so presenter can watch live 114 -> 120 s countdown auto-revert
       const res = await postDemoReplay({
         train_number: selectedTrain,
         step_index: demoStepIndex,
@@ -222,7 +259,7 @@ export function App() {
       train_number: selectedTrain,
       step_index: demoStepIndex,
       confidence_class: scenario,
-      observation_age_sec: 14,
+      observation_age_sec: 12,
     });
     setRawTelemetry({
       ...res.data,
@@ -233,16 +270,33 @@ export function App() {
 
   const handleExitDemo = () => {
     setDemoPlaying(false);
-    setDemoDrawerOpen(false);
     void loadObservedTrainData(selectedTrain);
   };
+
+  const handleTryDemoFromHero = () => {
+    if (resolvedTelemetry.effective.source_type === "DEMO_REPLAY") {
+      setActiveTab("demo");
+      return;
+    }
+    void runDemoStep(0);
+  };
+
+  // Key upcoming M300 corridor quick-peek stops for the Live Map tab
+  const quickPeekStops = useMemo(() => {
+    const preferredIds = new Set(["M300_SEG_116", "M300_SEG_151", "M300_SEG_166"]);
+    const picked = schedule.stops.filter(
+      (s) => s.segment_id !== null && preferredIds.has(s.segment_id)
+    );
+    if (picked.length > 0) return picked;
+    return schedule.stops.slice(-3);
+  }, [schedule.stops]);
 
   const isDemoActive = resolvedTelemetry.effective.source_type === "DEMO_REPLAY";
   const isSharingActive = gpsState.status !== "idle";
 
   return (
     <div className="app-viewport">
-      <div className={`app-shell ${isSharingActive ? "app-shell--with-sticky-bar" : ""}`}>
+      <div className={`app-shell ${isSharingActive ? "app-shell--sharing" : ""}`}>
         <HeaderBar
           trains={trains}
           selectedTrain={selectedTrain}
@@ -252,64 +306,120 @@ export function App() {
           }}
           apiMode={apiMode}
           isDemoReplayActive={isDemoActive}
-          onToggleQr={() => setQrExpanded((v) => !v)}
-          onToggleDemoDrawer={() => setDemoDrawerOpen((v) => !v)}
         />
 
-        <main className="app-main">
-          <QrOnboardingBanner
-            expanded={qrExpanded}
-            onToggle={() => setQrExpanded((v) => !v)}
-            trainNumber={selectedTrain}
-          />
+        <main ref={mainScrollRef} className="app-main">
+          {activeTab === "map" && (
+            <div className="tab-stack">
+              <PositionStatusCard
+                schedule={schedule}
+                segments={segments}
+                resolved={resolvedTelemetry}
+                infoferSnapshot={infoferSnapshot}
+                apiMode={apiMode}
+                isSharingGps={isSharingActive}
+                onRequestShareGps={() => setConsentOpen(true)}
+                onTryDemoReplay={handleTryDemoFromHero}
+                onExitDemo={handleExitDemo}
+              />
 
-          <DemoReplayDrawer
-            open={demoDrawerOpen}
-            isPlaying={demoPlaying}
-            stepIndex={demoStepIndex}
-            totalSteps={DEMO_REPLAY_STEPS.length}
-            currentSource={resolvedTelemetry.effective.source_type}
-            onClose={() => setDemoDrawerOpen(false)}
-            onTogglePlay={() => void handleTogglePlay()}
-            onStepReplay={() => void handleStepReplay()}
-            onTriggerScenario={(scenario) => void handleTriggerScenario(scenario)}
-            onExitDemo={handleExitDemo}
-          />
+              <CorridorMap
+                segments={segments}
+                telemetry={resolvedTelemetry.effective}
+              />
 
-          <CorridorMap
-            segments={segments}
-            telemetry={resolvedTelemetry.effective}
-          />
+              {/* Compact Quick-Peek M300 Corridor Strip */}
+              <section className="surface-card quick-peek-card" aria-label="Key M300 times">
+                <div className="quick-peek-header">
+                  <span className="quick-peek-title">Key M300 Times</span>
+                  <button
+                    type="button"
+                    className="text-link-btn"
+                    onClick={() => handleChangeTab("timetable")}
+                  >
+                    <span>Full Timetable</span>
+                    <ArrowRight size={14} aria-hidden="true" />
+                  </button>
+                </div>
 
-          <PositionStatusCard
-            resolved={resolvedTelemetry}
-            infoferSnapshot={infoferSnapshot}
-            isSharingGps={isSharingActive}
-            onRequestShareGps={() => setConsentOpen(true)}
-          />
+                <div className="quick-peek-grid">
+                  {quickPeekStops.map((stop) => {
+                    const timeStr = stop.departure_local ?? stop.arrival_local ?? "—";
+                    const dayStr = formatDayOffset(
+                      stop.departure_day_offset ?? stop.arrival_day_offset
+                    );
+                    const isPass = stop.stop_type === "PASS";
+                    return (
+                      <div key={stop.station_name} className="quick-peek-cell">
+                        <span className="quick-peek-station">
+                          {stop.station_name.replace(" Gr.A", "").replace(" Hm.", "")}
+                        </span>
+                        <strong className="quick-peek-time tabular-nums">
+                          {timeStr}
+                          {dayStr && <span className="quick-peek-day">{dayStr}</span>}
+                        </strong>
+                        <span className="quick-peek-kind">
+                          {isPass ? "Pass" : "Arrival"}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            </div>
+          )}
 
-          <ScheduleTimeline
-            schedule={schedule}
-            activeSegmentId={resolvedTelemetry.effective.segment_id}
-          />
+          {activeTab === "timetable" && (
+            <div className="tab-stack">
+              <ScheduleTimeline
+                schedule={schedule}
+                activeSegmentId={resolvedTelemetry.effective.segment_id}
+              />
+            </div>
+          )}
 
-          <footer className="app-footer">
-            <p>
-              <strong>ORTE App 2 — Public Passenger PWA (Zone 2)</strong> · ROSPIN Satellite
-              Data Processing Masterclass 2026.
-            </p>
-            <p>
-              Static timetables: official CFR Călători 2025–2026 XML via{" "}
-              <code>data.gov.ro</code> (<code>OGL-ROU-1.0</code>). Map geometry: OpenStreetMap (
-              <code>ODbL</code>). Privacy baseline: GDPR, ANSPDCP Decision 174/2018 Art.
-              1(1)(g), Law 506/2004, NIS2 (OUG 155/2024).
-            </p>
-          </footer>
+          {activeTab === "demo" && (
+            <div className="tab-stack">
+              <DemoReplayDrawer
+                isPlaying={demoPlaying}
+                stepIndex={demoStepIndex}
+                totalSteps={DEMO_REPLAY_STEPS.length}
+                resolved={resolvedTelemetry}
+                currentSource={resolvedTelemetry.effective.source_type}
+                onTogglePlay={() => void handleTogglePlay()}
+                onStepReplay={() => void handleStepReplay()}
+                onSelectStep={(idx) => void handleSelectStep(idx)}
+                onTriggerScenario={(scenario) => void handleTriggerScenario(scenario)}
+                onExitDemo={handleExitDemo}
+                onViewMap={() => handleChangeTab("map")}
+              />
+
+              <QrOnboardingBanner trainNumber={selectedTrain} />
+
+              <footer className="surface-card legal-footer-card">
+                <p className="legal-footer-title">
+                  ORTE App 2 · Isolated Public Zone 2 · ROSPIN 2026
+                </p>
+                <p className="legal-footer-copy">
+                  Official CFR Călători 2025–2026 XML via <code>data.gov.ro</code> (
+                  <code>OGL-ROU-1.0</code>). Corridor geometry: OpenStreetMap (<code>ODbL</code>
+                  ). Privacy baseline: GDPR, ANSPDCP Decision 174/2018 Art. 1(1)(g), Law 506/2004,
+                  NIS2 (OUG 155/2024).
+                </p>
+              </footer>
+            </div>
+          )}
         </main>
 
         <SharingActiveBar
           gpsState={gpsState}
           onStopSharing={() => void stopSharing()}
+        />
+
+        <BottomTabBar
+          activeTab={activeTab}
+          onChangeTab={handleChangeTab}
+          isDemoActive={isDemoActive}
         />
 
         <GdprConsentModal

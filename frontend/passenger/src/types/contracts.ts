@@ -18,6 +18,20 @@ export type ConfidenceClass =
   | "DISCORDANT"
   | "HIGH_CONCORDANT";
 
+export type StopType =
+  | "ORIGIN"
+  | "COMMERCIAL"
+  | "PASS"
+  | "TECHNICAL"
+  | "DESTINATION";
+
+export type ActiveTab = "map" | "timetable" | "demo";
+
+export interface GeoJsonLineString {
+  type: "LineString";
+  coordinates: [number, number][];
+}
+
 export interface TrainTripKey {
   operator: string;
   train_number: string;
@@ -37,14 +51,18 @@ export interface RailSegment {
   crs: string;
   center_lat: number;
   center_lon: number;
+  geometry_geojson?: GeoJsonLineString | null;
   line_speed_baseline_kmh: number;
   provenance: "OBSERVED";
 }
 
 export interface TrainScheduleStop {
   station_name: string;
+  stop_type?: StopType | null;
   arrival_local: string | null;
   departure_local: string | null;
+  arrival_day_offset?: number | null;
+  departure_day_offset?: number | null;
   official_cfr_km: number | null;
   segment_id: string | null;
 }
@@ -63,7 +81,7 @@ export interface InfoferTrainSnapshot {
   trip_key: TrainTripKey;
   source_type: "INFOFER_OPERATOR_GPS" | "INFOFER_IRIS_APPROX";
   last_station: string;
-  delay_min: number;
+  delay_min: number | null;
   fetched_at_utc: string;
   is_cached_fallback: boolean;
   provenance: "OBSERVED";
