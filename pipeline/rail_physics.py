@@ -1,6 +1,6 @@
 """Illustrative Rail Thermal Energy Balance (`railtemp`) & Idealized Axial Stress Model.
 
-Station Owner: P2 (P2_David) — Physics verified with Claude Opus 5.5 audit.
+Station Owner: P2 (P2_David) — Desk-checked and signed off with Claude Opus 5.5 (D-35).
 
 Scientific Guardrails (AGENTS.md):
 - Outputs are strictly tagged `MODELED` (never confused with OBSERVED satellite LST).
@@ -23,7 +23,10 @@ STEEL_YOUNG_MODULUS_MPA: float = 210_000.0
 STEEL_THERMAL_EXPANSION_PER_C: float = 1.15e-5
 UIC60_CROSS_SECTION_M2: float = 7.67e-3
 UIC60_EXPOSED_PERIMETER_M: float = 0.538  # 0.688 m total - 0.150 m base on sleeper pad
-UIC60_SUN_PROJECTED_WIDTH_M: float = 0.215  # head + sunlit web/foot + ballast albedo reflection
+# Effective lumped solar intercept width (m): combines 0.072 m head crown, sunlit web/foot
+# projection, and diffuse shortwave reflection off crushed-stone ballast albedo (~0.15-0.20)
+# rather than pure top-down head width alone (D-35 desk-check note).
+UIC60_SUN_PROJECTED_WIDTH_M: float = 0.215
 SHADE_DIFFUSE_SHORTWAVE_FRACTION: float = 0.15
 
 # Optical & radiative constants (weathered/oxidized rail steel)
@@ -112,6 +115,11 @@ def _solve_steady_state_rail_temp_c(
     Balances absorbed shortwave solar irradiance against convective cooling to ambient air
     and longwave radiative exchange with sky (Swinbank 1963 effective sky temperature),
     optional overhead canopy/cutting in shade, and underlying ballast.
+
+    Note on nighttime / zero-irradiance regime (D-35): in the shaded hypothesis, overhead
+    canopy/bridge structure occupies half of the upper hemisphere at ambient air temperature
+    (``f_canopy=0.25``, ``f_sky=0.25`` vs. open-sky ``f_sky=0.50``), reducing longwave cooling
+    to the cold night sky so ``t_rail_est_shade_c > t_rail_est_sun_c`` when ``solar_rad_wm2 == 0``.
     """
     t_air_k = air_temp_c + KELVIN_OFFSET
     if t_air_k <= 50.0:
