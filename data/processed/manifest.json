@@ -3,7 +3,7 @@
   "project": "GeoFetchCluj/ORTE",
   "event": "ROSPIN Satellite Data Processing Masterclass 2026",
   "status": "PARTIAL_REAL_ARTIFACTS",
-  "generated_at_utc": "2026-11-23T17:58:00Z",
+  "generated_at_utc": "2026-11-25T20:15:00Z",
   "corridor": "M300 (Brașov - Predeal - Ploiești - Brazi - Buftea - București Nord)",
   "anchor_train": "IRN 473",
   "offline_demo_ready": true,
@@ -60,14 +60,25 @@
       "provenance": "OBSERVED"
     },
     {
-      "artifact_id": "hazards_m300_demo",
-      "path": "contracts/fixtures/hazards_demo.json",
-      "status": "DEMO_FIXTURE_ONLY",
-      "sources": [
-        "Copernicus EGMS InSAR (CC BY 4.0)",
-        "ECMWF ERA5-Land / Open-Meteo (CC BY 4.0)",
-        "EMSC-CSEM FDSN (CC BY 4.0)"
+      "artifact_id": "hazards_m300",
+      "path": "data/processed/hazards_m300.parquet",
+      "status": "REAL_PROCESSED",
+      "record_count": 830,
+      "layers": [
+        "EGMS_GROUND_MOTION",
+        "PRECIPITATION",
+        "FROST_SNOW",
+        "VEGETATION_NDVI",
+        "SEISMIC_EMSC"
       ],
+      "sha256": "62995da24122021f28923e4b985cb3d43766ae43e8bb172c4d5ec15a5eeacf33",
+      "sources": [
+        "Copernicus EGMS InSAR fallback (INSUFFICIENT until EU Login CSV) + Copernicus DEM GLO-30 90m",
+        "ECMWF ERA5-Land / Open-Meteo (May 26-28 2025 rainfall & Feb 15-22 2025 freeze, CC BY 4.0)",
+        "Copernicus Sentinel-2 L2A SCL-masked B04/B08 NDVI (Aug 2025, Free & Open)",
+        "EMSC-CSEM FDSN Seismic Catalog (native M_L, CC BY 4.0)"
+      ],
+      "license": "Copernicus Free & Open + CC BY 4.0 (ERA5-Land / Open-Meteo / EMSC-CSEM)",
       "provenance": "OBSERVED"
     },
     {

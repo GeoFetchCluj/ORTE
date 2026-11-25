@@ -24,12 +24,14 @@ from backend.internal_api.auth import issue_hs256_token
 from backend.internal_api.main import app as internal_app
 from backend.internal_api.settings import InternalApiSettings, get_settings
 from backend.public_api.gps_aggregator import InMemoryGpsAggregator
+from backend.public_api.main import DEMO_REPLAY_STEPS
 from backend.public_api.main import app as public_app
 from backend.simulator.what_if import simulate_what_if_speed_cap
 from contracts.schemas import (
     AggregatedTrainTelemetry,
     HazardObservation,
     InternalTrainDetail,
+    JuryScoreboardMetrics,
     RailSegment,
     SegmentThermalObservation,
     TrainSchedule,
@@ -828,3 +830,69 @@ def test_p3_risk_never_averages_hazards() -> None:
         assert isinstance(body["at_least_2_signals_active"], bool)
         assert isinstance(body["missing_observation_types"], list)
         assert len(body["signals"]) >= 1
+
+
+def test_p2_hazards_parquet_contract_and_p3_risk_integration() -> None:
+    """P2+P3 Gate 3 Regression: 830-row hazards_m300.parquet validates & wires live into /risk."""
+    hazards_path = REPO_ROOT / "data" / "processed" / "hazards_m300.parquet"
+    assert hazards_path.exists(), "data/processed/hazards_m300.parquet missing"
+    rows = pq.read_table(hazards_path).to_pylist()
+    assert len(rows) == 830  # 166 M300 segments x 5 independent hazard layers
+
+    units_by_type: dict[str, set[str]] = {}
+    for row in rows:
+        obs = HazardObservation.model_validate(row)
+        units_by_type.setdefault(obs.hazard_type, set()).add(obs.unit)
+        if obs.hazard_type == "EGMS_GROUND_MOTION":
+            assert obs.confidence == "INSUFFICIENT"
+            assert obs.unit == "mm/yr"
+
+    assert units_by_type == {
+        "EGMS_GROUND_MOTION": {"mm/yr"},
+        "PRECIPITATION": {"mm"},
+        "FROST_SNOW": {"°C"},
+        "VEGETATION_NDVI": {"NDVI"},
+        "SEISMIC_EMSC": {"M_L"},
+    }
+
+    with TestClient(internal_app) as client:
+        hdr = {"Authorization": "Bearer viewer-demo-token"}
+        gm = client.get("/api/internal/ground-motion", headers=hdr)
+        assert gm.status_code == 200
+        assert gm.headers.get("X-ORTE-Hazard-Source") == "PROCESSED_PARQUET"
+        assert len(gm.json()) == 166
+
+        resp = client.get("/api/internal/segments/M300_SEG_017/risk", headers=hdr)
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["hazard_data_source"] == "PROCESSED_PARQUET"
+        assert all(sig["status"] != "UNCLASSIFIED" for sig in body["signals"])
+        assert "EGMS_GROUND_MOTION" in body["missing_observation_types"]
+
+
+def test_p3_scoreboard_contract_pending_flags_and_replay_parity() -> None:
+    """P3 Week 3 Regression: /scoreboard RBAC, schema, manifest hashes & P5 replay parity."""
+    with TestClient(internal_app) as client:
+        assert client.get("/api/internal/scoreboard").status_code == 401
+        resp = client.get(
+            "/api/internal/scoreboard",
+            headers={"Authorization": "Bearer viewer-demo-token"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        parsed = JuryScoreboardMetrics.model_validate(body)
+        assert parsed.corridor_km_processed == pytest.approx(166.374, abs=0.05)
+        assert parsed.aim_space_committed_files == 0
+        assert parsed.offline_reproducible is True
+        assert parsed.shared_pixel_segments_count == 139
+
+        for pending_key in body["pending_inputs"]:
+            assert body["kpi_status"][pending_key] == "PENDING_INPUT"
+
+    inputs_path = REPO_ROOT / "backend" / "internal_api" / "scoreboard_inputs.json"
+    reported = json.loads(inputs_path.read_text(encoding="utf-8"))
+    p3_replay_ids = set(reported["gps_synthetic_replay_segment_ids"]["value"])
+    p5_replay_ids = {step[0] for step in DEMO_REPLAY_STEPS}
+    assert p3_replay_ids == p5_replay_ids, (
+        "P3 scoreboard_inputs.json replay segment IDs drifted from P5 DEMO_REPLAY_STEPS"
+    )
