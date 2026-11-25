@@ -9,12 +9,13 @@ export const LANDSLIDE_SEGMENT_ID = "M300_SEG_017"; // Timișu de Sus → Predea
 /** Approximate Predeal–Timișu de Sus midpoint, used when that segment is not loaded (offline fixtures). */
 export const LANDSLIDE_POINT: [number, number] = [25.583, 45.53];
 
-export type StoryId = 1 | 2 | 3;
+export type StoryId = 1 | 2 | 3 | 4;
 
 export const STORIES: { id: StoryId; label: string; hint: string }[] = [
   { id: 1, label: "Brazi–Buftea Heatwave", hint: "Clear 9 July 2024 scene · Brazi → Crivina segment" },
   { id: 2, label: "Cloud-Occluded Honesty", hint: "Cloudy 25 July 2024 scene · GRAY < 50 % segments" },
   { id: 3, label: "Predeal–Timișu Landslide", hint: "Predeal–Timișu de Sus · independent hazard layers" },
+  { id: 4, label: "Jury Scoreboard", hint: "Deterministic KPIs with methodology footnotes" },
 ];
 
 /** The wanted scene if loaded, else the clearest / cloudiest available scene. */

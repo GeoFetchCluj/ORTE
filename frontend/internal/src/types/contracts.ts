@@ -190,3 +190,23 @@ export interface DesSimulationResult {
   provenance: "HYPOTHETICAL";
   disclaimer: string;
 }
+
+/** Mirrors `JuryScoreboardMetrics` (GET /api/internal/scoreboard). */
+export interface JuryScoreboardMetrics {
+  generated_at_utc: string;
+  corridor_id: string;
+  corridor_km_processed: number;
+  valid_segments_clear_pct: number;
+  valid_segments_cloudy_pct: number;
+  obs_age_hours_p50: number;
+  obs_age_hours_p95: number;
+  shared_pixel_segments_count: number;
+  buffer_sensitivity_100m_vs_250m_delta_c: number;
+  simulated_delay_minutes_total: number;
+  des_conflicts_count: number;
+  gps_synthetic_coverage_pct: number;
+  gps_volunteer_coverage_pct: number;
+  pwa_battery_drain_pct_per_hr: number | null;
+  offline_reproducible: boolean;
+  aim_space_committed_files: number;
+}
