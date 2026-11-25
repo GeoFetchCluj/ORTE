@@ -61,7 +61,7 @@ import {
 import type {
   HazardObservation,
   InternalTrainDetail,
-  JuryScoreboardMetrics,
+  JuryScoreboardResponse,
   PassType,
   RailSegment,
   SegmentThermalObservation,
@@ -115,7 +115,7 @@ export function App() {
   const [view, setView] = useState<"map" | "scoreboard">(() => (params.get("view") === "scoreboard" ? "scoreboard" : "map"));
   const [board, setBoard] = useState<
     | { state: "idle" | "loading" }
-    | { state: "ok"; live: JuryScoreboardMetrics | null; reason?: string }
+    | { state: "ok"; live: JuryScoreboardResponse | null; reason?: string }
   >({ state: "idle" });
 
   useEffect(() => {
@@ -513,6 +513,7 @@ export function App() {
               generatedAt={board.state === "ok" && board.live ? board.live.generated_at_utc : null}
               fallbackReason={board.state === "ok" ? board.reason : undefined}
               ctx={local.ctx}
+              scenarios={board.state === "ok" && board.live ? board.live.scenario_breakdown : undefined}
               onClose={() => {
                 setView("map");
                 setStory(null);

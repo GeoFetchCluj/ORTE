@@ -532,3 +532,4 @@ button.stop-btn:hover { background: var(--surface-2); }
 .sb-notes { margin: 4px 0 0; padding: 12px 14px 12px 32px; font-size: 12px; color: var(--ink-2); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 4px; }
 .sb-notes li:target { background: var(--accent-bg); border-radius: 4px; }
 .sb-safety { font-size: 12px; color: var(--muted); }
+.sb-src { font-family: var(--mono); font-size: 11px; color: var(--muted); }

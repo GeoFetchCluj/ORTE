@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FIXTURE_SEGMENTS, FIXTURE_THERMAL } from "../data/fixtures";
-import { KPI_DEFS, buildRows, computeLocalKpis, crossCheckDiffers } from "../lib/scoreboard";
+import { KPI_DEFS, buildRows, computeLocalKpis, crossCheckDiffers, statusLabel } from "../lib/scoreboard";
 import type { JuryScoreboardMetrics, SegmentThermalObservation } from "../types/contracts";
 
 const LIVE: JuryScoreboardMetrics = {
@@ -108,5 +108,59 @@ describe("Live scoreboard", () => {
     const { kpis } = computeLocalKpis(FIXTURE_SEGMENTS, FIXTURE_THERMAL);
     const rows = buildRows({ ...LIVE, shared_pixel_segments_count: 9 }, kpis);
     expect(crossCheckDiffers(rows.find((r) => r.def.key === "shared_pixel_segments_count")!)).toBe(true);
+  });
+});
+
+describe("P3 scoreboard per-KPI status (backend/internal_api/scoreboard.py)", () => {
+  // Shape and values as served by P3 on main (PR #14): pending inputs carry contract
+  // placeholders (0.0 / null) that must never render as measured numbers.
+  const P3 = {
+    ...LIVE,
+    corridor_km_processed: 166.374,
+    buffer_sensitivity_100m_vs_250m_delta_c: 0.0,
+    gps_volunteer_coverage_pct: 0.0,
+    gps_synthetic_coverage_pct: 3.01,
+    pwa_battery_drain_pct_per_hr: null,
+    kpi_status: {
+      corridor_km_processed: "MEASURED",
+      buffer_sensitivity_100m_vs_250m_delta_c: "PENDING_INPUT",
+      simulated_delay_minutes_total: "HYPOTHETICAL",
+      gps_synthetic_coverage_pct: "STATION_REPORTED",
+      gps_volunteer_coverage_pct: "PENDING_INPUT",
+      pwa_battery_drain_pct_per_hr: "PENDING_INPUT",
+      offline_reproducible: "VERIFIED_CHECK",
+    },
+    kpi_sources: {
+      buffer_sensitivity_100m_vs_250m_delta_c: "[P2] PLAN.md Week 3 [P2] 100 m vs 250 m corridor buffer sensitivity",
+      gps_synthetic_coverage_pct: "[P5] backend/public_api/main.py DEMO_REPLAY_STEPS",
+      gps_volunteer_coverage_pct: "[P6] PLAN.md Week 3 [P6] live volunteer PWA field test (not yet run)",
+      corridor_km_processed: "data/processed/segments_m300.parquet",
+    },
+    methodology: { corridor_km_processed: "P3 method text" },
+    pending_inputs: ["buffer_sensitivity_100m_vs_250m_delta_c", "gps_volunteer_coverage_pct", "pwa_battery_drain_pct_per_hr"],
+  };
+  const rows = buildRows(P3, computeLocalKpis(FIXTURE_SEGMENTS, FIXTURE_THERMAL).kpis);
+  const row = (k: string) => rows.find((r) => r.def.key === k)!;
+
+  it("PENDING_INPUT placeholders (0.0) are shown as Pending with the owner, never as values", () => {
+    for (const [k, owner] of [
+      ["buffer_sensitivity_100m_vs_250m_delta_c", "P2"],
+      ["gps_volunteer_coverage_pct", "P6"],
+      ["pwa_battery_drain_pct_per_hr", "P6"],
+    ] as const) {
+      expect(row(k).status).toBe("PENDING");
+      expect(row(k).value).toBeNull();
+      expect(statusLabel(row(k))).toBe(`Pending · ${owner}`);
+    }
+  });
+
+  it("labels live KPIs with P3's provenance kind and keeps sources + methodology", () => {
+    expect(statusLabel(row("corridor_km_processed"))).toBe("Live · measured");
+    expect(row("corridor_km_processed").method).toBe("P3 method text");
+    expect(row("corridor_km_processed").source).toBe("data/processed/segments_m300.parquet");
+    expect(statusLabel(row("simulated_delay_minutes_total"))).toBe("Live · hypothetical benchmark");
+    expect(statusLabel(row("gps_synthetic_coverage_pct"))).toBe("Live · reported by P5");
+    expect(row("gps_synthetic_coverage_pct").value).toBe(3.01);
+    expect(statusLabel(row("offline_reproducible"))).toBe("Live · verified check");
   });
 });

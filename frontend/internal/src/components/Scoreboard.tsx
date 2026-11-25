@@ -4,11 +4,13 @@ import {
   GROUP_LABEL,
   KPI_DEFS,
   crossCheckDiffers,
+  statusLabel,
   type KpiGroup,
   type KpiRow,
   type LocalContext,
 } from "../lib/scoreboard";
 import { CANONICAL_WHAT_IF, DES_DEFAULT_REQUEST, localDes, localWhatIf } from "../lib/simulators";
+import type { JuryScoreboardResponse } from "../types/contracts";
 import { Info, Prov, Skeleton, SourceChip, fmt } from "./ui";
 
 interface ScoreboardProps {
@@ -18,6 +20,7 @@ interface ScoreboardProps {
   generatedAt: string | null;
   fallbackReason?: string;
   ctx: LocalContext;
+  scenarios?: JuryScoreboardResponse["scenario_breakdown"];
   onClose: () => void;
 }
 
@@ -101,7 +104,20 @@ export function Scoreboard(p: ScoreboardProps) {
                   grid), not rail temperature.
                 </p>
               )}
-              {g === "simulation" && (
+              {g === "simulation" && p.scenarios && p.scenarios.length > 0 && (
+                <p className="sb-context muted small">
+                  P3 canonical suite:{" "}
+                  {p.scenarios.map((sc, i) => (
+                    <span key={sc.scenario_id}>
+                      {i > 0 && " · "}
+                      <code>{sc.scenario_id}</code> <span className="num">+{fmt(sc.added_delay_min)} min</span>
+                      {sc.conflicts_detected > 0 && <span className="num">, {sc.conflicts_detected} hold</span>}
+                    </span>
+                  ))}
+                  . Hypothetical scenario caps, never operational orders.
+                </p>
+              )}
+              {g === "simulation" && !(p.scenarios && p.scenarios.length > 0) && (
                 <p className="sb-context muted small">
                   Reference cases (same formulas as P3, D-37): What-If 10 km · 100 → 60 km/h ={" "}
                   <span className="num">+{fmt(refs.wi.added_delay_min)} min</span>; DES defaults ={" "}
@@ -115,9 +131,15 @@ export function Scoreboard(p: ScoreboardProps) {
           ))}
 
           <ol className="sb-notes">
-            {KPI_DEFS.map((d) => (
-              <li key={d.key} id={`sb-note-${footnoteNo.get(d.key)}`}>
-                <b>{d.label}.</b> {d.method}
+            {p.rows.map((r) => (
+              <li key={r.def.key} id={`sb-note-${footnoteNo.get(r.def.key)}`}>
+                <b>{r.def.label}.</b> {r.method}
+                {r.source && (
+                  <>
+                    {" "}
+                    <span className="sb-src">Source: {r.source}</span>
+                  </>
+                )}
               </li>
             ))}
           </ol>
@@ -150,7 +172,10 @@ function KpiCard({ row }: { row: KpiRow }) {
       <div className={`kpi-value ${row.value === null ? "is-pending" : ""}`}>
         <span className={row.value === null ? "" : "num"}>{formatValue(row)}</span>
         {row.value !== null && def.unit && typeof row.value === "number" && <span className="kpi-unit">{def.unit}</span>}
-        <Info label={`How ${def.label} is measured`}>{def.method}</Info>
+        <Info label={`How ${def.label} is measured`}>
+          {row.method}
+          {row.source && <span className="sb-src"> Source: {row.source}</span>}
+        </Info>
       </div>
       {isPct && (
         <span className="kpi-meter" aria-hidden="true">
@@ -158,15 +183,7 @@ function KpiCard({ row }: { row: KpiRow }) {
         </span>
       )}
       <footer className="kpi-foot">
-        <span className={`kpi-status st-${status.toLowerCase()}`}>
-          {status === "LIVE"
-            ? "Live · P3"
-            : status === "LOCAL"
-              ? def.key === "aim_space_committed_files"
-                ? "Enforced by contract + CI"
-                : "Computed locally"
-              : `Pending · ${def.owner}`}
-        </span>
+        <span className={`kpi-status st-${status.toLowerCase()}`}>{statusLabel(row)}</span>
         {status === "LIVE" && row.crossCheck !== undefined && (
           <span className={`kpi-check ${differs ? "is-diff" : ""}`}>
             {differs

@@ -19,7 +19,7 @@ import type {
   DesSimulationResult,
   HazardObservation,
   InternalTrainDetail,
-  JuryScoreboardMetrics,
+  JuryScoreboardResponse,
   PassType,
   RailSegment,
   SegmentThermalObservation,
@@ -278,9 +278,9 @@ export async function fetchCorridorRisk(
  */
 export async function fetchScoreboard(
   signal?: AbortSignal,
-): Promise<{ data: JuryScoreboardMetrics; origin: "LIVE_API" } | { data: null; fallbackReason: string }> {
+): Promise<{ data: JuryScoreboardResponse; origin: "LIVE_API" } | { data: null; fallbackReason: string }> {
   try {
-    return { data: await request<JuryScoreboardMetrics>("/api/internal/scoreboard", {}, signal), origin: "LIVE_API" };
+    return { data: await request<JuryScoreboardResponse>("/api/internal/scoreboard", {}, signal), origin: "LIVE_API" };
   } catch (err) {
     if (signal?.aborted) throw err;
     return { data: null, fallbackReason: err instanceof NotFoundError ? "P3 /scoreboard route not merged yet" : describe(err) };
