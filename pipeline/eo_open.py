@@ -222,27 +222,24 @@ def _read_aligned_qa_window(
     return dst_qa
 
 
-def _estimate_rail_physics_or_placeholder(
+def _estimate_rail_physics(
     air_temp_c: float,
     solar_rad_wm2: float,
     wind_speed_ms: float,
     t_neutral_assumed_c: float,
 ) -> tuple[float, float, float]:
-    """Call Gate 2 rail_physics model if implemented; fallback cleanly during Gate 1."""
-    try:
-        est = estimate_rail_temp_and_stress(
-            air_temp_c=air_temp_c,
-            solar_rad_wm2=solar_rad_wm2,
-            wind_speed_ms=wind_speed_ms,
-            t_neutral_c=t_neutral_assumed_c,
-        )
-        return (
-            round(est.t_rail_est_sun_c, 2),
-            round(est.t_rail_est_shade_c, 2),
-            round(est.ideal_thermal_stress_mpa, 2),
-        )
-    except NotImplementedError:
-        return (round(air_temp_c, 2), round(air_temp_c, 2), 0.0)
+    """Compute MODELED full-sun/shade rail temperature and CWR axial thermal stress."""
+    est = estimate_rail_temp_and_stress(
+        air_temp_c=air_temp_c,
+        solar_rad_wm2=solar_rad_wm2,
+        wind_speed_ms=wind_speed_ms,
+        t_neutral_c=t_neutral_assumed_c,
+    )
+    return (
+        round(est.t_rail_est_sun_c, 2),
+        round(est.t_rail_est_shade_c, 2),
+        round(est.ideal_thermal_stress_mpa, 2),
+    )
 
 
 def aggregate_segment_thermal_observations(
@@ -504,7 +501,7 @@ def aggregate_segment_thermal_observations(
         corridor_id=corridor_id_first,
         segment_blocks=segment_blocks or None,
     )
-    default_physics = _estimate_rail_physics_or_placeholder(
+    default_physics = _estimate_rail_physics(
         air_temp_c=air_temp_c,
         solar_rad_wm2=solar_rad_wm2,
         wind_speed_ms=wind_speed_ms,
@@ -535,7 +532,7 @@ def aggregate_segment_thermal_observations(
         )
         meteo_key = (seg_air, seg_rad, seg_wind)
         if meteo_key not in physics_cache:
-            physics_cache[meteo_key] = _estimate_rail_physics_or_placeholder(
+            physics_cache[meteo_key] = _estimate_rail_physics(
                 air_temp_c=seg_air,
                 solar_rad_wm2=seg_rad,
                 wind_speed_ms=seg_wind,
