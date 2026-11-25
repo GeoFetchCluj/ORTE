@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from math import isfinite
+from secrets import token_urlsafe
 from statistics import median
 from threading import Lock
 from typing import Literal
@@ -31,12 +33,33 @@ class _Position:
     progress_m: float
     window_start_utc: datetime
     window_end_utc: datetime
+    members: frozenset[bytes]
+
+
+@dataclass(slots=True)
+class _Session:
+    trip_id: str
+    started_at_utc: datetime
+    active_at_utc: datetime
+    last_observation_utc: datetime | None = None
 
 
 def _as_utc(timestamp: datetime) -> datetime:
     if timestamp.utcoffset() is None:
         raise ValueError("GPS timestamps must include a timezone")
     return timestamp.astimezone(UTC)
+
+
+def _token_digest(token: str) -> bytes:
+    return sha256(token.encode("utf-8", errors="surrogatepass")).digest()
+
+
+def _projected_ping(segment_id: str, progress_m: float, observed_at_utc: datetime) -> _Ping:
+    if not segment_id:
+        raise ValueError("GPS pings require a segment")
+    if not isfinite(progress_m) or progress_m < 0:
+        raise ValueError("GPS progress must be finite and non-negative")
+    return _Ping(segment_id, progress_m, _as_utc(observed_at_utc))
 
 
 class InMemoryGpsAggregator:
@@ -54,9 +77,87 @@ class InMemoryGpsAggregator:
         self.expiry_sec = expiry_sec
         self._window = timedelta(seconds=window_sec)
         self._expiry = timedelta(seconds=expiry_sec)
-        self._pings: dict[str, dict[str, _Ping]] = {}
+        self._pings: dict[str, dict[bytes, _Ping]] = {}
         self._positions: dict[str, _Position] = {}
+        self._sessions: dict[bytes, _Session] = {}
         self._lock = Lock()
+
+    def start_session(self, trip_key: TrainTripKey, now_utc: datetime) -> str:
+        """Issue a trip-bound credential after the caller has obtained consent."""
+        now_utc = _as_utc(now_utc)
+        token = token_urlsafe(32)
+        with self._lock:
+            self._sessions[_token_digest(token)] = _Session(
+                trip_key.model_dump_json(), now_utc, now_utc
+            )
+        return token
+
+    def stop_session(self, ephemeral_token: str, trip_key: TrainTripKey, now_utc: datetime) -> bool:
+        """Withdraw consent, delete the participant's ping and refresh affected fixes."""
+        now_utc = _as_utc(now_utc)
+        trip_id = trip_key.model_dump_json()
+        digest = _token_digest(ephemeral_token)
+        with self._lock:
+            if self._active_session(digest, trip_id, now_utc) is None:
+                return False
+
+            del self._sessions[digest]
+            self._expire_trip(trip_id, now_utc)
+            pings = self._pings.get(trip_id)
+            if pings is not None:
+                pings.pop(digest, None)
+                if not pings:
+                    del self._pings[trip_id]
+            position = self._positions.get(trip_id)
+            if position is not None and digest in position.members:
+                del self._positions[trip_id]
+            self._resolve(trip_id, now_utc)
+            return True
+
+    def ingest_session_ping(
+        self,
+        *,
+        ephemeral_token: str,
+        trip_key: TrainTripKey,
+        segment_id: str,
+        progress_m: float,
+        observed_at_utc: datetime,
+        now_utc: datetime,
+    ) -> AggregatedTrainTelemetry | None:
+        """Atomically authenticate, accept fresh projected GPS and resolve telemetry."""
+        now_utc = _as_utc(now_utc)
+        trip_id = trip_key.model_dump_json()
+        digest = _token_digest(ephemeral_token)
+        with self._lock:
+            session = self._active_session(digest, trip_id, now_utc)
+            if session is None:
+                return None
+
+            ping = _projected_ping(segment_id, progress_m, observed_at_utc)
+            age = now_utc - ping.observed_at_utc
+            if (
+                ping.observed_at_utc < session.started_at_utc
+                or age > self._window
+                or ping.observed_at_utc > now_utc
+            ):
+                raise ValueError("GPS observation is outside the active sharing window")
+
+            self._expire_trip(trip_id, now_utc)
+            if (
+                session.last_observation_utc is None
+                or ping.observed_at_utc > session.last_observation_utc
+            ):
+                self._pings.setdefault(trip_id, {})[digest] = ping
+                session.last_observation_utc = ping.observed_at_utc
+                session.active_at_utc = max(session.active_at_utc, now_utc)
+            confidence, position = self._resolve(trip_id, now_utc)
+
+        return self._telemetry(trip_key, now_utc, confidence, position)
+
+    def expire(self, now_utc: datetime) -> None:
+        """Clean up idle sessions, observations and fixes, even with no new requests."""
+        with self._lock:
+            self._expire_all(_as_utc(now_utc))
 
     def ingest_ping(
         self,
@@ -67,14 +168,14 @@ class InMemoryGpsAggregator:
         progress_m: float,
         observed_at_utc: datetime,
     ) -> None:
-        """Record segment progress for one ephemeral token without disk or log writes."""
-        if not ephemeral_token or not segment_id:
-            raise ValueError("GPS pings require a contribution token and a segment")
-        if not isfinite(progress_m) or progress_m < 0:
-            raise ValueError("GPS progress must be finite and non-negative")
+        """Record a trusted in-process observation without disk or log writes."""
+        if not ephemeral_token:
+            raise ValueError("GPS pings require a contribution token")
 
-        observed_at_utc = _as_utc(observed_at_utc)
+        ping = _projected_ping(segment_id, progress_m, observed_at_utc)
+        observed_at_utc = ping.observed_at_utc
         trip_id = trip_key.model_dump_json()
+        digest = _token_digest(ephemeral_token)
         with self._lock:
             pings = self._pings.get(trip_id, {})
             latest_utc = max(
@@ -92,10 +193,10 @@ class InMemoryGpsAggregator:
                 return
 
             pings = self._pings.setdefault(trip_id, {})
-            existing = pings.get(ephemeral_token)
+            existing = pings.get(digest)
             if existing is not None and observed_at_utc < existing.observed_at_utc:
                 return
-            pings[ephemeral_token] = _Ping(segment_id, progress_m, observed_at_utc)
+            pings[digest] = ping
             self._resolve(trip_id, now_utc)
 
     def aggregate(
@@ -108,10 +209,18 @@ class InMemoryGpsAggregator:
         now_utc = _as_utc(now_utc)
         trip_id = trip_key.model_dump_json()
         with self._lock:
-            for recorded_trip in self._pings.keys() | self._positions.keys():
-                self._expire_trip(recorded_trip, now_utc)
+            self._expire_all(now_utc)
             confidence, position = self._resolve(trip_id, now_utc)
 
+        return self._telemetry(trip_key, now_utc, confidence, position)
+
+    @staticmethod
+    def _telemetry(
+        trip_key: TrainTripKey,
+        now_utc: datetime,
+        confidence: _Confidence,
+        position: _Position | None,
+    ) -> AggregatedTrainTelemetry:
         if position is None:
             # The frozen DTO requires a segment and progress, even for a fallback signal.
             # The public route supplies its own source-backed position for this case.
@@ -139,6 +248,32 @@ class InMemoryGpsAggregator:
             provenance="OBSERVED",
         )
 
+    def _active_session(self, digest: bytes, trip_id: str, now_utc: datetime) -> _Session | None:
+        session = self._sessions.get(digest)
+        if session is None or session.trip_id != trip_id:
+            return None
+        if now_utc - session.active_at_utc > self._expiry:
+            self._expire_session(digest, session)
+            self._expire_trip(trip_id, now_utc)
+            return None
+        return session
+
+    def _expire_session(self, digest: bytes, session: _Session) -> None:
+        del self._sessions[digest]
+        # A naturally expired session's aggregate may still be fresh and anonymous.
+        position = self._positions.get(session.trip_id)
+        if position is not None and digest in position.members:
+            self._positions[session.trip_id] = replace(
+                position, members=position.members - {digest}
+            )
+
+    def _expire_all(self, now_utc: datetime) -> None:
+        for recorded_trip in self._pings.keys() | self._positions.keys():
+            self._expire_trip(recorded_trip, now_utc)
+        for digest, session in list(self._sessions.items()):
+            if now_utc - session.active_at_utc > self._expiry:
+                self._expire_session(digest, session)
+
     def _expire_trip(self, trip_id: str, now_utc: datetime) -> None:
         """Drop contributor data after the window and fixes after the staleness limit."""
         pings = self._pings.get(trip_id)
@@ -159,23 +294,26 @@ class InMemoryGpsAggregator:
 
     def _resolve(self, trip_id: str, now_utc: datetime) -> tuple[_Confidence, _Position | None]:
         previous = self._positions.get(trip_id)
-        pings = [
-            ping
-            for ping in self._pings.get(trip_id, {}).values()
+        pings = {
+            digest: ping
+            for digest, ping in self._pings.get(trip_id, {}).items()
             if ping.observed_at_utc <= now_utc
-        ]
-        segment_counts = Counter(ping.segment_id for ping in pings).most_common(2)
+        }
+        segment_counts = Counter(ping.segment_id for ping in pings.values()).most_common(2)
         if segment_counts:
             # Concordance uses agreement on the matched rail segment, then median progress.
             segment_id, count = segment_counts[0]
             tied = len(segment_counts) == 2 and count == segment_counts[1][1]
             if count >= 3 and not tied:
-                concordant = [ping for ping in pings if ping.segment_id == segment_id]
+                concordant = {
+                    digest: ping for digest, ping in pings.items() if ping.segment_id == segment_id
+                }
                 position = _Position(
                     segment_id=segment_id,
-                    progress_m=median(ping.progress_m for ping in concordant),
-                    window_start_utc=min(ping.observed_at_utc for ping in concordant),
-                    window_end_utc=max(ping.observed_at_utc for ping in concordant),
+                    progress_m=median(ping.progress_m for ping in concordant.values()),
+                    window_start_utc=min(ping.observed_at_utc for ping in concordant.values()),
+                    window_end_utc=max(ping.observed_at_utc for ping in concordant.values()),
+                    members=frozenset(concordant.keys() & self._sessions.keys()),
                 )
                 if previous is None or position.window_end_utc >= previous.window_end_utc:
                     self._positions[trip_id] = position
