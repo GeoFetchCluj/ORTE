@@ -96,6 +96,23 @@
       "provenance": "OBSERVED"
     },
     {
+      "artifact_id": "anchor_trains_schedule",
+      "path": "data/processed/anchor_trains_schedule.parquet",
+      "status": "REAL_PROCESSED",
+      "record_count": 85,
+      "trains": [
+        "IR 1581 (M800)",
+        "IR 1661 (M500)"
+      ],
+      "sha256": "48965177649c358240cd80053eab65d958a598605ae7cca90e4fdf1e388d7f99",
+      "schedule_edition": "2025-2026",
+      "valid_from": "2025-12-14",
+      "valid_to": "2026-12-12",
+      "source": "data.gov.ro CKAN API — Mers tren SNTFC CFR Călători S.A. 2025-2026 (trenuri-2025-2026_sntfc.xml, sha256 97bebe5d...c467)",
+      "license": "OGL-ROU-1.0",
+      "provenance": "OBSERVED"
+    },
+    {
       "artifact_id": "telemetry_demo",
       "path": "contracts/fixtures/telemetry_demo.json",
       "status": "DEMO_FIXTURE_ONLY",

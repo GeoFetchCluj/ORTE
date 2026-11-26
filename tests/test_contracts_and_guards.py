@@ -1030,3 +1030,50 @@ async def test_gate3_end_to_end_zone2_to_zone1_bridge_and_gdpr_isolation() -> No
         public_app.state.telemetry_bridge = prev_bridge
         telemetry_store.clear()
         internal_app.dependency_overrides.pop(get_settings, None)
+
+
+def test_p3_d46_multiscale_corridors_backdrop_and_anchor_trains() -> None:
+    """P3 D-46 Regression: /corridors, /backdrop/s3, ?corridor_id=ALL & M800/M500 anchor trains."""
+    with TestClient(internal_app) as client:
+        for path in (
+            "/api/internal/corridors",
+            "/api/internal/backdrop/s3",
+            "/api/internal/backdrop/s3.png",
+            "/api/internal/national-network",
+        ):
+            assert client.get(path).status_code == 401
+
+        hdr = {"Authorization": "Bearer viewer-demo-token"}
+        corridors_resp = client.get("/api/internal/corridors", headers=hdr)
+        assert corridors_resp.status_code == 200
+        corridors = [CorridorCatalogEntry.model_validate(c) for c in corridors_resp.json()]
+        assert any(c.corridor_id == "M300" and c.segment_count == 166 for c in corridors)
+
+        backdrop_resp = client.get("/api/internal/backdrop/s3", headers=hdr)
+        assert backdrop_resp.status_code == 200
+        backdrop = Sentinel3BackdropMeta.model_validate(backdrop_resp.json())
+        assert backdrop.native_resolution_m == 1000
+        assert backdrop.valid_cells == 223337
+
+        all_segs = client.get(
+            "/api/internal/rail-segments", params={"corridor_id": "ALL"}, headers=hdr
+        )
+        assert all_segs.status_code == 200
+        assert len(all_segs.json()) >= 166
+        assert (
+            client.get(
+                "/api/internal/rail-segments", params={"corridor_id": "M999"}, headers=hdr
+            ).status_code
+            == 422
+        )
+
+        for train_num, expected_cid in (("IR 1581", "M800"), ("IR 1661", "M500")):
+            t_resp = client.get(
+                f"/api/internal/trains/{train_num}",
+                params={"service_date": "2026-12-11"},
+                headers=hdr,
+            )
+            assert t_resp.status_code == 200
+            detail = InternalTrainDetail.model_validate(t_resp.json())
+            assert detail.schedule.corridor_id == expected_cid
+            assert detail.schedule.source_license == "OGL-ROU-1.0"
