@@ -29,14 +29,55 @@ paths:
       responses:
         "200":
           description: Healthy internal service status
+  /api/internal/corridors:
+    get:
+      summary: List available high-precision railway corridors (M300, M800, M500) with bounds and metadata
+      security:
+        - StaffBearerJWT: []
+      responses:
+        "200":
+          description: List of CorridorCatalogEntry records (OBSERVED)
+        "401":
+          description: Missing or invalid authentication token
+  /api/internal/national-network:
+    get:
+      summary: Retrieve compact GeoJSON FeatureCollection of the full Romanian railway network (OSM ODbL-1.0)
+      security:
+        - StaffBearerJWT: []
+      responses:
+        "200":
+          description: GeoJSON FeatureCollection of Romanian mainline & regional railways for national overview zoom (< 8.5)
+        "401":
+          description: Missing or invalid authentication token
+  /api/internal/backdrop/s3:
+    get:
+      summary: Retrieve metadata and WGS84 bounds for the national 1 km Sentinel-3 SLSTR thermal PNG backdrop
+      security:
+        - StaffBearerJWT: []
+      responses:
+        "200":
+          description: Sentinel3BackdropMeta record (OBSERVED, 1000 m native)
+        "401":
+          description: Missing or invalid authentication token
+  /api/internal/backdrop/s3.png:
+    get:
+      summary: Retrieve pre-rendered national 1 km Sentinel-3 SLSTR RGBA thermal overlay PNG (cloud-masked transparent)
+      security:
+        - StaffBearerJWT: []
+      responses:
+        "200":
+          description: RGBA PNG raster image matching bounds_wgs84 from /api/internal/backdrop/s3
+        "401":
+          description: Missing or invalid authentication token
   /api/internal/rail-segments:
     get:
-      summary: List Corridor M300 ~1 km station-bounded railway segments
+      summary: List ~1 km station-bounded railway segments for one corridor (M300, M800, M500) or ALL
       security:
         - StaffBearerJWT: []
       parameters:
         - name: corridor_id
           in: query
+          description: Corridor filter (M300, M800, M500, or ALL)
           schema:
             type: string
             default: M300
@@ -47,10 +88,16 @@ paths:
           description: Missing or invalid authentication token
   /api/internal/heatmap:
     get:
-      summary: Retrieve national Sentinel-3 backdrop & Corridor M300 Landsat 9 thermal observations
+      summary: Retrieve Corridor Landsat 9 (100 m native) thermal observations for one corridor or ALL
       security:
         - StaffBearerJWT: []
       parameters:
+        - name: corridor_id
+          in: query
+          description: Corridor filter (M300, M800, M500, or ALL)
+          schema:
+            type: string
+            default: M300
         - name: scene_id
           in: query
           schema:
@@ -74,6 +121,7 @@ paths:
       parameters:
         - name: corridor_id
           in: query
+          description: Corridor filter (M300, M800, M500, or ALL)
           schema:
             type: string
             default: M300

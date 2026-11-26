@@ -32,11 +32,13 @@ from backend.public_api.telemetry_bridge import TelemetryBridge
 from backend.simulator.what_if import simulate_what_if_speed_cap
 from contracts.schemas import (
     AggregatedTrainTelemetry,
+    CorridorCatalogEntry,
     HazardObservation,
     InternalTrainDetail,
     JuryScoreboardMetrics,
     RailSegment,
     SegmentThermalObservation,
+    Sentinel3BackdropMeta,
     TrainSchedule,
     TrainTripKey,
     WhatIfRequest,
@@ -106,6 +108,17 @@ def test_fixtures_validate_against_frozen_pydantic_contracts() -> None:
     telemetry = AggregatedTrainTelemetry.model_validate(telemetry_raw)
     assert telemetry.source_type == "DEMO_REPLAY"
     assert telemetry.provenance == "HYPOTHETICAL"
+
+    backdrop_raw = json.loads((FIXTURES_DIR / "backdrop_s3_demo.json").read_text(encoding="utf-8"))
+    backdrop = Sentinel3BackdropMeta.model_validate(backdrop_raw)
+    assert backdrop.native_resolution_m == 1000
+    assert backdrop.provenance == "OBSERVED"
+    with pytest.raises(ValidationError):
+        Sentinel3BackdropMeta.model_validate({**backdrop_raw, "native_resolution_m": 100})
+
+    corridors_raw = json.loads((FIXTURES_DIR / "corridors_demo.json").read_text(encoding="utf-8"))
+    corridors = [CorridorCatalogEntry.model_validate(item) for item in corridors_raw]
+    assert [c.corridor_id for c in corridors] == ["M300", "M800", "M500"]
 
     fixture_manifest = json.loads((FIXTURES_DIR / "manifest.json").read_text(encoding="utf-8"))
     assert fixture_manifest["status"] == "DEMO_FIXTURE_ONLY"

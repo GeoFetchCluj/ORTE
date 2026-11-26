@@ -1,0 +1,35 @@
+[
+  {
+    "corridor_id": "M300",
+    "name": "Corridor M300 (Brașov – Predeal – Brazi – Buftea – București Nord)",
+    "tier": "DEEP_100M_LANDSAT",
+    "segment_count": 166,
+    "length_km": 166.374,
+    "anchor_train": "IRN 473",
+    "story_highlight": "Brazi–Buftea summer thermal hotspot + May 28, 2025 Predeal–Timișu de Sus landslide corridor",
+    "bounds_wgs84": [25.55, 44.44, 26.12, 45.67],
+    "provenance": "OBSERVED"
+  },
+  {
+    "corridor_id": "M800",
+    "name": "Corridor M800 (București Nord – Lehliu – Fetești – Medgidia – Constanța)",
+    "tier": "DEEP_100M_LANDSAT",
+    "segment_count": 225,
+    "length_km": 225.0,
+    "anchor_train": "IR 1581",
+    "story_highlight": "160 km/h Bărăgan plain & Dobrogea summer heatwave corridor",
+    "bounds_wgs84": [26.07, 44.16, 28.64, 44.50],
+    "provenance": "OBSERVED"
+  },
+  {
+    "corridor_id": "M500",
+    "name": "Corridor M500 (București Nord – Ploiești Sud – Buzău – Focșani)",
+    "tier": "DEEP_100M_LANDSAT",
+    "segment_count": 199,
+    "length_km": 199.0,
+    "anchor_train": "IR 1661",
+    "story_highlight": "Vrancea seismic corridor + Wallachian plain heat exposure",
+    "bounds_wgs84": [26.02, 44.44, 27.21, 45.71],
+    "provenance": "OBSERVED"
+  }
+]

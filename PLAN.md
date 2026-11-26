@@ -77,9 +77,12 @@
 *Goal: Lock offline reproducibility by Dec 7, compute Jury Scoreboard KPIs, rehearse timed 5-minute Demo Day presentation, and submit cleanly on Dec 11.*
 
 ### Acceptance Gate 4 — Feature Freeze (Target: Dec 7)
-- [ ] `[P2]` Run 100 m vs. 250 m corridor buffer sensitivity analysis and export final offline Parquet bundle + complete provenance hashes in `data/processed/manifest.json`.
+- [ ] `[P2]` Run 100 m vs. 250 m corridor buffer sensitivity analysis (`buffer_sensitivity_100m_vs_250m_delta_c`) and export final offline Parquet bundle + complete provenance hashes in `data/processed/manifest.json`.
+- [ ] `[P2]` **Multi-Scale National + 3-Corridor Expansion (`D-46`):** Export compact full-Romania OSM rail outline (`data/processed/romania_rail_network.geojson`), pre-render 1 km Sentinel-3 RGBA overlay (`data/processed/s3_romania_backdrop.png` + `s3_romania_backdrop_meta.json`), and generate 100 m Landsat 9 + `railtemp` + 5-hazard Parquets for **`M800`** (*București Nord–Constanța*) and **`M500`** (*București Nord–Focșani*) alongside `M300`.
 - [x] `[P3]` Implement `GET /api/internal/scoreboard` returning all `JuryScoreboardMetrics` KPIs from pre-computed artifacts.
+- [ ] `[P3]` **Multi-Scale National + 3-Corridor API (`D-46`):** Serve `GET /api/internal/corridors`, `/national-network`, `/backdrop/s3`, `/backdrop/s3.png`, add `?corridor_id=M300|M800|M500|ALL` (default `M300`) across `/rail-segments`, `/heatmap`, `/ground-motion`, and `/segments/{id}/risk`, and parse 1 real CFR anchor train each for `M800` & `M500` from the official `data.gov.ro` CFR XML.
 - [x] `[P4]` Build the **Jury Scoreboard** view in `frontend/internal/` displaying all KPIs clearly with methodology footnotes. *(P4 view complete in `feat/p4-scoreboard`: switches to live P3 values automatically; cross-checks browser recompute against `GET /api/internal/scoreboard`.)*
+- [ ] `[P4]` **Multi-Scale Zoom Map + DES Polish (`D-46`):** Add zoom-dependent National Overview (`zoom < 8.5`: full Romania rail network + 1 km Sentinel-3 PNG backdrop) ↔ Deep Corridor Focus (`zoom >= 8.5` or corridor pill: `M300` / `M800` / `M500` 100 m Landsat 9 segments with honest macro/micro scale indicator), plus DES space-time diagram readability polish.
 - [ ] `[P6]` Measure foreground PWA battery drain (`%/hr`) on 2+ volunteer devices and coordinate with `[P5]` to record synthetic vs. volunteer GPS coverage stats for the Scoreboard.
 - [ ] `[P1]` **Gate 4 Feature Freeze Verification (Dec 7):** Disconnect network (airplane mode), boot both apps (`:8001` & `:8002`) from committed `data/processed/`, verify 1 clear scene + 1 cloud-occluded GRAY scene + 3-way provenance separation + zero AIM Space files in `git ls-files`.
 

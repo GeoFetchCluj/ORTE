@@ -353,3 +353,65 @@ class JuryScoreboardMetrics(BaseModel):
     pwa_battery_drain_pct_per_hr: float | None = Field(default=None, ge=0.0)
     offline_reproducible: bool = Field(default=True)
     aim_space_committed_files: int = Field(default=0, ge=0, le=0)
+
+
+class Sentinel3BackdropMeta(BaseModel):
+    """Metadata for national 1 km Sentinel-3 SLSTR macro thermal PNG overlay (`D-46`)."""
+
+    scene_id: str = Field(..., min_length=1)
+    sensor: Literal["SENTINEL3_SLSTR"] = "SENTINEL3_SLSTR"
+    native_resolution_m: int = Field(
+        default=1000,
+        ge=1000,
+        le=1000,
+        description="Honest native thermal pixel resolution for Sentinel-3 SLSTR (1000 m)",
+    )
+    pass_type: Literal["DAY", "NIGHT"] = "DAY"
+    acq_time_utc: datetime
+    bounds_wgs84: tuple[float, float, float, float] = Field(
+        ...,
+        description="WGS84 bounding box [west_lon, south_lat, east_lon, north_lat]",
+    )
+    lst_min_c: float
+    lst_max_c: float
+    valid_cells: int = Field(..., ge=0)
+    cloud_masked_cells: int = Field(..., ge=0)
+    image_url: str = Field(default="/api/internal/backdrop/s3.png")
+    provenance: Literal["OBSERVED"] = "OBSERVED"
+    disclaimer: str = Field(
+        default=(
+            "1 km native Sentinel-3 SLSTR land surface temperature for national macro heatwave "
+            "triage only — NOT measured rail steel temperature. Zoom into deep corridors "
+            "(M300, M800, M500) for 100 m native Landsat 9 + UIC 60 railtemp screening."
+        )
+    )
+
+    @model_validator(mode="after")
+    def _validate_bounds_and_range(self) -> Sentinel3BackdropMeta:
+        west, south, east, north = self.bounds_wgs84
+        if not (-180.0 <= west < east <= 180.0 and -90.0 <= south < north <= 90.0):
+            raise ValueError("bounds_wgs84 must satisfy -180<=west<east<=180 and -90<=south<north")
+        if self.lst_max_c < self.lst_min_c:
+            raise ValueError("lst_max_c cannot be less than lst_min_c")
+        return self
+
+
+class CorridorCatalogEntry(BaseModel):
+    """Summary entry for a high-precision corridor exposed by `GET /api/internal/corridors`."""
+
+    corridor_id: str = Field(..., min_length=1, description="e.g., M300, M800, M500")
+    name: str = Field(..., min_length=1)
+    tier: Literal["DEEP_100M_LANDSAT", "NATIONAL_1KM_OVERVIEW"] = "DEEP_100M_LANDSAT"
+    segment_count: int = Field(..., ge=0)
+    length_km: float = Field(..., ge=0.0)
+    anchor_train: str | None = Field(default=None)
+    story_highlight: str = Field(..., min_length=1)
+    bounds_wgs84: tuple[float, float, float, float]
+    provenance: Literal["OBSERVED"] = "OBSERVED"
+
+    @model_validator(mode="after")
+    def _validate_bounds(self) -> CorridorCatalogEntry:
+        west, south, east, north = self.bounds_wgs84
+        if not (-180.0 <= west < east <= 180.0 and -90.0 <= south < north <= 90.0):
+            raise ValueError("bounds_wgs84 must satisfy -180<=west<east<=180 and -90<=south<north")
+        return self

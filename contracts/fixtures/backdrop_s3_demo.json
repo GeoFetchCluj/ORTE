@@ -1,0 +1,14 @@
+{
+  "scene_id": "S3A_SL_2_LST_20240709T082443_20240709T082743_0179_114_235_2160",
+  "sensor": "SENTINEL3_SLSTR",
+  "native_resolution_m": 1000,
+  "pass_type": "DAY",
+  "acq_time_utc": "2024-07-09T08:26:13.232267Z",
+  "bounds_wgs84": [20.26, 43.62, 29.72, 48.27],
+  "lst_min_c": 18.0,
+  "lst_max_c": 52.0,
+  "valid_cells": 223337,
+  "cloud_masked_cells": 10229,
+  "image_url": "/api/internal/backdrop/s3.png",
+  "provenance": "OBSERVED"
+}
