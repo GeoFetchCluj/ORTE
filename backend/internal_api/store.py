@@ -38,11 +38,29 @@ logger = logging.getLogger(__name__)
 
 PROCESSED_DIR = REPO_ROOT / "data" / "processed"
 FIXTURES_DIR = REPO_ROOT / "contracts" / "fixtures"
-SEGMENTS_PARQUET = PROCESSED_DIR / "segments_m300.parquet"
+
+# D-46: deep 100 m corridors, in catalog order. Each corridor ships its own
+# `segments_<id>.parquet`, `thermal_obs_<id>.parquet` and `hazards_<id>.parquet`.
+CORRIDOR_IDS: tuple[str, ...] = ("M300", "M800", "M500")
+FIXTURE_CORRIDOR = "M300"  # the only corridor with frozen demo fixtures
+CorridorFilter = Literal["M300", "M800", "M500", "ALL"]
+
+
+def corridor_artifact(prefix: str, corridor_id: str) -> Path:
+    """`data/processed/<prefix>_<corridor>.parquet`, e.g. `segments_m800.parquet`."""
+    return PROCESSED_DIR / f"{prefix}_{corridor_id.lower()}.parquet"
+
+
+def corridor_matches(corridor_filter: str, corridor_id: str) -> bool:
+    return corridor_filter == "ALL" or corridor_filter == corridor_id
+
+
+SEGMENTS_PARQUET = corridor_artifact("segments", "M300")
 SEGMENTS_FIXTURE = FIXTURES_DIR / "segments_demo.json"
-THERMAL_PARQUET = PROCESSED_DIR / "thermal_obs_m300.parquet"
+THERMAL_PARQUET = corridor_artifact("thermal_obs", "M300")
 THERMAL_FIXTURE = FIXTURES_DIR / "thermal_obs_demo.json"
 SCHEDULE_PARQUET = PROCESSED_DIR / "irn473_schedule.parquet"
+ANCHOR_TRAINS_PARQUET = PROCESSED_DIR / "anchor_trains_schedule.parquet"
 SCHEDULE_FIXTURE = FIXTURES_DIR / "irn473_schedule_demo.json"
 
 # Passenger stops are always served; passing/technical points only where they
@@ -70,11 +88,11 @@ def _load_validated(parquet: Path, fixture: Path, model: type[ModelT]) -> tuple[
     return tuple(model.model_validate(record) for record in records)
 
 
-def _segment_geometries_wgs84() -> dict[str, GeoJsonLineString]:
+def _segment_geometries_wgs84(parquet: Path) -> dict[str, GeoJsonLineString]:
     """Reproject the GeoParquet track LineStrings (EPSG:3844) to WGS84 [lon, lat] (D-25)."""
-    frame = gpd.read_parquet(SEGMENTS_PARQUET, columns=["segment_id", "geometry"])
+    frame = gpd.read_parquet(parquet, columns=["segment_id", "geometry"])
     if frame.crs is None:
-        raise ValueError(f"{SEGMENTS_PARQUET} carries no CRS metadata; refusing to reproject")
+        raise ValueError(f"{parquet} carries no CRS metadata; refusing to reproject")
     geometries: dict[str, GeoJsonLineString] = {}
     lines = frame.geometry.to_crs("EPSG:4326")
     for segment_id, line in zip(frame["segment_id"], lines, strict=True):
@@ -90,16 +108,9 @@ def _segment_geometries_wgs84() -> dict[str, GeoJsonLineString]:
     return geometries
 
 
-@lru_cache(maxsize=1)
-def load_rail_segments() -> tuple[RailSegment, ...]:
-    """Load corridor segments with WGS84 GeoJSON track geometry for MapLibre.
-
-    OSM geometric distance (`geom_dist_*_m`) stays separate from official CFR km.
-    """
-    if not SEGMENTS_PARQUET.exists():
-        return _load_validated(SEGMENTS_PARQUET, SEGMENTS_FIXTURE, RailSegment)
-    geometries = _segment_geometries_wgs84()
-    return tuple(
+def _segments_from_parquet(parquet: Path, corridor_id: str) -> list[RailSegment]:
+    geometries = _segment_geometries_wgs84(parquet)
+    segments = [
         RailSegment.model_validate(
             {
                 **record,
@@ -107,13 +118,44 @@ def load_rail_segments() -> tuple[RailSegment, ...]:
                 or geometries.get(record["segment_id"]),
             }
         )
-        for record in _parquet_records(SEGMENTS_PARQUET, RailSegment.model_fields)
-    )
+        for record in _parquet_records(parquet, RailSegment.model_fields)
+    ]
+    foreign = {s.corridor_id for s in segments} - {corridor_id}
+    if foreign:
+        raise ValueError(f"{parquet.name} contains segments of other corridors: {sorted(foreign)}")
+    return segments
+
+
+@lru_cache(maxsize=1)
+def load_rail_segments() -> tuple[RailSegment, ...]:
+    """Load every available corridor's segments with WGS84 GeoJSON track geometry.
+
+    Corridors appear in `CORRIDOR_IDS` order, each in stored chainage order. Only M300
+    falls back to the demo fixture; a corridor without a Parquet is simply absent.
+    OSM geometric distance (`geom_dist_*_m`) stays separate from official CFR km.
+    """
+    segments: list[RailSegment] = []
+    for corridor_id in CORRIDOR_IDS:
+        parquet = corridor_artifact("segments", corridor_id)
+        if parquet.exists():
+            segments += _segments_from_parquet(parquet, corridor_id)
+        elif corridor_id == FIXTURE_CORRIDOR:
+            segments += _load_validated(parquet, SEGMENTS_FIXTURE, RailSegment)
+    ids = [s.segment_id for s in segments]
+    if len(ids) != len(set(ids)):
+        raise ValueError("segment_id values must be unique across corridors")
+    return tuple(segments)
+
+
+def available_corridor_ids() -> tuple[str, ...]:
+    """Corridors that have segment data, in catalog order."""
+    present = {s.corridor_id for s in load_rail_segments()}
+    return tuple(c for c in CORRIDOR_IDS if c in present)
 
 
 def list_rail_segments(corridor_id: str) -> list[RailSegment]:
-    """Return the segments of one corridor in chainage order as stored."""
-    return [segment for segment in load_rail_segments() if segment.corridor_id == corridor_id]
+    """Return one corridor's segments (or `ALL`) in chainage order as stored."""
+    return [s for s in load_rail_segments() if corridor_matches(corridor_id, s.corridor_id)]
 
 
 # ------------------------------------------------------------------------------
@@ -128,18 +170,34 @@ def load_thermal_observations() -> tuple[SegmentThermalObservation, ...]:
     Validation re-enforces Guardrail 1 at serve time: `< 50 %` coverage rows carry no
     LST (GRAY) and Landsat 9 is always reported at its 100 m native resolution.
     """
-    observations = _load_validated(THERMAL_PARQUET, THERMAL_FIXTURE, SegmentThermalObservation)
-    return tuple(sorted(observations, key=lambda o: (o.acq_time_utc, o.geom_dist_start_m)))
+    observations: list[SegmentThermalObservation] = []
+    for corridor_id in CORRIDOR_IDS:
+        parquet = corridor_artifact("thermal_obs", corridor_id)
+        if parquet.exists() or corridor_id == FIXTURE_CORRIDOR:
+            observations += _load_validated(parquet, THERMAL_FIXTURE, SegmentThermalObservation)
+    order = {c: i for i, c in enumerate(CORRIDOR_IDS)}
+    return tuple(
+        sorted(
+            observations,
+            key=lambda o: (o.acq_time_utc, order.get(o.corridor_id, 99), o.geom_dist_start_m),
+        )
+    )
 
 
 def list_thermal_observations(
-    *, pass_type: Literal["DAY", "NIGHT"], scene_id: str | None = None
+    *,
+    pass_type: Literal["DAY", "NIGHT"],
+    scene_id: str | None = None,
+    corridor_id: str = "ALL",
 ) -> list[SegmentThermalObservation]:
-    """Filter to ONE pass type (DAY and NIGHT are never mixed), optionally one scene."""
+    """Filter to ONE pass type (DAY and NIGHT are never mixed), one corridor or ALL,
+    optionally one scene. Scenes stay separate rows (per-scene IDs and UTC timestamps)."""
     return [
         obs
         for obs in load_thermal_observations()
-        if obs.pass_type == pass_type and (scene_id is None or obs.scene_id == scene_id)
+        if obs.pass_type == pass_type
+        and corridor_matches(corridor_id, obs.corridor_id)
+        and (scene_id is None or obs.scene_id == scene_id)
     ]
 
 
@@ -182,8 +240,8 @@ class StoredTimetable:
         return False
 
 
-def _timetables_from_parquet() -> list[StoredTimetable]:
-    frame = pq.read_table(SCHEDULE_PARQUET).to_pandas()
+def _timetables_from_parquet(parquet: Path) -> list[StoredTimetable]:
+    frame = pq.read_table(parquet).to_pandas()
     frame = frame.astype(object).where(frame.notna(), None).sort_values(["train_number", "seq"])
     timetables = []
     for train_number, rows in frame.groupby("train_number", sort=False):
@@ -229,7 +287,15 @@ def _timetables_from_parquet() -> list[StoredTimetable]:
 def load_train_timetables() -> tuple[StoredTimetable, ...]:
     """Load committed timetables (falls back to the demo fixture if the Parquet is absent)."""
     if SCHEDULE_PARQUET.exists():
-        return tuple(_timetables_from_parquet())
+        timetables = _timetables_from_parquet(SCHEDULE_PARQUET)
+        if ANCHOR_TRAINS_PARQUET.exists():  # D-46 M800 / M500 anchor trains
+            known = {key for t in timetables for key in t.lookup_keys}
+            timetables += [
+                t
+                for t in _timetables_from_parquet(ANCHOR_TRAINS_PARQUET)
+                if not t.lookup_keys & known
+            ]
+        return tuple(timetables)
     logger.warning("%s missing; serving demo fixture %s", SCHEDULE_PARQUET, SCHEDULE_FIXTURE)
     schedule = TrainSchedule.model_validate_json(SCHEDULE_FIXTURE.read_text(encoding="utf-8"))
     number = schedule.trip_key.train_number
@@ -255,7 +321,7 @@ def get_train_schedule(train_number: str, service_date: date) -> TrainSchedule:
 # Independent multi-hazard observations (P2 `hazards_m300.parquet`, NEVER averaged)
 # ------------------------------------------------------------------------------
 
-HAZARDS_PARQUET = PROCESSED_DIR / "hazards_m300.parquet"
+HAZARDS_PARQUET = corridor_artifact("hazards", "M300")
 HAZARDS_FIXTURE = FIXTURES_DIR / "hazards_demo.json"
 
 HazardDataSource = Literal["PROCESSED_PARQUET", "DEMO_FIXTURE"]
@@ -272,13 +338,19 @@ class HazardStore:
 
 @lru_cache(maxsize=1)
 def load_hazard_observations() -> HazardStore:
-    """Load hazards from the processed Parquet, falling back to the demo fixture.
+    """Load every corridor's hazard Parquet, falling back to the demo fixture only when
+    no corridor has one.
 
     Rows failing contract validation (e.g. a NaN value encoding a missing observation)
     are skipped and logged, never patched: the layer then surfaces as missing.
     """
-    if HAZARDS_PARQUET.exists():
-        records = _parquet_records(HAZARDS_PARQUET, HazardObservation.model_fields)
+    parquets = [path for c in CORRIDOR_IDS if (path := corridor_artifact("hazards", c)).exists()]
+    if parquets:
+        records = [
+            record
+            for path in parquets
+            for record in _parquet_records(path, HazardObservation.model_fields)
+        ]
         source: HazardDataSource = "PROCESSED_PARQUET"
     else:
         logger.warning("%s missing; serving demo fixture %s", HAZARDS_PARQUET, HAZARDS_FIXTURE)
@@ -298,7 +370,7 @@ def load_hazard_observations() -> HazardStore:
 
 
 def corridor_segment_ids(corridor_id: str) -> frozenset[str]:
-    return frozenset(s.segment_id for s in load_rail_segments() if s.corridor_id == corridor_id)
+    return frozenset(s.segment_id for s in list_rail_segments(corridor_id))
 
 
 def get_rail_segment(segment_id: str) -> RailSegment | None:

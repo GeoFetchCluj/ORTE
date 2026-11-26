@@ -7,7 +7,7 @@ Every KPI is computed from committed artifacts (`data/processed/`, the canonical
 `scoreboard_inputs.json`. Nothing is estimated or invented. A required contract field
 whose input has not been delivered yet is served as a `0.0` placeholder, and its
 `kpi_status` is `PENDING_INPUT` so the UI renders "Pending", never a measurement
-(DECISIONS.md D-39).
+(DECISIONS.md D-41).
 
 The response is a superset of the frozen `JuryScoreboardMetrics` (adds `kpi_status`,
 `kpi_sources`, `methodology`, `pending_inputs`, `scenario_breakdown`), so any client

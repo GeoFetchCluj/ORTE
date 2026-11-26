@@ -10,6 +10,17 @@ Turnstile, so they are not scraped (see D-26). Place the XML under the gitignore
 
     uv run python -m backend.internal_api.cfr_xml_etl data/raw/cfr/trenuri-2025-2026_sntfc.xml
 
+D-46 anchor trains for the M800 / M500 deep corridors (one Parquet, several trains):
+
+    uv run python -m backend.internal_api.cfr_xml_etl data/raw/cfr/trenuri-2025-2026_sntfc.xml \
+        --train 1581:M800 --train 1661:M500 \
+        --output data/processed/anchor_trains_schedule.parquet
+
+While a corridor has no `segments_<id>.parquet` yet, its train is checked against the
+corridor's named waypoints (in order) instead, stops stay unlinked
+(`segment_link_status = "PENDING_CORRIDOR_SEGMENTS"`), and re-running the ETL after P2
+lands the segments links them.
+
 XML semantics (verified against all 1,256 trains of the 2025-2026 file):
 - `<ElementTrasa>` is one timed section `DenStaOrigine -> DenStaDestinatie`.
   `OraP` = departure from the origin, `OraS` = arrival at the destination (seconds after
@@ -44,6 +55,16 @@ from backend.internal_api.store import load_rail_segments
 from contracts.schemas import RailSegment
 
 DEFAULT_OUTPUT = REPO_ROOT / "data" / "processed" / "irn473_schedule.parquet"
+DEFAULT_CORRIDOR = "M300"
+
+# Named corridor waypoints in catalog order (first-named terminus -> last), D-46. Used
+# only while a corridor has no segments; travelling in this order is DOWN, matching
+# M300 where chainage runs Brașov (0 m) -> București Nord.
+CORRIDOR_WAYPOINTS: dict[str, tuple[str, ...]] = {
+    "M300": ("Brașov", "Predeal", "Ploiești Vest", "Brazi", "Buftea", "București Nord"),
+    "M800": ("București Nord", "Lehliu", "Fetești", "Medgidia", "Constanța"),
+    "M500": ("București Nord", "Ploiești Sud", "Buzău", "Focșani"),
+}
 SOURCE_DATASET = 'data.gov.ro — Mers tren - SNTFC "CFR Calatori" S.A. 2025-2026'
 SOURCE_LICENSE = "OGL-ROU-1.0"
 OPERATOR_NAME = "CFR Călători"
@@ -228,6 +249,22 @@ def _corridor_links(
     return corridor_ids.pop(), direction, links
 
 
+def _waypoint_links(
+    points: Sequence[TimingPoint], corridor_id: str
+) -> tuple[str, str, list[str | None]]:
+    """Provisional (corridor_id, direction, all-unlinked) from named corridor waypoints."""
+    if corridor_id not in CORRIDOR_WAYPOINTS:
+        raise ValueError(f"no segments and no named waypoints for corridor {corridor_id!r}")
+    order = {normalize_station_name(n): i for i, n in enumerate(CORRIDOR_WAYPOINTS[corridor_id])}
+    hits = [order[k] for p in points if (k := normalize_station_name(p.station_name)) in order]
+    if len(hits) < 2:
+        raise ValueError(f"train does not traverse {corridor_id} (fewer than 2 waypoints)")
+    if hits not in (sorted(hits), sorted(hits, reverse=True)):
+        raise ValueError(f"train visits {corridor_id} waypoints out of corridor order")
+    direction = "DOWN" if hits[-1] > hits[0] else "UP"
+    return corridor_id, direction, [None] * len(points)
+
+
 def _validate_calendars(calendars: Sequence[dict[str, str]]) -> None:
     for calendar in calendars:
         if calendar.get("Tip") != "Da":
@@ -238,9 +275,16 @@ def _validate_calendars(calendars: Sequence[dict[str, str]]) -> None:
 
 
 def build_schedule_frame(
-    xml_path: Path, numar: str, segments: Sequence[RailSegment] | None = None
+    xml_path: Path,
+    numar: str,
+    segments: Sequence[RailSegment] | None = None,
+    corridor_id: str = DEFAULT_CORRIDOR,
 ) -> pd.DataFrame:
-    """Parse one train from the official XML into one row per timing point."""
+    """Parse one train from the official XML into one row per timing point.
+
+    Stops are linked to `corridor_id`'s segments; with no segments for that corridor
+    yet, the train is validated against the corridor's named waypoints and left unlinked.
+    """
     _check_no_dtd(xml_path)
     mt_attrs, train = _find_train(xml_path, numar)
 
@@ -253,7 +297,15 @@ def build_schedule_frame(
 
     calendars = [dict(c.attrib) for c in train.iter("CalendarTren")]
     _validate_calendars(calendars)
-    corridor_id, direction, links = _corridor_links(points, segments or load_rail_segments())
+    corridor_segments = [
+        s for s in (segments or load_rail_segments()) if s.corridor_id == corridor_id
+    ]
+    if corridor_segments:
+        corridor_id, direction, links = _corridor_links(points, corridor_segments)
+        link_status = "LINKED"
+    else:
+        corridor_id, direction, links = _waypoint_links(points, corridor_id)
+        link_status = "PENDING_CORRIDOR_SEGMENTS"
 
     valid_from = _yyyymmdd(mt_attrs["MtValabilDeLa"])
     valid_to = _yyyymmdd(mt_attrs["MtValabilPinaLa"])
@@ -280,6 +332,7 @@ def build_schedule_frame(
         "source_sha256": hashlib.sha256(xml_path.read_bytes()).hexdigest(),
         "source_license": SOURCE_LICENSE,
         "provenance": "OBSERVED",
+        "segment_link_status": link_status,
     }
     rows = []
     for point, segment_id in zip(points, links, strict=True):
@@ -324,23 +377,41 @@ def build_schedule_frame(
     return frame
 
 
+def _train_spec(value: str) -> tuple[str, str]:
+    numar, _, corridor = value.partition(":")
+    if not numar.strip():
+        raise argparse.ArgumentTypeError("expected NUMAR or NUMAR:CORRIDOR, e.g. 1581:M800")
+    return numar.strip(), (corridor.strip().upper() or DEFAULT_CORRIDOR)
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="CFR Călători XML -> irn473_schedule.parquet")
+    parser = argparse.ArgumentParser(description="CFR Călători XML -> schedule Parquet")
     parser.add_argument("xml_path", type=Path, help="Official data.gov.ro CFR XML file")
-    parser.add_argument("--train", default="473", help="CFR train number (Tren/@Numar)")
+    parser.add_argument(
+        "--train",
+        type=_train_spec,
+        action="append",
+        help="CFR train number, optionally with its corridor (NUMAR[:CORRIDOR], "
+        "default 473:M300); repeat for several trains in one output",
+    )
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     args = parser.parse_args(argv)
 
-    frame = build_schedule_frame(args.xml_path, args.train)
+    frames = [
+        build_schedule_frame(args.xml_path, numar, corridor_id=corridor)
+        for numar, corridor in (args.train or [("473", DEFAULT_CORRIDOR)])
+    ]
+    frame = pd.concat(frames, ignore_index=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     frame.to_parquet(args.output, index=False)
-    first = frame.iloc[0]
-    print(
-        f"{first['train_number']} {first['origin']} -> {first['destination']} "
-        f"({first['direction']}, {first['corridor_id']}): {len(frame)} timing points, "
-        f"{int((frame['segment_id'].notna()).sum())} linked to corridor segments, "
-        f"edition {first['schedule_edition']} -> {args.output}"
-    )
+    for train in frames:
+        first = train.iloc[0]
+        print(
+            f"{first['train_number']} {first['origin']} -> {first['destination']} "
+            f"({first['direction']}, {first['corridor_id']}, {first['segment_link_status']}): "
+            f"{len(train)} timing points, {int(train['segment_id'].notna().sum())} linked, "
+            f"edition {first['schedule_edition']} -> {args.output}"
+        )
     return 0
 
 

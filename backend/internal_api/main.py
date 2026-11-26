@@ -22,7 +22,9 @@ Implemented:
 - `GET /api/internal/scoreboard` (viewer+): deterministic Jury Scoreboard KPIs with
   per-KPI status / source / methodology (`scoreboard.py`).
 
-Pending (see PLAN.md): Sentinel-3 national backdrop route.
+- D-46 multi-scale: `?corridor_id=M300|M800|M500|ALL` (default `M300`) on segment,
+  heatmap and ground-motion routes; `GET /api/internal/corridors`, `/backdrop/s3`,
+  `/backdrop/s3.png` and `/national-network` (`multiscale.py`; 503 until P2's artifacts).
 """
 
 from __future__ import annotations
@@ -32,7 +34,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import ValidationError
 
 from backend.internal_api.audit import AuditOutcome, audit_event
@@ -42,6 +44,13 @@ from backend.internal_api.auth import (
     Principal,
     require_role,
 )
+from backend.internal_api.multiscale import (
+    ArtifactPendingError,
+    backdrop_png_path,
+    list_corridors,
+    load_backdrop_meta,
+    national_network_path,
+)
 from backend.internal_api.risk import SegmentRiskDetail, build_segment_risk
 from backend.internal_api.scoreboard import (
     AimSpaceFirewallViolationError,
@@ -49,6 +58,7 @@ from backend.internal_api.scoreboard import (
     build_scoreboard,
 )
 from backend.internal_api.store import (
+    CorridorFilter,
     TrainNotFoundError,
     TrainNotRunningError,
     corridor_segment_ids,
@@ -68,12 +78,14 @@ from backend.simulator.single_track_des import DesInputError, run_single_track_d
 from backend.simulator.what_if import simulate_what_if_speed_cap
 from contracts.schemas import (
     AggregatedTrainTelemetry,
+    CorridorCatalogEntry,
     DesSimulationRequest,
     DesSimulationResult,
     HazardObservation,
     InternalTrainDetail,
     RailSegment,
     SegmentThermalObservation,
+    Sentinel3BackdropMeta,
     WhatIfRequest,
     WhatIfResult,
 )
@@ -105,7 +117,9 @@ async def health() -> dict[str, str | bool]:
     summary="List Corridor M300 ~1 km station-bounded railway segments",
 )
 def get_rail_segments(
-    corridor_id: str = Query(default="M300", min_length=1),
+    corridor_id: CorridorFilter = Query(
+        default="M300", description="Corridor filter (M300, M800, M500, or ALL)"
+    ),
     _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
 ) -> list[RailSegment]:
     """Return `OBSERVED` segments with OSM geometric distance kept separate from CFR km."""
@@ -128,6 +142,9 @@ def get_heatmap(
     pass_type: Literal["DAY", "NIGHT"] = Query(
         default="DAY", description="Exactly one pass type per response; DAY and NIGHT never mix."
     ),
+    corridor_id: CorridorFilter = Query(
+        default="M300", description="Corridor filter (M300, M800, M500, or ALL)"
+    ),
     _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
 ) -> list[SegmentThermalObservation]:
     """Return per-segment observations ordered by scene acquisition time, then chainage.
@@ -136,7 +153,9 @@ def get_heatmap(
     grid), not steel rail temperature; `< 50 %` coverage segments carry no LST (GRAY), and
     `shared_pixel_group` flags neighbours sharing one native pixel.
     """
-    return list_thermal_observations(pass_type=pass_type, scene_id=scene_id)
+    return list_thermal_observations(
+        pass_type=pass_type, scene_id=scene_id, corridor_id=corridor_id
+    )
 
 
 @app.get(
@@ -322,7 +341,9 @@ async def ingest_bridge_telemetry(request: Request) -> JSONResponse:
 )
 def get_ground_motion(
     response: Response,
-    corridor_id: str = Query(default="M300", min_length=1),
+    corridor_id: CorridorFilter = Query(
+        default="M300", description="Corridor filter (M300, M800, M500, or ALL)"
+    ),
     _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
 ) -> list[HazardObservation]:
     """Return only `EGMS_GROUND_MOTION` rows of the corridor (never fused with other layers).
@@ -347,11 +368,15 @@ def get_ground_motion(
 )
 def get_segment_risk(
     segment_id: str = Path(..., min_length=1, max_length=64),
+    corridor_id: CorridorFilter | None = Query(
+        default=None,
+        description="Optional: 404 unless the segment belongs to this corridor (any if omitted)",
+    ),
     _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
 ) -> SegmentRiskDetail:
     """Thermal scenes + every hazard observation + per-layer ACTIVE / MISSING metadata."""
     segment = get_rail_segment(segment_id)
-    if segment is None:
+    if segment is None or (corridor_id not in (None, "ALL") and segment.corridor_id != corridor_id):
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Segment not found")
     return build_segment_risk(segment)
 
@@ -381,3 +406,89 @@ def get_scoreboard(
             reason="aim_space_files_tracked",
         )
         raise HTTPException(503, detail=f"AIM Space firewall violation: {exc}") from exc
+
+
+# ------------------------------------------------------------------------------
+# D-46 multi-scale national overview + deep corridor catalog
+# ------------------------------------------------------------------------------
+
+_ARTIFACT_CACHE = "private, max-age=3600"
+
+
+def _pending(exc: ArtifactPendingError) -> HTTPException:
+    return HTTPException(503, detail=str(exc), headers={"Retry-After": "3600"})
+
+
+@app.get(
+    "/api/internal/corridors",
+    response_model=list[CorridorCatalogEntry],
+    tags=["corridor"],
+    summary="List deep 100 m corridors (M300, M800, M500) that have real segment data",
+)
+def get_corridors(
+    _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
+) -> list[CorridorCatalogEntry]:
+    """Counts, length and WGS84 bounds are computed from each corridor's segments."""
+    return list_corridors()
+
+
+@app.get(
+    "/api/internal/backdrop/s3",
+    response_model=Sentinel3BackdropMeta,
+    tags=["thermal"],
+    summary="National 1 km Sentinel-3 SLSTR backdrop metadata and WGS84 bounds",
+)
+def get_backdrop_meta(
+    response: Response,
+    _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
+) -> Sentinel3BackdropMeta:
+    """`X-ORTE-Data-Source`: `P2_RENDER_META` | `COMPUTED_FROM_PARQUET` | `DEMO_FIXTURE`.
+
+    `X-ORTE-Backdrop-PNG` says whether `image_url` is servable yet (`AVAILABLE` / `PENDING`).
+    """
+    meta, source = load_backdrop_meta()
+    response.headers["X-ORTE-Data-Source"] = source
+    try:
+        backdrop_png_path()
+        response.headers["X-ORTE-Backdrop-PNG"] = "AVAILABLE"
+    except (ArtifactPendingError, ValueError):
+        response.headers["X-ORTE-Backdrop-PNG"] = "PENDING"
+    return meta
+
+
+@app.get(
+    "/api/internal/backdrop/s3.png",
+    response_class=FileResponse,
+    tags=["thermal"],
+    summary="Pre-rendered national 1 km Sentinel-3 RGBA thermal overlay PNG (P2 artifact)",
+    responses={503: {"description": "PNG not yet delivered by P2"}},
+)
+def get_backdrop_png(
+    _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
+) -> FileResponse:
+    try:
+        path = backdrop_png_path()
+    except ArtifactPendingError as exc:
+        raise _pending(exc) from exc
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": _ARTIFACT_CACHE})
+
+
+@app.get(
+    "/api/internal/national-network",
+    response_class=FileResponse,
+    tags=["corridor"],
+    summary="Compact GeoJSON FeatureCollection of the Romanian railway network (OSM ODbL-1.0)",
+    responses={503: {"description": "GeoJSON not yet delivered by P2"}},
+)
+def get_national_network(
+    _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
+) -> FileResponse:
+    try:
+        path, feature_count = national_network_path()
+    except ArtifactPendingError as exc:
+        raise _pending(exc) from exc
+    return FileResponse(
+        path,
+        media_type="application/geo+json",
+        headers={"Cache-Control": _ARTIFACT_CACHE, "X-ORTE-Feature-Count": str(feature_count)},
+    )
