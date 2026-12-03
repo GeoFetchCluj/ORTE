@@ -47,6 +47,8 @@ CORRIDOR_ID = "M300"
 VALID_COVERAGE_PCT = 50.0
 INPUTS_FILE = Path(__file__).with_name("scoreboard_inputs.json")
 MANIFEST_FILE = PROCESSED_DIR / "manifest.json"
+BUFFER_SUMMARY_FILE = PROCESSED_DIR / "buffer_sensitivity_summary.json"
+BUFFER_KPI = "buffer_sensitivity_100m_vs_250m_delta_c"
 
 # Same patterns as the CI leak-guard in tests/test_contracts_and_guards.py (Guardrail 5).
 RESTRICTED_AIM_SPACE_PATTERNS: tuple[str, ...] = (
@@ -132,6 +134,35 @@ def _reported_number(key: str) -> float | None:
 # ------------------------------------------------------------------------------
 # Artifact-derived KPIs
 # ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class _BufferSensitivity:
+    delta_c: float
+    matched_pairs: int
+    threshold_flips: int
+
+
+@lru_cache(maxsize=1)
+def _buffer_sensitivity() -> _BufferSensitivity | None:
+    """P2's committed 100 m vs 250 m summary (D-49) for this corridor, DAY only."""
+    if not BUFFER_SUMMARY_FILE.exists():
+        return None
+    summary = json.loads(BUFFER_SUMMARY_FILE.read_text(encoding="utf-8"))
+    if summary.get("corridor_id") != CORRIDOR_ID or summary.get("pass_type") != "DAY":
+        raise ValueError("buffer_sensitivity_summary.json is not the M300 DAY analysis")
+    if summary.get("narrow_buffer_m") != 100.0 or summary.get("wide_buffer_m") != 250.0:
+        raise ValueError("buffer_sensitivity_summary.json must compare 100 m vs 250 m buffers")
+    delta = summary[BUFFER_KPI]
+    if isinstance(delta, bool) or not isinstance(delta, int | float) or not math.isfinite(delta):
+        raise ValueError(f"{BUFFER_KPI} must be a finite number")
+    if delta < 0:
+        raise ValueError(f"{BUFFER_KPI} is a mean absolute delta and must be >= 0")
+    return _BufferSensitivity(
+        delta_c=float(delta),
+        matched_pairs=int(summary["matched_valid_pairs"]),
+        threshold_flips=int(summary["coverage_threshold_flips"]),
+    )
 
 
 def _nearest_rank(sorted_values: list[float], pct: float) -> float:
@@ -310,7 +341,10 @@ def build_scoreboard(now_utc: datetime | None = None) -> JuryScoreboardResponse:
     kpis = _static_kpis()
     ages = sorted(max(0.0, (now - t).total_seconds() / 3600.0) for t in kpis.valid_acq_times)
     inputs = _reported_inputs()
-    buffer_delta = _reported_number("buffer_sensitivity_100m_vs_250m_delta_c")
+    buffer_artifact = _buffer_sensitivity()
+    buffer_delta = (
+        buffer_artifact.delta_c if buffer_artifact is not None else _reported_number(BUFFER_KPI)
+    )
     volunteer_pct = _reported_number("gps_volunteer_coverage_pct")
     battery = _reported_number("pwa_battery_drain_pct_per_hr")
     if volunteer_pct is not None and volunteer_pct > 100.0:
@@ -323,8 +357,10 @@ def build_scoreboard(now_utc: datetime | None = None) -> JuryScoreboardResponse:
         "obs_age_hours_p50": "MEASURED" if ages else "PENDING_INPUT",
         "obs_age_hours_p95": "MEASURED" if ages else "PENDING_INPUT",
         "shared_pixel_segments_count": "MEASURED",
-        "buffer_sensitivity_100m_vs_250m_delta_c": (
-            "PENDING_INPUT" if buffer_delta is None else "STATION_REPORTED"
+        BUFFER_KPI: (
+            "MEASURED"
+            if buffer_artifact is not None
+            else ("PENDING_INPUT" if buffer_delta is None else "STATION_REPORTED")
         ),
         "simulated_delay_minutes_total": "HYPOTHETICAL",
         "des_conflicts_count": "HYPOTHETICAL",
@@ -358,6 +394,10 @@ def build_scoreboard(now_utc: datetime | None = None) -> JuryScoreboardResponse:
         ("pwa_battery_drain_pct_per_hr", "pwa_battery_drain_pct_per_hr"),
     ):
         sources[kpi] = f"[{inputs[key].owner}] {inputs[key].source}"
+    if buffer_artifact is not None:
+        sources[BUFFER_KPI] = (
+            f"[P2] {artifact}buffer_sensitivity_summary.json (D-49, pipeline/buffer_sensitivity.py)"
+        )
 
     methodology = {
         "corridor_km_processed": "Sum of OSM geometric segment lengths (not official CFR km).",
@@ -377,9 +417,16 @@ def build_scoreboard(now_utc: datetime | None = None) -> JuryScoreboardResponse:
             "Segments sharing a 100 m native Landsat 9 pixel group with at least one other "
             "segment in any DAY scene."
         ),
-        "buffer_sensitivity_100m_vs_250m_delta_c": (
-            "Mean absolute LST delta between 100 m and 250 m corridor buffers (P2 analysis). "
-            "0.0 is a placeholder while PENDING_INPUT."
+        BUFFER_KPI: (
+            "Mean absolute Landsat 9 LST delta between 100 m and 250 m corridor buffers over "
+            "matched valid (>= 50 %) DAY segment-scene pairs"
+            + (
+                f" ({buffer_artifact.matched_pairs} pairs; widening to 250 m flips "
+                f"{buffer_artifact.threshold_flips} cloudy segments over 50 % using "
+                "off-corridor pixels, so 100 m stays the default)."
+                if buffer_artifact is not None
+                else ". 0.0 is a placeholder while PENDING_INPUT."
+            )
         ),
         "simulated_delay_minutes_total": (
             "Sum of added delay over the canonical HYPOTHETICAL suite: What-If 10 km "
