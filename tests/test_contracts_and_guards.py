@@ -1077,3 +1077,26 @@ def test_p3_d46_multiscale_corridors_backdrop_and_anchor_trains() -> None:
             detail = InternalTrainDetail.model_validate(t_resp.json())
             assert detail.schedule.corridor_id == expected_cid
             assert detail.schedule.source_license == "OGL-ROU-1.0"
+
+
+def test_p2_buffer_sensitivity_parquet_and_summary_integrity() -> None:
+    """P2 Gate 4 Regression: 100 m vs. 250 m buffer sensitivity artifact & Guardrail 1 checks."""
+    pq_path = REPO_ROOT / "data" / "processed" / "buffer_sensitivity_m300.parquet"
+    summary_path = REPO_ROOT / "data" / "processed" / "buffer_sensitivity_summary.json"
+    assert pq_path.exists() and summary_path.exists()
+
+    rows = pq.read_table(pq_path).to_pylist()
+    assert len(rows) == 332  # 166 M300 segments x 2 DAY Landsat 9 scenes
+    assert all(r["native_resolution_m"] == 100 for r in rows)
+    assert all(r["pass_type"] == "DAY" for r in rows)
+    assert all(r["provenance"] == "OBSERVED" for r in rows)
+    # Guardrail 1: < 50% coverage must remain null (never fabricated)
+    for r in rows:
+        if r["valid_coverage_100m_pct"] < 50.0:
+            assert r["lst_100m_c"] is None
+        if r["valid_coverage_250m_pct"] < 50.0:
+            assert r["lst_250m_c"] is None
+
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert summary["buffer_sensitivity_100m_vs_250m_delta_c"] == pytest.approx(0.523, abs=0.005)
+    assert summary["matched_valid_pairs"] == 187

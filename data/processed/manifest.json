@@ -3,7 +3,7 @@
   "project": "GeoFetchCluj/ORTE",
   "event": "ROSPIN Satellite Data Processing Masterclass 2026",
   "status": "PARTIAL_REAL_ARTIFACTS",
-  "generated_at_utc": "2026-11-25T20:15:00Z",
+  "generated_at_utc": "2026-12-03T18:36:00Z",
   "corridor": "M300 (Brașov - Predeal - Ploiești - Brazi - Buftea - București Nord)",
   "anchor_train": "IRN 473",
   "offline_demo_ready": true,
@@ -110,6 +110,24 @@
       "valid_to": "2026-12-12",
       "source": "data.gov.ro CKAN API — Mers tren SNTFC CFR Călători S.A. 2025-2026 (trenuri-2025-2026_sntfc.xml, sha256 97bebe5d...c467)",
       "license": "OGL-ROU-1.0",
+      "provenance": "OBSERVED"
+    },
+    {
+      "artifact_id": "buffer_sensitivity_m300",
+      "path": "data/processed/buffer_sensitivity_m300.parquet",
+      "summary_path": "data/processed/buffer_sensitivity_summary.json",
+      "status": "REAL_PROCESSED",
+      "record_count": 332,
+      "matched_valid_pairs": 187,
+      "buffer_sensitivity_100m_vs_250m_delta_c": 0.523,
+      "sha256": "ee8595aa75386fe6f13daf73b39b1d0e4b2742907b543be4953d51b493d1370e",
+      "sensor": "LANDSAT9_TIRS2",
+      "native_resolution_m": 100,
+      "delivered_grid_m": 30,
+      "narrow_buffer_m": 100.0,
+      "wide_buffer_m": 250.0,
+      "source": "USGS Landsat 9 C2 L2SP ST_B10 & QA_PIXEL (2024-07-09 clear + 2024-07-25 cloudy DAY scenes, 100m vs 250m EPSG:3844 buffer sensitivity, D-49)",
+      "license": "USGS Public Domain",
       "provenance": "OBSERVED"
     },
     {
