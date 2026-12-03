@@ -1051,9 +1051,22 @@ def test_p3_d46_multiscale_corridors_backdrop_and_anchor_trains() -> None:
 
         backdrop_resp = client.get("/api/internal/backdrop/s3", headers=hdr)
         assert backdrop_resp.status_code == 200
+        assert backdrop_resp.headers.get("X-ORTE-Data-Source") == "P2_RENDER_META"
+        assert backdrop_resp.headers.get("X-ORTE-Backdrop-PNG") == "AVAILABLE"
         backdrop = Sentinel3BackdropMeta.model_validate(backdrop_resp.json())
         assert backdrop.native_resolution_m == 1000
         assert backdrop.valid_cells == 223337
+
+        png_resp = client.get("/api/internal/backdrop/s3.png", headers=hdr)
+        assert png_resp.status_code == 200
+        assert png_resp.headers.get("content-type") == "image/png"
+        assert png_resp.content[:8] == b"\x89PNG\r\n\x1a\n"
+
+        net_resp = client.get("/api/internal/national-network", headers=hdr)
+        assert net_resp.status_code == 200
+        net_gj = net_resp.json()
+        assert net_gj["type"] == "FeatureCollection"
+        assert len(net_gj["features"]) == 519
 
         all_segs = client.get(
             "/api/internal/rail-segments", params={"corridor_id": "ALL"}, headers=hdr

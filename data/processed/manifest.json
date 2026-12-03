@@ -3,7 +3,7 @@
   "project": "GeoFetchCluj/ORTE",
   "event": "ROSPIN Satellite Data Processing Masterclass 2026",
   "status": "PARTIAL_REAL_ARTIFACTS",
-  "generated_at_utc": "2026-12-03T18:36:00Z",
+  "generated_at_utc": "2026-12-03T19:41:00Z",
   "corridor": "M300 (Brașov - Predeal - Ploiești - Brazi - Buftea - București Nord)",
   "anchor_train": "IRN 473",
   "offline_demo_ready": true,
@@ -128,6 +128,34 @@
       "wide_buffer_m": 250.0,
       "source": "USGS Landsat 9 C2 L2SP ST_B10 & QA_PIXEL (2024-07-09 clear + 2024-07-25 cloudy DAY scenes, 100m vs 250m EPSG:3844 buffer sensitivity, D-49)",
       "license": "USGS Public Domain",
+      "provenance": "OBSERVED"
+    },
+    {
+      "artifact_id": "s3_romania_backdrop_png",
+      "path": "data/processed/s3_romania_backdrop.png",
+      "meta_path": "data/processed/s3_romania_backdrop_meta.json",
+      "status": "REAL_PROCESSED",
+      "dimensions_px": [960, 661],
+      "valid_cells": 223337,
+      "cloud_masked_cells": 10229,
+      "sha256": "e6453f20717808a9134e74c6a4c845749efad392636f97198f58255812b06a45",
+      "sensor": "SENTINEL3_SLSTR",
+      "native_resolution_m": 1000,
+      "pass_type": "DAY",
+      "source": "Pre-rendered cloud-transparent RGBA PNG from s3_romania_backdrop.parquet via Resampling.nearest into EPSG:3857 (D-50)",
+      "license": "Copernicus Sentinel Data (Free & Open)",
+      "provenance": "OBSERVED"
+    },
+    {
+      "artifact_id": "romania_rail_network",
+      "path": "data/processed/romania_rail_network.geojson",
+      "status": "REAL_PROCESSED",
+      "feature_count": 519,
+      "total_length_km": 12275.2,
+      "crs": "EPSG:4326",
+      "git_lf_sha256": "f498c56ce611c9c51e089573e08439ab1fc06a77189ac86d7966b4ebe786f256",
+      "source": "OpenStreetMap Overpass API Romania railway=rail (usage=main|branch, 250 m EPSG:3844 simplified, D-50)",
+      "license": "ODbL-1.0",
       "provenance": "OBSERVED"
     },
     {
