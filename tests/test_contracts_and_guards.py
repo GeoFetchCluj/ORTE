@@ -1113,3 +1113,37 @@ def test_p2_buffer_sensitivity_parquet_and_summary_integrity() -> None:
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     assert summary["buffer_sensitivity_100m_vs_250m_delta_c"] == pytest.approx(0.523, abs=0.005)
     assert summary["matched_valid_pairs"] == 187
+
+
+def test_p3_d48_thresholds_thermal_confidence_and_measured_buffer_kpi() -> None:
+    """P3 D-48/D-49 Regression: 57/166 >=2 active, thermal confidence & MEASURED 0.523 C KPI."""
+    from backend.internal_api.risk import build_segment_risk
+    from backend.internal_api.store import list_rail_segments
+
+    segments = list_rail_segments("M300")
+    assert len(segments) == 166
+    multi_active = 0
+    thermal_tiers: set[str | None] = set()
+    for seg in segments:
+        detail = build_segment_risk(seg)
+        if detail.at_least_2_signals_active:
+            multi_active += 1
+        t_sig = next(s for s in detail.signals if s.signal_type == "THERMAL_LST")
+        thermal_tiers.add(t_sig.confidence)
+        assert t_sig.confidence in {"HIGH", "MEDIUM", "LOW", "INSUFFICIENT"}
+        assert t_sig.confidence_basis and "100 m" in t_sig.confidence_basis
+    assert multi_active == 57
+    assert thermal_tiers == {"HIGH", "MEDIUM", "LOW", "INSUFFICIENT"}
+
+    with TestClient(internal_app) as client:
+        hdr = {"Authorization": "Bearer viewer-demo-token"}
+        sb = client.get("/api/internal/scoreboard", headers=hdr)
+        assert sb.status_code == 200
+        body = sb.json()
+        kpi = "buffer_sensitivity_100m_vs_250m_delta_c"
+        assert body[kpi] == pytest.approx(0.523, abs=0.005)
+        assert body["kpi_status"][kpi] == "MEASURED"
+        assert set(body["pending_inputs"]) == {
+            "gps_volunteer_coverage_pct",
+            "pwa_battery_drain_pct_per_hr",
+        }
