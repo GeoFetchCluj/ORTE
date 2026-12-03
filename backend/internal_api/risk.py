@@ -7,8 +7,9 @@ single risk score. Each layer keeps its own value, unit, timestamp, provenance a
 confidence. The only combination is transparent counting for P4's filters:
 `"At least 2 signals active"` and `"Missing observation"`.
 
-Screening rules (DECISIONS.md D-38) flag a layer as ACTIVE for **inspection priority
-only**. They are not safety thresholds, speed restriction orders or dispatch commands.
+Screening rules (DECISIONS.md D-38, tightened by D-48) flag a layer as ACTIVE for
+**inspection priority only**. They are not safety thresholds, speed restriction orders or
+dispatch commands.
 """
 
 from __future__ import annotations
@@ -47,6 +48,19 @@ RISK_DISCLAIMER = (
 
 THERMAL_ANOMALY_ACTIVE_C = 5.0
 
+# D-48 thermal observation confidence: clear-sky radiometric confidence of the 100 m
+# native corridor surface LST (never rail-head thermometer precision).
+THERMAL_CONFIDENCE_TIERS: tuple[tuple[float, Literal["HIGH", "MEDIUM", "LOW"]], ...] = (
+    (95.0, "HIGH"),
+    (80.0, "MEDIUM"),
+    (50.0, "LOW"),
+)
+THERMAL_CONFIDENCE_BASIS = (
+    "Clear-sky radiometric confidence of 100 m native corridor surface LST from the scene's "
+    "valid_coverage_pct (HIGH >= 95 %, MEDIUM 80-95 %, LOW 50-80 %, INSUFFICIENT < 50 % / "
+    "GRAY). Not rail-head thermometer precision; see shared_pixel_group."
+)
+
 
 @dataclass(frozen=True, slots=True)
 class _Rule:
@@ -64,13 +78,25 @@ HAZARD_RULES: dict[str, tuple[_Rule, ...]] = {
     "EGMS_GROUND_MOTION": (
         _Rule(_units("mm/yr", "mm/year"), lambda v: abs(v) >= 5.0, "|velocity| >= 5.0 mm/yr"),
     ),
-    "PRECIPITATION": (_Rule(_units("mm"), lambda v: v >= 30.0, "accumulation >= 30.0 mm"),),
+    "PRECIPITATION": (
+        _Rule(_units("mm"), lambda v: v >= 60.0, "accumulation >= 60.0 mm (severe 72 h storm)"),
+    ),
     "FROST_SNOW": (
-        _Rule(_units("°C", "degC", "C"), lambda v: v <= 0.0, "temperature <= 0.0 °C"),
+        _Rule(
+            _units("°C", "degC", "C"),
+            lambda v: v <= -15.0,
+            "temperature <= -15.0 °C (severe CWR tensile freeze)",
+        ),
         _Rule(_units("%"), lambda v: v >= 50.0, "snow cover fraction >= 50 %"),
     ),
-    "SEISMIC_EMSC": (_Rule(_units("M_L", "ML"), lambda v: v >= 3.5, "magnitude >= 3.5 M_L"),),
-    "VEGETATION_NDVI": (_Rule(_units("NDVI"), lambda v: v >= 0.6, "NDVI >= 0.6"),),
+    "SEISMIC_EMSC": (
+        _Rule(
+            _units("M_L", "ML"),
+            lambda v: v >= 4.5,
+            "magnitude >= 4.5 M_L (post-quake rail inspection trigger)",
+        ),
+    ),
+    "VEGETATION_NDVI": (_Rule(_units("NDVI"), lambda v: v >= 0.70, "NDVI >= 0.70 (dense canopy)"),),
 }
 THERMAL_RULE_TEXT = (
     f"latest DAY scene lst_anomaly_c >= +{THERMAL_ANOMALY_ACTIVE_C} °C "
@@ -91,6 +117,7 @@ class HazardSignal(BaseModel):
     provenance: Literal["OBSERVED", "MODELED"] | None = None
     observation_count: int = Field(..., ge=0)
     screening_rule: str
+    confidence_basis: str | None = None
 
 
 class SegmentRiskDetail(BaseModel):
@@ -146,6 +173,15 @@ def _hazard_signal(hazard_type: str, observations: list[HazardObservation]) -> H
     )
 
 
+def thermal_confidence(
+    obs: SegmentThermalObservation,
+) -> Literal["HIGH", "MEDIUM", "LOW", "INSUFFICIENT"]:
+    """D-48 tier from valid coverage; GRAY (< 50 % or no LST) is INSUFFICIENT."""
+    if obs.lst_median_c is None or obs.valid_coverage_pct < 50.0:
+        return "INSUFFICIENT"
+    return next(tier for floor, tier in THERMAL_CONFIDENCE_TIERS if obs.valid_coverage_pct >= floor)
+
+
 def _thermal_signal(observations: list[SegmentThermalObservation]) -> HazardSignal:
     if not observations:
         return HazardSignal(
@@ -167,10 +203,11 @@ def _thermal_signal(observations: list[SegmentThermalObservation]) -> HazardSign
         unit="°C",
         acq_time_utc=latest.acq_time_utc,
         source=f"{latest.source_sensor} {latest.scene_id} ({latest.native_resolution_m} m native)",
-        confidence=None,
+        confidence=thermal_confidence(latest),
         provenance="OBSERVED",
         observation_count=len(observations),
         screening_rule=THERMAL_RULE_TEXT,
+        confidence_basis=THERMAL_CONFIDENCE_BASIS,
     )
 
 

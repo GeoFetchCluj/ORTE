@@ -3,10 +3,16 @@
   "buffer_sensitivity_100m_vs_250m_delta_c": {
     "value": null,
     "owner": "P2",
-    "source": "PLAN.md Week 3 [P2] 100 m vs 250 m corridor buffer sensitivity analysis (not yet delivered)"
+    "source": "Superseded: read directly from data/processed/buffer_sensitivity_summary.json (P2, D-49); this entry is only a fallback if that file is absent"
   },
   "gps_synthetic_replay_segment_ids": {
-    "value": ["M300_SEG_116", "M300_SEG_123", "M300_SEG_128", "M300_SEG_138", "M300_SEG_151"],
+    "value": [
+      "M300_SEG_116",
+      "M300_SEG_123",
+      "M300_SEG_128",
+      "M300_SEG_138",
+      "M300_SEG_151"
+    ],
     "owner": "P5",
     "source": "backend/public_api/main.py DEMO_REPLAY_STEPS (PR #10, ffe8917): five-step Brazi-Buftea Synthetic Demo Replay"
   },
