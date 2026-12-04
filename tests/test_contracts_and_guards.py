@@ -1164,3 +1164,30 @@ def test_p3_d48_thresholds_thermal_confidence_and_measured_buffer_kpi() -> None:
             "gps_volunteer_coverage_pct",
             "pwa_battery_drain_pct_per_hr",
         }
+
+
+def test_d52_thermal_sharpening_artifacts_and_guardrails() -> None:
+    """D-52/D-53 Regression: Thermal sharpening ML/NN artifacts, Spatial CV & cloud honesty."""
+    pq_path = REPO_ROOT / "data" / "processed" / "thermal_sharpening_m300.parquet"
+    metrics_path = REPO_ROOT / "data" / "processed" / "thermal_sharpening_metrics.json"
+    assert pq_path.exists() and metrics_path.exists()
+
+    summary_raw = json.loads(metrics_path.read_text(encoding="utf-8"))
+    rows_raw = pq.read_table(pq_path).to_pylist()
+    assert len(rows_raw) == 166
+
+    parsed = ThermalSharpeningResponse.model_validate(
+        {"summary": summary_raw, "segments": rows_raw}
+    )
+    assert parsed.summary.provenance == "MODELED"
+    assert parsed.summary.aim_space_used is False
+    assert parsed.summary.winning_model == "MLP_NEURAL_RESIDUAL"
+    assert parsed.summary.winning_model_rmse_c < parsed.summary.baseline_s3_rmse_c
+    assert parsed.summary.rmse_reduction_pct >= 40.0
+    assert parsed.summary.training_pixel_count >= 10_000
+    assert parsed.summary.spatial_blocks == 5
+    assert any(m.model_family == "NEURAL_MLP" for m in parsed.summary.models)
+    assert all(seg.provenance == "MODELED" for seg in parsed.segments)
+    for seg in parsed.segments:
+        if seg.s3_1km_lst_c is None:
+            assert seg.sharpened_100m_lst_c is None

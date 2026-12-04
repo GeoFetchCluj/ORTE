@@ -1,0 +1,76 @@
+{
+  "scene_s3_id": "S3A_SL_2_LST_20240709T082443_20240709T082743_0179_114_235_2160",
+  "scene_l9_id": "LC09_L2SP_183029_20240709_02_T1",
+  "acq_time_s3_utc": "2024-07-09T08:26:13.232267Z",
+  "acq_time_l9_utc": "2024-07-09T09:02:30.188952Z",
+  "training_pixel_count": 25000,
+  "cv_strategy": "2D_SPATIAL_BLOCK_CV_10KM_CHECKERBOARD",
+  "spatial_blocks": 5,
+  "features": [
+    "s3_1km_lst_c",
+    "ndvi",
+    "ndbi",
+    "ndwi",
+    "albedo_proxy",
+    "elev_m",
+    "slope_deg",
+    "ndvi_local_anom",
+    "ndbi_local_anom",
+    "elev_local_anom"
+  ],
+  "winning_model": "MLP_NEURAL_RESIDUAL",
+  "baseline_s3_rmse_c": 2.846,
+  "winning_model_rmse_c": 1.384,
+  "rmse_reduction_c": 1.462,
+  "rmse_reduction_pct": 51.38,
+  "models": [
+    {
+      "model_name": "RAW_S3_1KM",
+      "model_family": "BASELINE",
+      "rmse_c": 2.846,
+      "mae_c": 2.28,
+      "r2": 0.8511,
+      "bias_c": -0.353,
+      "rmse_improvement_vs_s3_pct": 0.0
+    },
+    {
+      "model_name": "S3_SOLAR_BIAS_36MIN",
+      "model_family": "BASELINE",
+      "rmse_c": 2.825,
+      "mae_c": 2.287,
+      "r2": 0.8532,
+      "bias_c": -0.001,
+      "rmse_improvement_vs_s3_pct": 0.73
+    },
+    {
+      "model_name": "TSHARP_RIDGE_RESIDUAL",
+      "model_family": "LINEAR_TSHARP",
+      "rmse_c": 1.553,
+      "mae_c": 1.181,
+      "r2": 0.9556,
+      "bias_c": -0.002,
+      "rmse_improvement_vs_s3_pct": 45.42
+    },
+    {
+      "model_name": "HIST_GBDT_RESIDUAL",
+      "model_family": "TREE_GBDT",
+      "rmse_c": 1.395,
+      "mae_c": 1.056,
+      "r2": 0.9642,
+      "bias_c": 0.002,
+      "rmse_improvement_vs_s3_pct": 50.96
+    },
+    {
+      "model_name": "MLP_NEURAL_RESIDUAL",
+      "model_family": "NEURAL_MLP",
+      "rmse_c": 1.384,
+      "mae_c": 1.048,
+      "r2": 0.9648,
+      "bias_c": -0.024,
+      "rmse_improvement_vs_s3_pct": 51.38
+    }
+  ],
+  "aim_space_used": false,
+  "provenance": "MODELED",
+  "disclaimer": "MODELED 100 m thermal sharpening from 1 km Sentinel-3 SLSTR + 10 m Sentinel-2 NDVI/NDBI/NDWI + Copernicus DEM (trained exclusively on open Copernicus/USGS data; zero AIM Space VHR data). Evaluated with 2D Spatial Block CV against same-day Landsat 9 ST_B10. Never replaces OBSERVED Landsat 9 and never fills cloudy pixels."
+}
