@@ -1191,3 +1191,21 @@ def test_d52_thermal_sharpening_artifacts_and_guardrails() -> None:
     for seg in parsed.segments:
         if seg.s3_1km_lst_c is None:
             assert seg.sharpened_100m_lst_c is None
+
+    # Verify live integration with P3's 17 cross-checks on GET /api/internal/thermal-sharpening
+    with TestClient(internal_app) as client:
+        assert client.get("/api/internal/thermal-sharpening").status_code == 401
+        hdr = {"Authorization": "Bearer viewer-demo-token"}
+        live_resp = client.get("/api/internal/thermal-sharpening", headers=hdr)
+        assert live_resp.status_code == 200
+        live = ThermalSharpeningResponse.model_validate(live_resp.json())
+        assert live.summary.winning_model == "MLP_NEURAL_RESIDUAL"
+        assert len(live.segments) == 166
+        assert (
+            client.get(
+                "/api/internal/thermal-sharpening",
+                params={"corridor_id": "M999"},
+                headers=hdr,
+            ).status_code
+            == 422
+        )
