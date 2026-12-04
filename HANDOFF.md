@@ -33,7 +33,7 @@
   - `frontend/passenger`: **7/7 Vitest PASSED** + `vite build` 0 errors.
 
 ### In Progress (Exact Files & Line State)
-- None on `main` — clean working tree, 0 open PRs, ready for Week 3 Gate 4 sprint.
+- **Cross-Lane Handoff Note (`AGENTS.md` Section 3 — 2026-12-04):** `P1 (P1_Vlad)` implemented standalone `pipeline/thermal_sharpening.py` + `data/processed/thermal_sharpening_{metrics.json,m300.parquet}` (`D-52`/`D-53`) on branch `feat/p1-thermal-sharpening` (zero overlap with any existing `P2` file) on Apple Silicon so `P2 (P2_David)` stays 100% focused on `D-46` Step 2B (`M800`/`M500`). Ongoing ownership of `pipeline/thermal_sharpening.py` returns to `P2` once merged.
 
 ### What Is Broken / Failing Tests
 - **0 failing tests, 0 xfailed tests, 0 lint errors, 0 AIM Space leaks.**
@@ -42,6 +42,9 @@
 1. **`P2 (P2_David)` (Week 3 Gate 4):** Run the **100 m vs. 250 m corridor buffer sensitivity analysis** (`buffer_sensitivity_100m_vs_250m_delta_c`) and hand off the verified delta to `P3` (`backend/internal_api/scoreboard_inputs.json`) + `P1`.
 2. **`P6 (P6_Maria)` & `P5 (P5_Cici)` (Week 3 Gate 4):** Measure foreground PWA battery drain (`%/hr`) on 2+ volunteer phones and record volunteer GPS coverage % so `P3` can replace the last two `PENDING_INPUT` tiles in `scoreboard_inputs.json`.
 3. **`P4 (P4_Gurita)` & `P1 (P1_Vlad)` (Gate 4 Feature Freeze Dec 7 -> Gate 5 Dec 8–11):** `P4` applies optional DES space-time chart readability polish (plain-English takeaway banner, `Passing siding` dotted reference line, non-overlapping labels) + projector pass; `P1` runs optional Claude Opus 5.5 independent Zone 1/2 security/GDPR desk sign-off, **Dec 7 airplane-mode Gate 4 verification**, and **Gate 5 timed 5-min pitch rehearsals** (`<= 4 min 50 s`) for **Dec 11 submission / Dec 12 Demo Day**.
+
+### Cross-Lane Coordination Note (2026-12-04 — `P1` -> `P2`)
+- Per `AGENTS.md` Section 3 & explicit user approval, **`P1 (P1_Vlad)`** built, trained, and validated the standalone `D-52` EO ML Thermal Sharpening pipeline (`pipeline/thermal_sharpening.py` -> `data/processed/thermal_sharpening_metrics.json` + `data/processed/thermal_sharpening_m300.parquet`) on separate branch **`feat/p1-thermal-sharpening`** so **`P2 (P2_David)`** stays 100% uninterrupted on `D-46` Step 2B (`M800` + `M500`) with zero file overlap. Ownership of `pipeline/thermal_sharpening.py` returns cleanly to `P2` after PR merge.
 
 ### Gotchas & Quota Notes
 - Never commit anything inside `data/aim_space_private/` (except `.gitkeep`); mandatory local purge deadline is **31 January 2027**.

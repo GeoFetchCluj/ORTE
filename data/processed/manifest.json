@@ -3,7 +3,7 @@
   "project": "GeoFetchCluj/ORTE",
   "event": "ROSPIN Satellite Data Processing Masterclass 2026",
   "status": "PARTIAL_REAL_ARTIFACTS",
-  "generated_at_utc": "2026-12-03T19:41:00Z",
+  "generated_at_utc": "2026-12-04T09:30:00Z",
   "corridor": "M300 (Brașov - Predeal - Ploiești - Brazi - Buftea - București Nord)",
   "anchor_train": "IRN 473",
   "offline_demo_ready": true,
@@ -157,6 +157,22 @@
       "source": "OpenStreetMap Overpass API Romania railway=rail (usage=main|branch, 250 m EPSG:3844 simplified, D-50)",
       "license": "ODbL-1.0",
       "provenance": "OBSERVED"
+    },
+    {
+      "artifact_id": "thermal_sharpening_m300",
+      "path": "data/processed/thermal_sharpening_m300.parquet",
+      "summary_path": "data/processed/thermal_sharpening_metrics.json",
+      "status": "REAL_PROCESSED",
+      "record_count": 166,
+      "winning_model": "MLP_NEURAL_RESIDUAL",
+      "spatial_cv_rmse_c": 1.384,
+      "baseline_s3_rmse_c": 2.846,
+      "rmse_reduction_pct": 51.38,
+      "sha256": "19301b3d6755d8f6b7bad78e1a9bfa360a37ffe443303509c2033213491e07a6",
+      "aim_space_used": false,
+      "source": "2-layer Residual MLP Neural Network (10 km Spatial Block CV on 25,000 open S3 1 km + S2 NDVI/NDBI/NDWI + DEM GLO-30 -> L9 100 m paired pixels, D-52/D-53)",
+      "license": "Copernicus Free & Open + USGS Public Domain",
+      "provenance": "MODELED"
     },
     {
       "artifact_id": "telemetry_demo",
