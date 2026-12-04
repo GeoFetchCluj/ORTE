@@ -25,6 +25,8 @@ Implemented:
 - D-46 multi-scale: `?corridor_id=M300|M800|M500|ALL` (default `M300`) on segment,
   heatmap and ground-motion routes; `GET /api/internal/corridors`, `/backdrop/s3`,
   `/backdrop/s3.png` and `/national-network` (`multiscale.py`; 503 until P2's artifacts).
+- `GET /api/internal/thermal-sharpening` (viewer+): MODELED S3 1 km -> 100 m ML benchmark
+  (`thermal_sharpening.py`, D-52); 503 until P2's artifacts exist and pass validation.
 """
 
 from __future__ import annotations
@@ -74,6 +76,10 @@ from backend.internal_api.telemetry_bridge import (
     require_bridge_service_token,
     telemetry_store,
 )
+from backend.internal_api.thermal_sharpening import (
+    SharpeningUnavailableError,
+    build_thermal_sharpening,
+)
 from backend.simulator.single_track_des import DesInputError, run_single_track_des
 from backend.simulator.what_if import simulate_what_if_speed_cap
 from contracts.schemas import (
@@ -86,6 +92,7 @@ from contracts.schemas import (
     RailSegment,
     SegmentThermalObservation,
     Sentinel3BackdropMeta,
+    ThermalSharpeningResponse,
     WhatIfRequest,
     WhatIfResult,
 )
@@ -492,3 +499,30 @@ def get_national_network(
         media_type="application/geo+json",
         headers={"Cache-Control": _ARTIFACT_CACHE, "X-ORTE-Feature-Count": str(feature_count)},
     )
+
+
+@app.get(
+    "/api/internal/thermal-sharpening",
+    response_model=ThermalSharpeningResponse,
+    tags=["thermal"],
+    summary="MODELED Sentinel-3 1 km -> 100 m thermal sharpening benchmark (D-52)",
+    responses={503: {"description": "Artifacts not yet delivered by P2, or failed validation"}},
+)
+def get_thermal_sharpening(
+    corridor_id: CorridorFilter = Query(
+        default="M300", description="Corridor filter (M300, M800, M500, or ALL)"
+    ),
+    _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
+) -> ThermalSharpeningResponse:
+    """MODELED only: never replaces OBSERVED Landsat 9 and never fills cloudy pixels.
+
+    503 carries `X-ORTE-Artifact-Status: PENDING` (not delivered) or `INVALID`.
+    """
+    try:
+        return build_thermal_sharpening(corridor_id)
+    except SharpeningUnavailableError as exc:
+        raise HTTPException(
+            503,
+            detail=exc.reason,
+            headers={"Retry-After": "3600", "X-ORTE-Artifact-Status": exc.status},
+        ) from exc
