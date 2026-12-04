@@ -415,3 +415,73 @@ class CorridorCatalogEntry(BaseModel):
         if not (-180.0 <= west < east <= 180.0 and -90.0 <= south < north <= 90.0):
             raise ValueError("bounds_wgs84 must satisfy -180<=west<east<=180 and -90<=south<north")
         return self
+
+
+class ThermalSharpeningModelScore(BaseModel):
+    """Out-of-fold 2D Spatial Block CV benchmark metrics for one thermal sharpening model."""
+
+    model_name: str = Field(..., min_length=1)
+    model_family: Literal["BASELINE", "LINEAR_TSHARP", "TREE_GBDT", "NEURAL_MLP"]
+    rmse_c: float = Field(..., ge=0.0)
+    mae_c: float = Field(..., ge=0.0)
+    r2: float = Field(..., le=1.0)
+    bias_c: float
+    rmse_improvement_vs_s3_pct: float
+
+
+class ThermalSharpeningSummary(BaseModel):
+    """Auditable ML summary for Sentinel-3 1 km -> 100 m residual thermal sharpening (D-52)."""
+
+    scene_s3_id: str = Field(..., min_length=1)
+    scene_l9_id: str = Field(..., min_length=1)
+    acq_time_s3_utc: datetime
+    acq_time_l9_utc: datetime
+    training_pixel_count: int = Field(..., gt=0)
+    cv_strategy: str = Field(..., min_length=1)
+    spatial_blocks: int = Field(..., ge=2)
+    features: list[str] = Field(..., min_length=1)
+    winning_model: str = Field(..., min_length=1)
+    baseline_s3_rmse_c: float = Field(..., ge=0.0)
+    winning_model_rmse_c: float = Field(..., ge=0.0)
+    rmse_reduction_c: float
+    rmse_reduction_pct: float
+    models: list[ThermalSharpeningModelScore] = Field(..., min_length=2)
+    aim_space_used: Literal[False] = False
+    provenance: Literal["MODELED"] = "MODELED"
+    disclaimer: str = Field(
+        default=(
+            "MODELED 100 m thermal sharpening from 1 km Sentinel-3 SLSTR + 10 m Sentinel-2 "
+            "NDVI/NDBI/NDWI + Copernicus DEM (trained exclusively on open Copernicus/USGS data; "
+            "zero AIM Space VHR data). Evaluated with 2D Spatial Block CV against same-day "
+            "Landsat 9 ST_B10. Never replaces OBSERVED Landsat 9 and never fills cloudy pixels."
+        )
+    )
+
+
+class ThermalSharpeningSegmentRow(BaseModel):
+    """Per-segment MODELED 100 m thermal sharpening comparison against S3 1 km & L9 100 m."""
+
+    segment_id: str = Field(..., min_length=1)
+    corridor_id: str = Field(..., min_length=1)
+    s3_1km_lst_c: float | None = Field(default=None)
+    sharpened_100m_lst_c: float | None = Field(default=None)
+    l9_100m_observed_lst_c: float | None = Field(default=None)
+    residual_c: float | None = Field(default=None)
+    model_name: str = Field(..., min_length=1)
+    provenance: Literal["MODELED"] = "MODELED"
+
+    @model_validator(mode="after")
+    def _enforce_no_cloud_fabrication(self) -> ThermalSharpeningSegmentRow:
+        if self.s3_1km_lst_c is None and self.sharpened_100m_lst_c is not None:
+            raise ValueError(
+                "Guardrail 1 violation: sharpened_100m_lst_c must be None when s3_1km_lst_c is "
+                "cloud-masked (None) — never fabricate LST over clouds."
+            )
+        return self
+
+
+class ThermalSharpeningResponse(BaseModel):
+    """Envelope returned by `GET /api/internal/thermal-sharpening`."""
+
+    summary: ThermalSharpeningSummary
+    segments: list[ThermalSharpeningSegmentRow]

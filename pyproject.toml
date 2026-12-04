@@ -17,6 +17,7 @@ dependencies = [
     "geopandas>=1.0",
     "rasterio>=1.4",
     "xarray>=2024.9",
+    "scikit-learn>=1.5",
 ]
 
 [dependency-groups]

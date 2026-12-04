@@ -39,6 +39,9 @@ from contracts.schemas import (
     RailSegment,
     SegmentThermalObservation,
     Sentinel3BackdropMeta,
+    ThermalSharpeningResponse,
+    ThermalSharpeningSegmentRow,
+    ThermalSharpeningSummary,
     TrainSchedule,
     TrainTripKey,
     WhatIfRequest,
@@ -119,6 +122,20 @@ def test_fixtures_validate_against_frozen_pydantic_contracts() -> None:
     corridors_raw = json.loads((FIXTURES_DIR / "corridors_demo.json").read_text(encoding="utf-8"))
     corridors = [CorridorCatalogEntry.model_validate(item) for item in corridors_raw]
     assert [c.corridor_id for c in corridors] == ["M300", "M800", "M500"]
+
+    sharp_raw = json.loads(
+        (FIXTURES_DIR / "thermal_sharpening_demo.json").read_text(encoding="utf-8")
+    )
+    sharp = ThermalSharpeningResponse.model_validate(sharp_raw)
+    assert sharp.summary.provenance == "MODELED"
+    assert sharp.summary.aim_space_used is False
+    # Guardrail 1 & 5: reject cloud fabrication and any AIM Space ML training claim
+    with pytest.raises(ValidationError):
+        ThermalSharpeningSegmentRow.model_validate(
+            {**sharp_raw["segments"][1], "sharpened_100m_lst_c": 39.5}
+        )
+    with pytest.raises(ValidationError):
+        ThermalSharpeningSummary.model_validate({**sharp_raw["summary"], "aim_space_used": True})
 
     fixture_manifest = json.loads((FIXTURES_DIR / "manifest.json").read_text(encoding="utf-8"))
     assert fixture_manifest["status"] == "DEMO_FIXTURE_ONLY"

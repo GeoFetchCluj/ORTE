@@ -69,6 +69,25 @@ paths:
           description: RGBA PNG raster image matching bounds_wgs84 from /api/internal/backdrop/s3
         "401":
           description: Missing or invalid authentication token
+  /api/internal/thermal-sharpening:
+    get:
+      summary: Retrieve MODELED Sentinel-3 1 km -> 100 m ML/Neural Network thermal sharpening benchmark & corridor predictions (D-52)
+      security:
+        - StaffBearerJWT: []
+      parameters:
+        - name: corridor_id
+          in: query
+          description: Corridor filter (M300, M800, M500, or ALL)
+          schema:
+            type: string
+            default: M300
+      responses:
+        "200":
+          description: ThermalSharpeningResponse (provenance = MODELED, aim_space_used = false, 2D Spatial Block CV metrics)
+        "401":
+          description: Missing or invalid authentication token
+        "503":
+          description: Thermal sharpening artifacts not yet delivered by P2
   /api/internal/rail-segments:
     get:
       summary: List ~1 km station-bounded railway segments for one corridor (M300, M800, M500) or ALL

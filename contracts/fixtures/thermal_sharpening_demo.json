@@ -1,0 +1,61 @@
+{
+  "summary": {
+    "scene_s3_id": "S3A_SL_2_LST_20240709T082443_20240709T082743_0179_114_235_2160",
+    "scene_l9_id": "LC09_L2SP_183029_20240709_02_T1",
+    "acq_time_s3_utc": "2024-07-09T08:26:13.232267Z",
+    "acq_time_l9_utc": "2024-07-09T09:02:30.188952Z",
+    "training_pixel_count": 20000,
+    "cv_strategy": "2D_SPATIAL_BLOCK_CV",
+    "spatial_blocks": 5,
+    "features": ["s3_1km_lst_c", "ndvi", "ndbi", "ndwi", "elev_m", "slope_deg"],
+    "winning_model": "MLP_RESIDUAL_DEMO",
+    "baseline_s3_rmse_c": 1.89,
+    "winning_model_rmse_c": 1.32,
+    "rmse_reduction_c": 0.57,
+    "rmse_reduction_pct": 30.2,
+    "models": [
+      {
+        "model_name": "RAW_S3_1KM",
+        "model_family": "BASELINE",
+        "rmse_c": 1.89,
+        "mae_c": 1.48,
+        "r2": 0.901,
+        "bias_c": -0.95,
+        "rmse_improvement_vs_s3_pct": 0.0
+      },
+      {
+        "model_name": "MLP_RESIDUAL_DEMO",
+        "model_family": "NEURAL_MLP",
+        "rmse_c": 1.32,
+        "mae_c": 1.01,
+        "r2": 0.952,
+        "bias_c": 0.02,
+        "rmse_improvement_vs_s3_pct": 30.2
+      }
+    ],
+    "aim_space_used": false,
+    "provenance": "MODELED"
+  },
+  "segments": [
+    {
+      "segment_id": "M300_SEG_116",
+      "corridor_id": "M300",
+      "s3_1km_lst_c": 38.4,
+      "sharpened_100m_lst_c": 40.1,
+      "l9_100m_observed_lst_c": 40.3,
+      "residual_c": 1.7,
+      "model_name": "MLP_RESIDUAL_DEMO",
+      "provenance": "MODELED"
+    },
+    {
+      "segment_id": "M300_SEG_001",
+      "corridor_id": "M300",
+      "s3_1km_lst_c": null,
+      "sharpened_100m_lst_c": null,
+      "l9_100m_observed_lst_c": null,
+      "residual_c": null,
+      "model_name": "MLP_RESIDUAL_DEMO",
+      "provenance": "MODELED"
+    }
+  ]
+}
