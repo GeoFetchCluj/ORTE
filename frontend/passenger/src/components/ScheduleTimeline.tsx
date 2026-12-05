@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Calendar, CheckCircle2, MapPin } from "lucide-react";
-import { isBraziBufteaHotspot } from "../services/telemetryLogic";
+import { cleanStationName, isBraziBufteaHotspot } from "../services/telemetryLogic";
 import type { TrainSchedule } from "../types/contracts";
 
 interface ScheduleTimelineProps {
@@ -9,14 +9,28 @@ interface ScheduleTimelineProps {
 }
 
 export function ScheduleTimeline({ schedule, activeSegmentId }: ScheduleTimelineProps) {
-  const m300Stops = useMemo(
-    () => schedule.stops.filter((stop) => stop.segment_id !== null),
-    [schedule.stops]
+  const corridorPrefix = `${schedule.corridor_id}_SEG_`;
+  const corridorStops = useMemo(
+    () =>
+      schedule.stops.filter(
+        (stop) => stop.segment_id !== null && stop.segment_id.startsWith(corridorPrefix)
+      ),
+    [corridorPrefix, schedule.stops]
   );
-  const hasPreCorridorStops = m300Stops.length > 0 && m300Stops.length < schedule.stops.length;
-  const [scope, setScope] = useState<"m300" | "full">(hasPreCorridorStops ? "m300" : "full");
+  const hasExtendedRoute =
+    corridorStops.length > 0 && corridorStops.length < schedule.stops.length;
 
-  const visibleStops = scope === "m300" && hasPreCorridorStops ? m300Stops : schedule.stops;
+  const [scope, setScope] = useState<"corridor" | "full">(
+    hasExtendedRoute ? "corridor" : "full"
+  );
+
+  // Reset scope cleanly whenever the user switches corridor / train
+  useEffect(() => {
+    setScope(hasExtendedRoute ? "corridor" : "full");
+  }, [hasExtendedRoute, schedule.corridor_id, schedule.trip_key.train_number]);
+
+  const visibleStops =
+    scope === "corridor" && hasExtendedRoute ? corridorStops : schedule.stops;
 
   return (
     <section className="timetable-section" aria-label="Official train timetable">
@@ -24,14 +38,18 @@ export function ScheduleTimeline({ schedule, activeSegmentId }: ScheduleTimeline
         <div className="timetable-header-top">
           <div>
             <div className="timetable-title-row">
-              <span className="train-badge train-badge--sm">{schedule.trip_key.train_number}</span>
+              <span className="train-badge train-badge--sm">
+                {schedule.trip_key.train_number}
+              </span>
+              <span className="corridor-chip corridor-chip--sm">{schedule.corridor_id}</span>
               <h2 className="section-title">Official Timetable</h2>
             </div>
             <p className="section-subtitle">
-              {schedule.trip_key.operator} · {schedule.origin} → {schedule.destination}
+              {schedule.trip_key.operator} · {cleanStationName(schedule.origin)} →{" "}
+              {cleanStationName(schedule.destination)}
             </p>
           </div>
-          <span className="pill pill--prov-emerald">{schedule.provenance}</span>
+          <span className="pill pill--prov-teal">{schedule.provenance}</span>
         </div>
 
         <div className="timetable-meta-row">
@@ -43,20 +61,20 @@ export function ScheduleTimeline({ schedule, activeSegmentId }: ScheduleTimeline
             <span>{schedule.source_license}</span>
           </span>
           <span className="meta-tag">
-            <span>Works at 0 GPS</span>
+            <span>{corridorStops.length} linked {schedule.corridor_id} stops</span>
           </span>
         </div>
 
-        {hasPreCorridorStops && (
+        {hasExtendedRoute && (
           <div className="segmented-control" role="tablist" aria-label="Timetable route scope">
             <button
               type="button"
               role="tab"
-              aria-selected={scope === "m300"}
-              className={`segmented-btn ${scope === "m300" ? "segmented-btn--active" : ""}`}
-              onClick={() => setScope("m300")}
+              aria-selected={scope === "corridor"}
+              className={`segmented-btn ${scope === "corridor" ? "segmented-btn--active" : ""}`}
+              onClick={() => setScope("corridor")}
             >
-              M300 Corridor ({m300Stops.length})
+              {schedule.corridor_id} Corridor ({corridorStops.length})
             </button>
             <button
               type="button"
@@ -82,10 +100,12 @@ export function ScheduleTimeline({ schedule, activeSegmentId }: ScheduleTimeline
             <span className="legend-dot legend-dot--hollow" aria-hidden="true" />
             <span>Pass</span>
           </span>
-          <span className="legend-item">
-            <span className="legend-dot legend-dot--hotspot" aria-hidden="true" />
-            <span>Brazi–Buftea</span>
-          </span>
+          {schedule.corridor_id === "M300" && (
+            <span className="legend-item">
+              <span className="legend-dot legend-dot--hotspot" aria-hidden="true" />
+              <span>Brazi–Buftea</span>
+            </span>
+          )}
         </div>
 
         <ol className="swiss-timeline">
@@ -97,16 +117,13 @@ export function ScheduleTimeline({ schedule, activeSegmentId }: ScheduleTimeline
               stop.stop_type === "ORIGIN" ||
               stop.stop_type === "DESTINATION" ||
               (scope === "full" && (isFirst || isLast));
-            const isHotspot = isBraziBufteaHotspot(stop.segment_id);
+            const isHotspot =
+              schedule.corridor_id === "M300" && isBraziBufteaHotspot(stop.segment_id);
             const isActiveSegment =
               stop.segment_id !== null && stop.segment_id === activeSegmentId;
 
-            const primaryTime = isPass
-              ? stop.departure_local ?? stop.arrival_local
-              : stop.departure_local ?? stop.arrival_local;
-            const primaryOffset = isPass
-              ? stop.departure_day_offset ?? stop.arrival_day_offset
-              : stop.departure_day_offset ?? stop.arrival_day_offset;
+            const primaryTime = stop.departure_local ?? stop.arrival_local;
+            const primaryOffset = stop.departure_day_offset ?? stop.arrival_day_offset;
             const hasDualTimes =
               !isPass &&
               stop.arrival_local !== null &&
@@ -190,7 +207,7 @@ export function ScheduleTimeline({ schedule, activeSegmentId }: ScheduleTimeline
                       {isPass && <span className="chip-pass">PASS</span>}
                       {isActiveSegment && (
                         <span className="chip-live-here">
-                          <MapPin size={10} aria-hidden="true" />
+                          <MapPin size={11} aria-hidden="true" />
                           <span>Here</span>
                         </span>
                       )}
@@ -218,10 +235,10 @@ export function ScheduleTimeline({ schedule, activeSegmentId }: ScheduleTimeline
         </ol>
 
         <footer className="timetable-footnote">
-          <CheckCircle2 size={14} aria-hidden="true" />
+          <CheckCircle2 size={15} aria-hidden="true" />
           <span>
-            Official <code>data.gov.ro</code> CFR Călători 2025–2026 XML ({schedule.source_license}).
-            CFR km (cumulative from origin) is kept separate from OSM segment IDs.
+            Official <code>data.gov.ro</code> CFR Călători 2025–2026 XML ({schedule.source_license}
+            ). CFR km (cumulative from origin) is kept separate from OSM segment IDs.
           </span>
         </footer>
       </div>

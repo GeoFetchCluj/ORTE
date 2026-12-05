@@ -1,9 +1,10 @@
-import { ChevronDown, Radio, TrainFront, WifiOff } from "lucide-react";
+import { Radio, TrainFront, WifiOff } from "lucide-react";
 import type { ApiConnectionMode, PublicTrainSummary } from "../types/contracts";
 
 interface HeaderBarProps {
   trains: PublicTrainSummary[];
   selectedTrain: string;
+  activeCorridorId: string;
   onSelectTrain: (trainNumber: string) => void;
   apiMode: ApiConnectionMode;
   isDemoReplayActive: boolean;
@@ -12,6 +13,7 @@ interface HeaderBarProps {
 export function HeaderBar({
   trains,
   selectedTrain,
+  activeCorridorId,
   onSelectTrain,
   apiMode,
   isDemoReplayActive,
@@ -25,30 +27,11 @@ export function HeaderBar({
           </span>
           <div className="brand-copy">
             <h1 className="brand-name">ORTE Rail</h1>
-            <span className="brand-corridor">M300 · Passenger</span>
+            <span className="brand-corridor">Corridor {activeCorridorId} · Public PWA</span>
           </div>
         </div>
 
         <div className="header-right">
-          {trains.length > 1 && (
-            <label className="train-picker-compact">
-              <span className="sr-only">Select train</span>
-              <select
-                className="train-picker-select"
-                value={selectedTrain}
-                onChange={(e) => onSelectTrain(e.target.value)}
-                aria-label="Select train number"
-              >
-                {trains.map((t) => (
-                  <option key={t.train_number} value={t.train_number}>
-                    {t.train_number}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={13} className="train-picker-chevron" aria-hidden="true" />
-            </label>
-          )}
-
           {isDemoReplayActive ? (
             <span
               className="conn-pill conn-pill--demo"
@@ -65,7 +48,7 @@ export function HeaderBar({
               title={
                 apiMode === "LIVE_PUBLIC_API"
                   ? "Connected to Zone 2 Public API (:8002)"
-                  : "Offline mode — serving official M300 timetable & fixtures"
+                  : "Offline mode — serving official CFR timetables & corridor geometry"
               }
             >
               {apiMode === "LIVE_PUBLIC_API" ? (
@@ -82,6 +65,26 @@ export function HeaderBar({
             </span>
           )}
         </div>
+      </div>
+
+      {/* 3-Train Corridor Switcher Bar (IRN 473 M300 / IR 1581 M800 / IR 1661 M500) */}
+      <div className="train-switcher" role="tablist" aria-label="Select official CFR corridor train">
+        {trains.map((train) => {
+          const isSelected = train.train_number === selectedTrain;
+          return (
+            <button
+              key={train.train_number}
+              type="button"
+              role="tab"
+              aria-selected={isSelected}
+              className={`train-switch-btn ${isSelected ? "train-switch-btn--active" : ""}`}
+              onClick={() => onSelectTrain(train.train_number)}
+            >
+              <span className="train-switch-num">{train.train_number}</span>
+              <span className="train-switch-corridor">{train.corridor_id}</span>
+            </button>
+          );
+        })}
       </div>
     </header>
   );

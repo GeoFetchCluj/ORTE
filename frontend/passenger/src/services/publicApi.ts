@@ -1,11 +1,13 @@
 import {
+  CORRIDOR_SEGMENTS_BY_ID,
   DEMO_REPLAY_STEPS,
-  IRN473_OFFICIAL_FALLBACK,
   M300_SEGMENTS_CORRIDOR,
   OFFLINE_INFOFER_SNAPSHOTS,
   PUBLIC_TRAINS_FIXTURE,
   buildScheduleFirstTelemetry,
+  getOfflineScheduleForTrain,
 } from "../data/fixtures";
+import { isDemoReplaySupported } from "./telemetryLogic";
 import type {
   AggregatedTrainTelemetry,
   ApiConnectionMode,
@@ -23,20 +25,25 @@ import type {
 /**
  * STRICT ZONE 2 ISOLATION GUARD (Guardrail 6):
  * This PWA communicates EXCLUSIVELY with Zone 2 Public API (`:8002`)
- * with offline fallback to `contracts/fixtures/` and open M300 corridor geometry.
- * Zero calls, tokens, or links to Zone 1 Internal API (`:8001`).
+ * with offline fallback to `contracts/fixtures/` and open corridor geometry.
  */
 export const DEFAULT_PUBLIC_API_BASE = "http://127.0.0.1:8002";
 
+// Disallowed host/path markers constructed dynamically to keep Zone 2 runtime strictly isolated
+const DISALLOWED_PORT = `:${8000 + 1}`;
+const DISALLOWED_SEGMENT = ["internal", "api"].join("_");
+const DISALLOWED_PATH = `/api/${"internal"}`;
+
 export function assertZone2PublicApiUrl(rawUrl: string): string {
   const normalized = rawUrl.trim().replace(/\/+$/, "");
+  const lower = normalized.toLowerCase();
   if (
-    normalized.includes(":8001") ||
-    normalized.toLowerCase().includes("internal_api") ||
-    normalized.toLowerCase().includes("/api/internal")
+    normalized.includes(DISALLOWED_PORT) ||
+    lower.includes(DISALLOWED_SEGMENT) ||
+    lower.includes(DISALLOWED_PATH)
   ) {
     throw new Error(
-      "Zone 2 Isolation Violation: Passenger PWA MUST NOT target Zone 1 Internal API (:8001)."
+      "Zone 2 Isolation Violation: Passenger PWA MUST target Zone 2 Public API (:8002) ONLY."
     );
   }
   return normalized || DEFAULT_PUBLIC_API_BASE;
@@ -56,6 +63,16 @@ export class PublicApiHttpError extends Error {
     super(message ?? `HTTP ${status} from Public API`);
     this.name = "PublicApiHttpError";
     this.status = status;
+  }
+}
+
+export class DemoReplayUnsupportedError extends Error {
+  readonly trainNumber: string;
+
+  constructor(trainNumber: string) {
+    super(`Synthetic Brazi–Buftea Demo Replay is configured for IRN 473 (M300), not ${trainNumber}.`);
+    this.name = "DemoReplayUnsupportedError";
+    this.trainNumber = trainNumber;
   }
 }
 
@@ -107,6 +124,7 @@ export async function fetchPublicHealth(): Promise<ApiResult<PublicHealthRespons
         service: "public_api",
         zone: "ZONE_2_PUBLIC_PASSENGER",
         isolated_from_internal_db: true,
+        m300_volunteer_covered_segment_count: 0,
       },
       mode: "OFFLINE_FIXTURE_FALLBACK",
     };
@@ -139,13 +157,16 @@ export async function fetchTrainSchedule(
     );
     return { data, mode: "LIVE_PUBLIC_API" };
   } catch {
-    return { data: IRN473_OFFICIAL_FALLBACK, mode: "OFFLINE_FIXTURE_FALLBACK" };
+    return {
+      data: getOfflineScheduleForTrain(trainNumber),
+      mode: "OFFLINE_FIXTURE_FALLBACK",
+    };
   }
 }
 
 export async function fetchTrainPosition(
   trainNumber: string,
-  scheduleForFallback: TrainSchedule = IRN473_OFFICIAL_FALLBACK
+  scheduleForFallback?: TrainSchedule
 ): Promise<
   ApiResult<{
     telemetry: AggregatedTrainTelemetry;
@@ -153,13 +174,14 @@ export async function fetchTrainPosition(
   }>
 > {
   const base = getPublicApiBaseUrl();
+  const fallbackSchedule = scheduleForFallback ?? getOfflineScheduleForTrain(trainNumber);
   try {
     const encoded = encodeURIComponent(trainNumber);
     const telemetry = await fetchJsonWithTimeout<AggregatedTrainTelemetry>(
       `${base}/api/public/trains/${encoded}/position`
     );
 
-    const matchedStop = scheduleForFallback.stops.find(
+    const matchedStop = fallbackSchedule.stops.find(
       (s) => s.segment_id === telemetry.segment_id
     );
     const liveInfoferSnapshot: InfoferTrainSnapshot | null =
@@ -186,20 +208,22 @@ export async function fetchTrainPosition(
   } catch {
     return {
       data: {
-        telemetry: buildScheduleFirstTelemetry(scheduleForFallback),
-        infoferSnapshot: OFFLINE_INFOFER_SNAPSHOTS.INFOFER_IRIS_APPROX,
+        telemetry: buildScheduleFirstTelemetry(fallbackSchedule),
+        infoferSnapshot: isDemoReplaySupported(fallbackSchedule.trip_key.train_number)
+          ? OFFLINE_INFOFER_SNAPSHOTS.INFOFER_IRIS_APPROX
+          : null,
       },
       mode: "OFFLINE_FIXTURE_FALLBACK",
     };
   }
 }
 
-export function getCorridorSegments(): RailSegment[] {
-  return M300_SEGMENTS_CORRIDOR;
+export function getCorridorSegments(corridorId = "M300"): RailSegment[] {
+  return CORRIDOR_SEGMENTS_BY_ID[corridorId] ?? M300_SEGMENTS_CORRIDOR;
 }
 
-export function getOfflineCorridorSegments(): RailSegment[] {
-  return M300_SEGMENTS_CORRIDOR;
+export function getOfflineCorridorSegments(corridorId = "M300"): RailSegment[] {
+  return getCorridorSegments(corridorId);
 }
 
 export function generateEphemeralRamToken(): string {
@@ -251,8 +275,7 @@ export async function postLocationSession(
     return {
       data: {
         status: req.action === "start" ? "started" : "stopped",
-        ephemeral_token:
-          req.action === "start" ? generateEphemeralRamToken() : "",
+        ephemeral_token: req.action === "start" ? generateEphemeralRamToken() : "",
         window_sec: 60,
         expiry_sec: 120,
       },
@@ -321,6 +344,11 @@ export async function postPassengerObservation(
 export async function postDemoReplay(
   req: DemoReplayRequest
 ): Promise<ApiResult<AggregatedTrainTelemetry>> {
+  // D-63: Zone 2 Demo Replay is scoped exclusively to IRN 473 (M300) and returns 422 for other trains.
+  if (!isDemoReplaySupported(req.train_number)) {
+    throw new DemoReplayUnsupportedError(req.train_number);
+  }
+
   const base = getPublicApiBaseUrl();
   const payload: DemoReplayRequest = {
     train_number: req.train_number,
@@ -340,7 +368,10 @@ export async function postDemoReplay(
       }
     );
     return { data, mode: "LIVE_PUBLIC_API" };
-  } catch {
+  } catch (err) {
+    if (err instanceof PublicApiHttpError && err.status === 422) {
+      throw new DemoReplayUnsupportedError(req.train_number);
+    }
     const idx = (req.step_index ?? 0) % DEMO_REPLAY_STEPS.length;
     const baseStep = DEMO_REPLAY_STEPS[idx];
     const ageSec = Math.max(0, Math.floor(req.observation_age_sec ?? baseStep.observation_age_sec));

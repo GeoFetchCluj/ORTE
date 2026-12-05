@@ -1,4 +1,6 @@
 import {
+  CORRIDOR_ANCHORS_BY_ID,
+  DEMO_REPLAY_TRAIN,
   M300_STATION_ANCHORS,
   buildScheduleFirstTelemetry,
 } from "../data/fixtures";
@@ -15,14 +17,25 @@ import type {
 export const AGGREGATION_WINDOW_SEC = 60;
 export const STALENESS_EXPIRY_SEC = 120;
 
+export function isDemoReplaySupported(trainNumber: string): boolean {
+  const norm = trainNumber.toUpperCase().replace(/[^0-9A-Z]/g, "");
+  return norm === DEMO_REPLAY_TRAIN.replace(/\s+/g, "") || norm === "473";
+}
+
 export interface SourceBadgeMeta {
   label: string;
   consumerLabel: string;
   shortLabel: string;
   description: string;
-  tone: "slate" | "sky" | "teal" | "emerald" | "amber";
+  tone: "teal" | "emerald" | "violet";
 }
 
+/**
+ * Gate 4 Unified Color Coding:
+ * - OBSERVED (Schedule / Infofer): teal (#0F766E)
+ * - GPS_AGGREGATED (HIGH_CONCORDANT >= 3 phones): emerald (#15803D)
+ * - HYPOTHETICAL (Demo Replay): violet (#6D28D9)
+ */
 export const SOURCE_TYPE_META: Record<PositionSourceType, SourceBadgeMeta> = {
   SCHEDULE: {
     label: "Official CFR Schedule",
@@ -30,7 +43,7 @@ export const SOURCE_TYPE_META: Record<PositionSourceType, SourceBadgeMeta> = {
     shortLabel: "SCHEDULE",
     description:
       "Official data.gov.ro CFR Călători 2025–2026 XML timetable (OGL-ROU-1.0). Works at 0 GPS users.",
-    tone: "slate",
+    tone: "teal",
   },
   INFOFER_OPERATOR_GPS: {
     label: "Infofer Operator GPS",
@@ -46,7 +59,7 @@ export const SOURCE_TYPE_META: Record<PositionSourceType, SourceBadgeMeta> = {
     shortLabel: "INFOFER_IRIS_APPROX",
     description:
       "Server-side authorized Infofer station-passage approximation (not continuous train GPS).",
-    tone: "sky",
+    tone: "teal",
   },
   GPS_AGGREGATED: {
     label: "Crowdsourced GPS (In-Memory)",
@@ -62,21 +75,21 @@ export const SOURCE_TYPE_META: Record<PositionSourceType, SourceBadgeMeta> = {
     shortLabel: "DEMO_REPLAY",
     description:
       "Deterministic Brazi–Buftea replay sequence for Demo Day — NOT live train telemetry.",
-    tone: "amber",
+    tone: "violet",
   },
 };
 
 export interface ProvenanceBadgeMeta {
   label: string;
   explanation: string;
-  tone: "emerald" | "indigo" | "amber";
+  tone: "teal" | "indigo" | "violet";
 }
 
 export const PROVENANCE_META: Record<ProvenanceTag, ProvenanceBadgeMeta> = {
   OBSERVED: {
     label: "OBSERVED",
     explanation: "Direct official timetable, Infofer feed, or aggregated live GPS observation.",
-    tone: "emerald",
+    tone: "teal",
   },
   MODELED: {
     label: "MODELED",
@@ -86,7 +99,7 @@ export const PROVENANCE_META: Record<ProvenanceTag, ProvenanceBadgeMeta> = {
   HYPOTHETICAL: {
     label: "HYPOTHETICAL",
     explanation: "Synthetic Demo Replay or scenario simulation — not live operational data.",
-    tone: "amber",
+    tone: "violet",
   },
 };
 
@@ -141,7 +154,7 @@ export interface ResolvedTelemetryState {
 }
 
 /**
- * Returns true if a segment falls within the Brazi–Buftea thermal inspection hotspot
+ * Returns true if a segment falls within the M300 Brazi–Buftea thermal inspection hotspot
  * (`M300_SEG_116` Brazi through `M300_SEG_151` Buftea).
  */
 export function isBraziBufteaHotspot(segmentId: string | null | undefined): boolean {
@@ -150,6 +163,38 @@ export function isBraziBufteaHotspot(segmentId: string | null | undefined): bool
   if (!match) return false;
   const num = Number(match[1]);
   return num >= 116 && num <= 151;
+}
+
+export function cleanStationName(name: string): string {
+  return name.replace(/\s+Gr\.A$/i, "").replace(/\s+Hm\.$/i, "").trim();
+}
+
+export function getCorridorRouteSummary(schedule: TrainSchedule): {
+  corridorTitle: string;
+  originNote: string | null;
+} {
+  if (schedule.corridor_id === "M300") {
+    const cleanOrig = cleanStationName(schedule.origin);
+    return {
+      corridorTitle: "Brașov → București Nord",
+      originNote:
+        cleanOrig && !cleanOrig.toLowerCase().includes("bra")
+          ? `International service from ${cleanOrig} · ${schedule.trip_key.operator}`
+          : `${schedule.trip_key.operator} · Corridor M300`,
+    };
+  }
+  const cleanOrig = cleanStationName(schedule.origin);
+  const cleanDest = cleanStationName(schedule.destination);
+  if (schedule.corridor_id === "M500") {
+    return {
+      corridorTitle: `${cleanOrig} → ${cleanDest}`,
+      originNote: `M500 deep corridor via Ploiești Sud, Buzău & Focșani · ${schedule.trip_key.operator}`,
+    };
+  }
+  return {
+    corridorTitle: `${cleanOrig} → ${cleanDest}`,
+    originNote: `M800 corridor via Lehliu, Fetești & Medgidia · ${schedule.trip_key.operator}`,
+  };
 }
 
 /**
@@ -241,7 +286,7 @@ export interface ProjectedCorridorPoint {
 }
 
 /**
- * Projects a browser Geolocation fix onto the nearest M300 corridor segment in RAM.
+ * Projects a browser Geolocation fix onto the nearest segment of the active corridor in RAM.
  * Guarantees `0 <= progress_m <= floor(geom_dist_end_m - geom_dist_start_m)` so
  * Zone 2 Public API (`:8002`) segment-length validation always succeeds.
  * Raw lat/lon is NEVER stored, cached, or logged.
@@ -301,7 +346,8 @@ export function projectLatLonToSegment(
  */
 export function resolveTrainMarkerCoords(
   telemetry: AggregatedTrainTelemetry,
-  segments: RailSegment[]
+  segments: RailSegment[],
+  corridorId = "M300"
 ): {
   lon: number;
   lat: number;
@@ -344,9 +390,10 @@ export function resolveTrainMarkerCoords(
     };
   }
 
+  const anchors = CORRIDOR_ANCHORS_BY_ID[corridorId] ?? M300_STATION_ANCHORS;
   const anchor =
-    M300_STATION_ANCHORS.find((s) => s.segment_id === telemetry.segment_id) ??
-    M300_STATION_ANCHORS.find((s) => s.segment_id === "M300_SEG_116") ??
+    anchors.find((s) => s.segment_id === telemetry.segment_id) ??
+    anchors[0] ??
     M300_STATION_ANCHORS[0];
 
   return {
@@ -364,7 +411,8 @@ export function formatDayOffset(offset?: number | null): string {
 }
 
 /**
- * Generates a calm, jargon-free 3-second passenger status headline above the fold.
+ * Generates a calm, jargon-free 3-second passenger status headline above the fold
+ * for all 3 anchor trains (IRN 473 M300, IR 1581 M800, IR 1661 M500).
  */
 export function buildPassengerHeadline(
   resolved: ResolvedTelemetryState,
@@ -376,12 +424,12 @@ export function buildPassengerHeadline(
   subline: string;
 } {
   const { effective, effectiveAgeSec } = resolved;
-  const marker = resolveTrainMarkerCoords(effective, segments);
+  const marker = resolveTrainMarkerCoords(effective, segments, schedule.corridor_id);
 
   if (effective.source_type === "DEMO_REPLAY") {
     return {
       headline: `Demo Replay · ${marker.areaLabel}`,
-      subline: `Simulated Brazi–Buftea run · ${formatAgeSeconds(effectiveAgeSec)} ago · Not live telemetry`,
+      subline: `Hypothetical Brazi–Buftea playback · ${formatAgeSeconds(effectiveAgeSec)} ago · Not live telemetry`,
     };
   }
 
@@ -427,30 +475,30 @@ export function buildPassengerHeadline(
     };
   }
 
-  // Schedule-first (0 GPS users) — immediately useful!
-  const braziStop = schedule.stops.find((s) => s.segment_id === "M300_SEG_116");
-  const activeStop = schedule.stops.find((s) => s.segment_id === effective.segment_id);
+  // Schedule-first (0 GPS users) — tailored cleanly per corridor!
+  const destStop = schedule.stops[schedule.stops.length - 1];
+  const destName = cleanStationName(destStop?.station_name ?? schedule.destination);
+  const destTime = destStop?.arrival_local ?? "";
+  const destDay = formatDayOffset(destStop?.arrival_day_offset);
 
-  if (braziStop) {
+  const braziStop = schedule.stops.find((s) => s.segment_id === "M300_SEG_116");
+  if (schedule.corridor_id === "M300" && braziStop) {
     const braziTime = braziStop.departure_local ?? braziStop.arrival_local ?? "10:06";
     const braziDay = formatDayOffset(braziStop.departure_day_offset ?? braziStop.arrival_day_offset);
-    const destStop = schedule.stops[schedule.stops.length - 1];
-    const destTime = destStop?.arrival_local ?? "10:37";
-    const destDay = formatDayOffset(destStop?.arrival_day_offset);
-    const destName = (destStop?.station_name ?? "București Nord").replace(/\s+Gr\.A$/i, "");
     return {
       headline: `Scheduled pass · Brazi ${braziTime}${braziDay}`,
       subline: `Official CFR timetable · Arrives ${destName} ${destTime}${destDay}`,
     };
   }
 
-  if (activeStop) {
-    const t = activeStop.departure_local ?? activeStop.arrival_local ?? "";
-    const d = formatDayOffset(activeStop.departure_day_offset ?? activeStop.arrival_day_offset);
-    const verb = activeStop.stop_type === "PASS" ? "Scheduled pass" : "Scheduled stop";
+  const originStop = schedule.stops[0];
+  if (originStop) {
+    const depTime = originStop.departure_local ?? originStop.arrival_local ?? "";
+    const depDay = formatDayOffset(originStop.departure_day_offset ?? originStop.arrival_day_offset);
+    const origName = cleanStationName(originStop.station_name);
     return {
-      headline: `${verb} · ${activeStop.station_name} ${t}${d}`.trim(),
-      subline: "Official CFR Călători 2025–2026 timetable · Works at 0 GPS users",
+      headline: `Scheduled departure · ${origName} ${depTime}${depDay}`.trim(),
+      subline: `Official CFR timetable · Arrives ${destName} ${destTime}${destDay} · Works at 0 GPS`,
     };
   }
 

@@ -3,7 +3,10 @@ import {
   postLocationSession,
   postPassengerObservation,
 } from "../services/publicApi";
-import { projectLatLonToSegment } from "../services/telemetryLogic";
+import {
+  STALENESS_EXPIRY_SEC,
+  projectLatLonToSegment,
+} from "../services/telemetryLogic";
 import type {
   AggregatedTrainTelemetry,
   RailSegment,
@@ -23,6 +26,8 @@ export interface ForegroundGpsState {
   sampleIntervalSec: number;
   pingsSent: number;
   sessionElapsedSec: number;
+  secondsSinceLastActivity: number;
+  remainingExpirySec: number;
   lastProjectedSegmentId: string | null;
   lastProjectedProgressM: number | null;
   errorMessage: string | null;
@@ -53,8 +58,7 @@ interface UseForegroundGpsArgs {
  * Guarantees:
  * 1. NEVER invokes navigator.geolocation.watchPosition until explicit consent is granted.
  * 2. Foreground-only: pauses geolocation watcher automatically when tab becomes hidden.
- * 3. Strictly RAM-only server-issued ephemeral token: zero writes to localStorage,
- *    sessionStorage, cookies, or logs.
+ * 3. Strictly RAM-only server-issued ephemeral token: zero writes to persistent storage or logs.
  * 4. Throttles pings to 5-10 s (default 8 s) for mobile battery conservation.
  * 5. One-tap stopSharing() clears watchPosition, calls Zone 2 withdrawal, and wipes RAM state.
  */
@@ -70,6 +74,8 @@ export function useForegroundGps({
     sampleIntervalSec: 8,
     pingsSent: 0,
     sessionElapsedSec: 0,
+    secondsSinceLastActivity: 0,
+    remainingExpirySec: STALENESS_EXPIRY_SEC,
     lastProjectedSegmentId: null,
     lastProjectedProgressM: null,
     errorMessage: null,
@@ -79,6 +85,7 @@ export function useForegroundGps({
 
   // Strictly RAM-only refs — never persisted or logged
   const ephemeralTokenRef = useRef<string | null>(null);
+  const activeTrainRef = useRef<string>(schedule.trip_key.train_number);
   const watchIdRef = useRef<number | null>(null);
   const lastPingMsRef = useRef<number>(0);
   const sampleIntervalSecRef = useRef<number>(8);
@@ -116,7 +123,7 @@ export function useForegroundGps({
         const token = ephemeralTokenRef.current;
         if (!token || !isSharingRef.current) return;
 
-        // Project immediately in RAM onto real M300 segment; discard raw lat/lon
+        // Project immediately in RAM onto active corridor segment; discard raw lat/lon
         const projected = projectLatLonToSegment(
           position.coords.latitude,
           position.coords.longitude,
@@ -141,6 +148,7 @@ export function useForegroundGps({
               ...prev,
               status: "error",
               consentGranted: false,
+              remainingExpirySec: 0,
               errorMessage:
                 res.data.rejectedReason ??
                 "Sharing session expired after 120 s idle. Reverted to Official Schedule.",
@@ -160,6 +168,8 @@ export function useForegroundGps({
           ...prev,
           status: "active",
           pingsSent: prev.pingsSent + 1,
+          secondsSinceLastActivity: 0,
+          remainingExpirySec: STALENESS_EXPIRY_SEC,
           lastProjectedSegmentId: projected.segment_id,
           lastProjectedProgressM: projected.progress_m,
           errorMessage: null,
@@ -226,6 +236,7 @@ export function useForegroundGps({
         });
 
         ephemeralTokenRef.current = sessionRes.data.ephemeral_token;
+        activeTrainRef.current = schedule.trip_key.train_number;
         isSharingRef.current = true;
 
         setState({
@@ -234,6 +245,8 @@ export function useForegroundGps({
           sampleIntervalSec: clampedInterval,
           pingsSent: 0,
           sessionElapsedSec: 0,
+          secondsSinceLastActivity: 0,
+          remainingExpirySec: STALENESS_EXPIRY_SEC,
           lastProjectedSegmentId: null,
           lastProjectedProgressM: null,
           errorMessage: null,
@@ -256,37 +269,45 @@ export function useForegroundGps({
     [attachGeoWatch, schedule.trip_key.train_number]
   );
 
-  const stopSharing = useCallback(async () => {
-    const token = ephemeralTokenRef.current;
-    isSharingRef.current = false;
-    ephemeralTokenRef.current = null;
-    clearGeoWatch();
+  const stopSharing = useCallback(
+    async (revertView = true) => {
+      const token = ephemeralTokenRef.current;
+      const sessionTrain = activeTrainRef.current || schedule.trip_key.train_number;
+      isSharingRef.current = false;
+      ephemeralTokenRef.current = null;
+      clearGeoWatch();
 
-    if (token) {
-      try {
-        await postLocationSession({
-          action: "stop",
-          train_number: schedule.trip_key.train_number,
-          ephemeral_token: token,
-          consent_granted: false,
-        });
-      } catch {
-        // Local RAM token is already cleared; proceed to revert view
+      if (token) {
+        try {
+          await postLocationSession({
+            action: "stop",
+            train_number: sessionTrain,
+            ephemeral_token: token,
+            consent_granted: false,
+          });
+        } catch {
+          // Local RAM token is already cleared; proceed cleanly
+        }
       }
-    }
 
-    setState((prev) => ({
-      ...prev,
-      status: "idle",
-      consentGranted: false,
-      sessionElapsedSec: 0,
-      lastProjectedSegmentId: null,
-      lastProjectedProgressM: null,
-      errorMessage: null,
-    }));
+      setState((prev) => ({
+        ...prev,
+        status: "idle",
+        consentGranted: false,
+        sessionElapsedSec: 0,
+        secondsSinceLastActivity: 0,
+        remainingExpirySec: STALENESS_EXPIRY_SEC,
+        lastProjectedSegmentId: null,
+        lastProjectedProgressM: null,
+        errorMessage: null,
+      }));
 
-    onStopRevert();
-  }, [clearGeoWatch, onStopRevert, schedule.trip_key.train_number]);
+      if (revertView) {
+        onStopRevert();
+      }
+    },
+    [clearGeoWatch, onStopRevert, schedule.trip_key.train_number]
+  );
 
   // Foreground-only enforcement: auto-pause watchPosition when browser tab is hidden
   useEffect(() => {
@@ -307,14 +328,19 @@ export function useForegroundGps({
     };
   }, [attachGeoWatch, clearGeoWatch]);
 
-  // Session elapsed timer while active
+  // Session elapsed timer & 120 s auto-expiry countdown while active or paused
   useEffect(() => {
-    if (state.status !== "active") return;
+    if (state.status !== "active" && state.status !== "paused_background") return;
     const timer = window.setInterval(() => {
-      setState((prev) => ({
-        ...prev,
-        sessionElapsedSec: prev.sessionElapsedSec + 1,
-      }));
+      setState((prev) => {
+        const nextIdle = prev.secondsSinceLastActivity + 1;
+        return {
+          ...prev,
+          sessionElapsedSec: prev.sessionElapsedSec + 1,
+          secondsSinceLastActivity: nextIdle,
+          remainingExpirySec: Math.max(0, STALENESS_EXPIRY_SEC - nextIdle),
+        };
+      });
     }, 1000);
     return () => window.clearInterval(timer);
   }, [state.status]);
