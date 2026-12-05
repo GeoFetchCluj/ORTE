@@ -120,7 +120,7 @@ This file is derived from the shipped code (`src/styles.css` and the components)
 - **Story preset.** A pill with a round `kbd` number; the active story is ink-filled.
 - **National Macro Track card.** "Near <hub>" title; the 1 km reading with OBSERVED and a CLEAR/GRAY % chip; the delta vs the national rail median; the Guardrail 1 note as a gray callout; one full-width action (primary "Inspect at 100 m" on M300, otherwise secondary "Jump to Deep Corridor"); a 2×2 context grid.
 - **Heat triage rows.** Rank, colour swatch, hub and ID, then °C with the median delta, right-aligned.
-- **Corridor callout** (macro map). A white card with a teal border; it turns dashed when the corridor's segments are pending. It hides at zoom ≥ 8.5.
+- **Corridor callout** (macro map). A compact pill (`M800 223`) with a 1.5 px teal border and a pointer toward its anchor, placed on the corridor's own section (west, east or below). Active is filled teal; pending is dashed. It never sets `position`, which MapLibre owns. Hidden at zoom ≥ 8.5.
 
 ## Motion
 
