@@ -36,11 +36,13 @@ import numpy as np
 import pyarrow.parquet as pq
 import pyproj
 from rasterio.crs import CRS
+from rasterio.features import geometry_mask
 from rasterio.transform import from_bounds
 from rasterio.warp import Resampling, reproject
 from scipy.spatial import cKDTree
-from shapely.geometry import LineString, MultiLineString, box
+from shapely.geometry import LineString, MultiLineString, box, mapping, shape
 from shapely.ops import linemerge, substring
+from shapely.ops import transform as shapely_transform
 
 from contracts.schemas import Sentinel3BackdropMeta
 
@@ -152,6 +154,7 @@ def render_s3_backdrop_png_and_meta(
     backdrop_parquet_path: Path = Path("data/processed/s3_romania_backdrop.parquet"),
     output_png_path: Path = Path("data/processed/s3_romania_backdrop.png"),
     output_meta_path: Path = Path("data/processed/s3_romania_backdrop_meta.json"),
+    border_geojson_path: Path = Path("data/processed/romania_border.geojson"),
     *,
     png_width: int = 960,
 ) -> Sentinel3BackdropMeta:
@@ -253,6 +256,25 @@ def render_s3_backdrop_png_and_meta(
         dst_nodata=np.nan,
         resampling=Resampling.nearest,
     )
+
+    # Clip strictly to Romania's official national silhouette (CC-BY-3.0 geoBoundaries ROU ADM0)
+    # so neighboring countries stay completely transparent (alpha=0) while clouds inside Romania
+    # also stay strictly transparent.
+    if border_geojson_path.exists():
+        border_gj = json.loads(border_geojson_path.read_text(encoding="utf-8"))
+        merc_geoms = [
+            mapping(shapely_transform(to_merc.transform, shape(f["geometry"])))
+            for f in border_gj.get("features", [])
+        ]
+        if merc_geoms:
+            outside_ro = geometry_mask(
+                merc_geoms,
+                out_shape=(png_height, png_width),
+                transform=dst_transform,
+                invert=False,
+                all_touched=True,
+            )
+            dst_grid[outside_ro] = np.nan
 
     rgba = _colorize_lst_to_rgba(dst_grid)
     png_bytes = encode_rgba_png(rgba)
