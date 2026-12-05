@@ -12,6 +12,16 @@ import {
   toLngLatBounds,
   type ScaleMode,
 } from "../lib/multiscale";
+import {
+  BACKDROP_UNDER_RAILS_OPACITY,
+  NATIONAL_INSUFFICIENT_FILTER,
+  NATIONAL_VALID_FILTER,
+  nationalColorExpression,
+  nationalOpacityExpression,
+  nationalTooltipHtml,
+  nationalWidthExpression,
+  type NationalRailProps,
+} from "../lib/national";
 import { normalizeStation } from "../lib/schedule";
 import {
   INSUFFICIENT_GRAY,
@@ -53,8 +63,12 @@ interface ThermalMapProps {
   /** Extra emphasis (story 2 GRAY segments, hazard filter matches). */
   focusIds: string[];
   basemap: boolean;
-  /** National OSM rail network (macro view). */
+  /** National OSM rail network: D-56 heat-tagged ~4 km macro segments. */
   nationalNetwork: GeoJSON.FeatureCollection | null;
+  /** National rail median LST (°C) for the hover delta. */
+  nationalMedianC: number | null;
+  selectedMacroId: string | null;
+  onSelectNational: (macroId: string) => void;
   backdrop: BackdropLayer | null;
   showBackdrop: boolean;
   corridors: (CorridorCatalogEntry & { loadedSegments: number })[];
@@ -89,6 +103,21 @@ const W = (a: number, b: number): maplibregl.ExpressionSpecification => [
   a,
   14,
   b,
+];
+
+/**
+ * 100 m corridor segments appear just before the 8.5 switch and own the micro view; in the
+ * national view the heat-coloured 1 km rails are the only lines (no two ramps at once).
+ */
+const SEG_MIN_ZOOM = MACRO_ZOOM_MAX - 0.8;
+const segFade = (max: number): maplibregl.ExpressionSpecification => [
+  "interpolate",
+  ["linear"],
+  ["zoom"],
+  SEG_MIN_ZOOM,
+  0,
+  MACRO_ZOOM_MAX,
+  max,
 ];
 
 function segmentCoords(s: RailSegment): [number, number][] {
@@ -143,6 +172,9 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     focusIds,
     basemap,
     nationalNetwork,
+    nationalMedianC,
+    selectedMacroId,
+    onSelectNational,
     backdrop,
     showBackdrop,
     corridors,
@@ -164,6 +196,10 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
   onSelectRef.current = onSelectSegment;
   const onScaleRef = useRef(onScaleMode);
   onScaleRef.current = onScaleMode;
+  const onNationalRef = useRef(onSelectNational);
+  onNationalRef.current = onSelectNational;
+  const medianRef = useRef(nationalMedianC);
+  medianRef.current = nationalMedianC;
   const onCorridorRef = useRef(onSelectCorridor);
   onCorridorRef.current = onSelectCorridor;
   const corridorMarkersRef = useRef<maplibregl.Marker[]>([]);
@@ -260,22 +296,60 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
             layout: { visibility: "none" },
             paint: { "raster-opacity": 0.6, "raster-saturation": -0.85 },
           },
-          // National OSM rail network: the macro view's skeleton, receding as you zoom in.
+          // D-56 national rails: dark casing + 1 km S3 heat colour; GRAY dashed under cloud.
           {
-            id: "national-rail",
+            id: "national-casing",
             type: "line",
             source: "national",
             layout: { "line-cap": "round", "line-join": "round" },
             paint: {
               "line-color": "#1E293B",
-              "line-width": ["interpolate", ["linear"], ["zoom"], 5, ["case", ["==", ["get", "usage"], "main"], 1.1, 0.6], 9, ["case", ["==", ["get", "usage"], "main"], 1.8, 1]],
-              "line-opacity": ["interpolate", ["linear"], ["zoom"], 5, 0.7, MACRO_ZOOM_MAX, 0.45, 11, 0.2],
+              "line-width": nationalWidthExpression(1.6) as maplibregl.ExpressionSpecification,
+              "line-opacity": nationalOpacityExpression(0.55) as maplibregl.ExpressionSpecification,
+            },
+          },
+          {
+            id: "national-selected-halo",
+            type: "line",
+            source: "national",
+            filter: ["==", ["get", "macro_id"], ""],
+            layout: { "line-cap": "round", "line-join": "round" },
+            paint: {
+              "line-color": "#0F172A",
+              "line-width": nationalWidthExpression(7) as maplibregl.ExpressionSpecification,
+              "line-opacity": 0.9,
+            },
+          },
+          {
+            id: "national-rail",
+            type: "line",
+            source: "national",
+            filter: NATIONAL_VALID_FILTER as unknown as maplibregl.FilterSpecification,
+            layout: { "line-cap": "round", "line-join": "round" },
+            paint: {
+              "line-color": nationalColorExpression() as maplibregl.ExpressionSpecification,
+              "line-width": nationalWidthExpression() as maplibregl.ExpressionSpecification,
+              "line-opacity": nationalOpacityExpression() as maplibregl.ExpressionSpecification,
+            },
+          },
+          {
+            id: "national-insufficient",
+            type: "line",
+            source: "national",
+            filter: NATIONAL_INSUFFICIENT_FILTER as unknown as maplibregl.FilterSpecification,
+            layout: { "line-join": "round" },
+            paint: {
+              "line-color": INSUFFICIENT_GRAY,
+              "line-width": nationalWidthExpression() as maplibregl.ExpressionSpecification,
+              "line-dasharray": [1.4, 1],
+              "line-opacity": nationalOpacityExpression() as maplibregl.ExpressionSpecification,
             },
           },
           {
             id: "seg-anchor-band",
             type: "line",
             source: "segments",
+            minzoom: SEG_MIN_ZOOM,
             filter: ["==", ["get", "anchor"], true],
             layout: { "line-cap": "round", "line-join": "round" },
             paint: { "line-color": "#0F766E", "line-width": W(14, 28), "line-opacity": 0.1, "line-blur": 2 },
@@ -284,13 +358,15 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
             id: "seg-casing",
             type: "line",
             source: "segments",
+            minzoom: SEG_MIN_ZOOM,
             layout: { "line-cap": "round", "line-join": "round" },
-            paint: { "line-color": "#334155", "line-width": W(4.5, 11), "line-opacity": 0.5 },
+            paint: { "line-color": "#334155", "line-width": W(4.5, 11), "line-opacity": segFade(0.5) },
           },
           {
             id: "seg-focus-halo",
             type: "line",
             source: "segments",
+            minzoom: SEG_MIN_ZOOM,
             filter: ["in", ["get", "segment_id"], ["literal", []]],
             layout: { "line-cap": "round", "line-join": "round" },
             paint: { "line-color": "#0284C7", "line-width": W(10, 22), "line-opacity": 0.35 },
@@ -299,6 +375,7 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
             id: "seg-shared-halo",
             type: "line",
             source: "segments",
+            minzoom: SEG_MIN_ZOOM,
             filter: ["in", ["get", "segment_id"], ["literal", []]],
             layout: { "line-cap": "round", "line-join": "round" },
             paint: { "line-color": "#7C3AED", "line-width": W(10, 22), "line-opacity": 0.5 },
@@ -307,6 +384,7 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
             id: "seg-selected-halo",
             type: "line",
             source: "segments",
+            minzoom: SEG_MIN_ZOOM,
             filter: ["==", ["get", "segment_id"], ""],
             layout: { "line-cap": "round", "line-join": "round" },
             paint: { "line-color": "#0F172A", "line-width": W(11, 24) },
@@ -315,23 +393,26 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
             id: "seg-valid",
             type: "line",
             source: "segments",
+            minzoom: SEG_MIN_ZOOM,
             filter: ["==", ["get", "status"], "VALID"],
             layout: { "line-cap": "round", "line-join": "round" },
-            paint: { "line-color": ["get", "color"], "line-width": W(3.2, 8) },
+            paint: { "line-color": ["get", "color"], "line-width": W(3.2, 8), "line-opacity": segFade(1) },
           },
           // GRAY Insufficient Data: its own dashed layer (shape + color, never color alone).
           {
             id: "seg-insufficient",
             type: "line",
             source: "segments",
+            minzoom: SEG_MIN_ZOOM,
             filter: ["==", ["get", "status"], "INSUFFICIENT"],
             layout: { "line-join": "round" },
-            paint: { "line-color": INSUFFICIENT_GRAY, "line-width": W(3.2, 8), "line-dasharray": [1.2, 0.9] },
+            paint: { "line-color": INSUFFICIENT_GRAY, "line-width": W(3.2, 8), "line-dasharray": [1.2, 0.9], "line-opacity": segFade(1) },
           },
           {
             id: "seg-no-obs",
             type: "line",
             source: "segments",
+            minzoom: SEG_MIN_ZOOM,
             filter: ["==", ["get", "status"], "NO_OBSERVATION"],
             layout: { "line-join": "round" },
             paint: { "line-color": NO_OBSERVATION_COLOR, "line-width": W(2, 6), "line-dasharray": [0.4, 1.2] },
@@ -340,6 +421,8 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
             id: "stations",
             type: "circle",
             source: "stations",
+            // Station dots belong to the 100 m corridor view only.
+            minzoom: MACRO_ZOOM_MAX,
             paint: {
               "circle-radius": ["interpolate", ["linear"], ["zoom"], 7, ["case", ["get", "stopping"], 2, 1], 9, ["case", ["get", "stopping"], 4.5, 3]],
               "circle-color": ["case", ["get", "stopping"], "#0F172A", "#FFFFFF"],
@@ -383,23 +466,42 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
       maxWidth: "280px",
     });
     const hitLayers = ["seg-valid", "seg-insufficient", "seg-no-obs"];
-    const box = (p: maplibregl.Point): [maplibregl.PointLike, maplibregl.PointLike] => [
-      [p.x - 7, p.y - 7],
-      [p.x + 7, p.y + 7],
+    const nationalLayers = ["national-rail", "national-insufficient"];
+    const box = (p: maplibregl.Point, r = 7): [maplibregl.PointLike, maplibregl.PointLike] => [
+      [p.x - r, p.y - r],
+      [p.x + r, p.y + r],
     ];
+    /** Macro view: national rails first. Micro view: 100 m segments first, national as fallback. */
+    const pick = (p: maplibregl.Point) => {
+      if (!map.getLayer("seg-valid")) return null;
+      const segHit = () => {
+        const f = map.queryRenderedFeatures(box(p), { layers: hitLayers })[0];
+        return f ? { kind: "segment" as const, id: String(f.properties?.segment_id) } : null;
+      };
+      const natHit = () => {
+        const f = map.queryRenderedFeatures(box(p, 6), { layers: nationalLayers })[0];
+        return f?.properties?.macro_id
+          ? { kind: "national" as const, id: String(f.properties.macro_id), props: f.properties as NationalRailProps }
+          : null;
+      };
+      return scaleMode(map.getZoom()) === "MACRO" ? (natHit() ?? segHit()) : (segHit() ?? natHit());
+    };
     map.on("mousemove", (e) => {
-      if (!map.getLayer("seg-valid")) return;
-      const hit = map.queryRenderedFeatures(box(e.point), { layers: hitLayers })[0];
+      const hit = pick(e.point);
       map.getCanvas().style.cursor = hit ? "pointer" : "";
-      const html = hit ? tipsRef.current.get(String(hit.properties?.segment_id)) : undefined;
+      const html = !hit
+        ? undefined
+        : hit.kind === "segment"
+          ? tipsRef.current.get(hit.id)
+          : nationalTooltipHtml(hit.props, medianRef.current);
       if (html) tip.setLngLat(e.lngLat).setHTML(html).addTo(map);
       else tip.remove();
     });
     map.on("mouseout", () => tip.remove());
     map.on("click", (e) => {
-      if (!map.getLayer("seg-valid")) return;
-      const hit = map.queryRenderedFeatures(box(e.point), { layers: hitLayers })[0];
-      onSelectRef.current(hit ? String(hit.properties?.segment_id) : null);
+      const hit = pick(e.point);
+      if (hit?.kind === "national") onNationalRef.current(hit.id);
+      else onSelectRef.current(hit ? hit.id : null);
     });
 
     const ro = new ResizeObserver(() => map.resize());
@@ -411,6 +513,8 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
       tip.remove();
       map.remove();
       mapRef.current = null;
+      // React 18 StrictMode mounts twice: the next map must wait for its own style.
+      setReady(false);
     };
   }, []);
 
@@ -471,8 +575,10 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     };
     sync();
     map.on("zoom", sync);
+    map.on("moveend", sync);
     return () => {
       map.off("zoom", sync);
+      map.off("moveend", sync);
     };
   }, [ready, stationFeatures]);
 
@@ -483,7 +589,8 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     map.setFilter("seg-selected-halo", ["==", ["get", "segment_id"], selectedSegmentId ?? ""]);
     map.setFilter("seg-shared-halo", ["in", ["get", "segment_id"], ["literal", sharedNeighborIds]]);
     map.setFilter("seg-focus-halo", ["in", ["get", "segment_id"], ["literal", focusIds]]);
-  }, [ready, selectedSegmentId, sharedNeighborIds, focusIds]);
+    map.setFilter("national-selected-halo", ["==", ["get", "macro_id"], selectedMacroId ?? ""]);
+  }, [ready, selectedSegmentId, sharedNeighborIds, focusIds, selectedMacroId]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -512,12 +619,12 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
           type: "raster",
           source: "s3",
           paint: {
-            "raster-opacity": backdropOpacityExpression() as maplibregl.ExpressionSpecification,
+            "raster-opacity": backdropOpacityExpression(BACKDROP_UNDER_RAILS_OPACITY) as maplibregl.ExpressionSpecification,
             "raster-resampling": "nearest",
             "raster-fade-duration": 0,
           },
         },
-        "national-rail",
+        "national-casing",
       );
     }
     map.setLayoutProperty("s3-backdrop", "visibility", showBackdrop ? "visible" : "none");
@@ -574,5 +681,5 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     }
   }, [ready, fitReady, segments, anchorSegmentIds, startNational]);
 
-  return <div ref={containerRef} className="map" role="region" aria-label="Romania rail thermal map: national 1 km overview and 100 m corridor view" />;
+  return <div ref={containerRef} className="map" role="region" aria-label="Romania rail thermal map: every railway coloured by 1 km Sentinel-3 surface temperature, and 100 m corridor view" />;
 });
