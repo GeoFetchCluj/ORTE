@@ -1,4 +1,4 @@
-"""Real-time corridor conditions for `GET /api/internal/live-conditions` (D-61, D-63).
+"""Real-time corridor conditions for `GET /api/internal/live-conditions` (D-61, D-64).
 
 Station Owner: P3 (P3_Radu)
 

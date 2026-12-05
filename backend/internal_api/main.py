@@ -27,7 +27,7 @@ Implemented:
   `/backdrop/s3.png` and `/national-network` (`multiscale.py`; 503 until P2's artifacts).
 - `GET /api/internal/live-conditions` (viewer+): live Open-Meteo weather + MODELED UIC 60
   rail stress + EMSC earthquakes, 300 s cache, OFFLINE (never 5xx) without network
-  (`live_conditions.py`, D-61 / D-63).
+  (`live_conditions.py`, D-61 / D-64).
 - `GET /api/internal/thermal-sharpening` (viewer+): MODELED S3 1 km -> 100 m ML benchmark
   (`thermal_sharpening.py`, D-52); 503 until P2's artifacts exist and pass validation.
 """
