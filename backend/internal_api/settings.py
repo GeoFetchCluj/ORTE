@@ -39,6 +39,14 @@ class InternalApiSettings(BaseSettings):
             "every `POST /api/internal/telemetry/aggregate` is rejected with 401 (fail closed)."
         ),
     )
+    live_conditions_disable_network: bool = Field(
+        default=False,
+        description=(
+            "LIVE_CONDITIONS_DISABLE_NETWORK. When true, `GET /api/internal/live-conditions` "
+            "never calls Open-Meteo / EMSC and answers OFFLINE (deterministic tests, airplane "
+            "mode rehearsals)."
+        ),
+    )
     offline_demo_mode: bool = Field(
         default=True,
         description=(

@@ -25,6 +25,9 @@ Implemented:
 - D-46 multi-scale: `?corridor_id=M300|M800|M500|ALL` (default `M300`) on segment,
   heatmap and ground-motion routes; `GET /api/internal/corridors`, `/backdrop/s3`,
   `/backdrop/s3.png` and `/national-network` (`multiscale.py`; 503 until P2's artifacts).
+- `GET /api/internal/live-conditions` (viewer+): live Open-Meteo weather + MODELED UIC 60
+  rail stress + EMSC earthquakes, 300 s cache, OFFLINE (never 5xx) without network
+  (`live_conditions.py`, D-61 / D-63).
 - `GET /api/internal/thermal-sharpening` (viewer+): MODELED S3 1 km -> 100 m ML benchmark
   (`thermal_sharpening.py`, D-52); 503 until P2's artifacts exist and pass validation.
 """
@@ -46,6 +49,7 @@ from backend.internal_api.auth import (
     Principal,
     require_role,
 )
+from backend.internal_api.live_conditions import live_conditions_service
 from backend.internal_api.multiscale import (
     ArtifactPendingError,
     backdrop_png_path,
@@ -59,6 +63,7 @@ from backend.internal_api.scoreboard import (
     JuryScoreboardResponse,
     build_scoreboard,
 )
+from backend.internal_api.settings import InternalApiSettings, get_settings
 from backend.internal_api.store import (
     CorridorFilter,
     TrainNotFoundError,
@@ -89,6 +94,7 @@ from contracts.schemas import (
     DesSimulationResult,
     HazardObservation,
     InternalTrainDetail,
+    LiveConditionsResponse,
     RailSegment,
     SegmentThermalObservation,
     Sentinel3BackdropMeta,
@@ -526,3 +532,35 @@ def get_thermal_sharpening(
             detail=exc.reason,
             headers={"Retry-After": "3600", "X-ORTE-Artifact-Status": exc.status},
         ) from exc
+
+
+@app.get(
+    "/api/internal/live-conditions",
+    response_model=LiveConditionsResponse,
+    tags=["live"],
+    summary="Live corridor weather (OBSERVED) + UIC 60 rail stress (MODELED) + EMSC quakes",
+)
+async def get_live_conditions(
+    request: Request,
+    principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
+    settings: InternalApiSettings = Depends(get_settings),
+) -> LiveConditionsResponse:
+    """Always 200: LIVE, PARTIAL or OFFLINE (airplane mode), never 5xx. Cached 300 s."""
+    result = await live_conditions_service.build(
+        network_disabled=settings.live_conditions_disable_network
+    )
+    audit_event(
+        "live_conditions.read",
+        outcome="ALLOW",
+        request=request,
+        status_code=200,
+        subject=principal.subject,
+        role=principal.role,
+        auth_method=principal.auth_method,
+        live_status=result.live_status,
+        weather_status=result.weather_status,
+        seismic_status=result.seismic_status,
+        weather_stations=len(result.weather_stations),
+        seismic_events=len(result.seismic_events),
+    )
+    return result
