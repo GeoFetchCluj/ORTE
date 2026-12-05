@@ -40,6 +40,7 @@ import type {
   TrainScheduleStop,
 } from "../types/contracts";
 import { compactIds } from "../lib/thermal";
+import type { ViewSummary } from "../lib/corridorView";
 import type { NationalNetworkMeta, NationalRailProps } from "../lib/national";
 import { IconArrowRight, IconClose } from "./icons";
 import { NationalTrackCard, RailHeatTriage } from "./NationalTrack";
@@ -76,7 +77,14 @@ interface InspectTabProps {
   onPickNational: (macroId: string) => void;
   onClearNational: () => void;
   onDeepInspect: (macroId: string) => void;
+  /** D-58: the corridor whose 100 m view is active (M300, M800 or M500). */
+  activeCorridor: CorridorRow | null;
+  viewSummary: ViewSummary;
+  unionView: boolean;
 }
+
+/** Neural sharpening (D-52) exists for M300 only. */
+const SHARPENING_CORRIDOR = "M300";
 
 /** Linear 0–60 °C scale for the rail-temperature comparison bar. */
 const AXIS_MAX = 60;
@@ -94,7 +102,10 @@ export function InspectTab(p: InspectTabProps) {
   const status = thermalStatus(obs);
   const conf = thermalConfidence(obs);
   const linked = p.linkedStops[0];
-  const trainDate = schedule?.trip_key.service_date ?? null;
+  // IRN 473 is M300's anchor train; other corridors' trains live in the Trains tab.
+  const onM300 = segment.corridor_id === SHARPENING_CORRIDOR;
+  const corridor = p.corridors.find((c) => c.corridor_id === segment.corridor_id) ?? null;
+  const trainDate = onM300 ? (schedule?.trip_key.service_date ?? null) : null;
   const anomaly = obs?.lst_anomaly_c ?? null;
   const hot = status === "VALID" && anomaly !== null && anomaly >= THERMAL_ANOMALY_ACTIVE_C;
 
@@ -136,7 +147,7 @@ export function InspectTab(p: InspectTabProps) {
                 <ConfidencePill conf={conf} pct={obs.valid_coverage_pct} />
               </div>
             </div>
-            <p className="lead-label">Ground surface around the track · Landsat 9, {p.scene ? shortDate(p.scene.acq_time_utc) : "—"}</p>
+            <p className="lead-label">Ground surface around the track · Landsat 9, {shortDate(obs.acq_time_utc)}</p>
             <div className="takeaway">
               {status !== "VALID" ? (
                 <>
@@ -172,7 +183,20 @@ export function InspectTab(p: InspectTabProps) {
             </Callout>
           )}
 
-          <Sharpening segmentId={segment.segment_id} sceneId={p.scene?.scene_id ?? null} load={p.sharpening} onFocusSegment={p.onFocusSegment} />
+          {onM300 ? (
+            <Sharpening segmentId={segment.segment_id} sceneId={obs.scene_id} load={p.sharpening} onFocusSegment={p.onFocusSegment} />
+          ) : (
+            <section className="card card-mod" aria-label="AI thermal sharpening">
+              <header className="card-head">
+                <h3>Neural sharpening: trained on M300 only</h3>
+                <Prov tag="MODELED" />
+              </header>
+              <p className="muted small">
+                The 1 km → 100 m model (D-52) was trained and checked on the M300 corridor. It is not applied to{" "}
+                {segment.corridor_id}, so this segment shows only its observed Landsat 9 value.
+              </p>
+            </section>
+          )}
 
           <RailModel obs={obs} tNeutral={p.tNeutral} onTNeutral={p.onTNeutral} />
         </>
@@ -184,15 +208,19 @@ export function InspectTab(p: InspectTabProps) {
           <span className="ctx-k">Train circulation date</span>
           <span className="ctx-v num">{trainDate ?? "—"}</span>
           <span className="ctx-s">
-            {linked && trainDate && linked.arrival_local
-              ? `IRN 473 at ${linked.station_name}: ${addDays(trainDate, stopDayOffset(linked))} ${linked.arrival_local}`
-              : "IRN 473 origin date"}
+            {!onM300
+              ? `${corridor?.anchor_train ?? "Anchor train"}: see the Trains tab`
+              : linked && trainDate && linked.arrival_local
+                ? `IRN 473 at ${linked.station_name}: ${addDays(trainDate, stopDayOffset(linked))} ${linked.arrival_local}`
+                : "IRN 473 origin date"}
           </span>
         </div>
         <div className="ctx">
           <span className="ctx-k">Archived scene date</span>
-          <span className="ctx-v num">{p.scene ? formatUtc(p.scene.acq_time_utc) : "—"}</span>
-          <span className="ctx-s">Landsat 9 {p.scene?.pass_type === "NIGHT" ? "night" : "day"} pass</span>
+          <span className="ctx-v num">{obs ? formatUtc(obs.acq_time_utc) : "—"}</span>
+          <span className="ctx-s">
+            Landsat 9 {obs?.pass_type === "NIGHT" ? "night" : "day"} pass{obs ? ` · ${obs.scene_id.slice(10, 16)}` : ""}
+          </span>
         </div>
         <div className="ctx">
           <span className="ctx-k">OSM geometric distance</span>
@@ -683,13 +711,26 @@ function NationalOverview(p: InspectTabProps) {
 
 function CorridorOverview(p: InspectTabProps) {
   const o = p.overview;
+  const c = p.activeCorridor;
+  const id = c?.corridor_id ?? "M300";
+  const isM300 = id === SHARPENING_CORRIDOR;
+  const v = p.viewSummary;
+  const name = c ? c.name.replace(/^Corridor \w+ \(|\)$/g, "") : "Brașov → București Nord";
   return (
     <div className="tab-body">
       <header className="hero">
         <div className="hero-text">
-          <h2 className="hero-title">Corridor M300 · Brașov → București Nord</h2>
+          <h2 className="hero-title">
+            Corridor {id} · {name}
+          </h2>
           <div className="hero-sub">
-            Landsat 9, {p.scene ? shortDate(p.scene.acq_time_utc) : "—"} · {o.sceneTotal} segments of 1 km
+            Landsat 9{" "}
+            {p.unionView
+              ? `${v.sameDay ? "same-pass mosaic" : "clearest per segment"}, ${v.dates.map(shortDate).join(" + ")}`
+              : p.scene
+                ? shortDate(p.scene.acq_time_utc)
+                : "—"}{" "}
+            · {o.sceneTotal} segments of 1 km
           </div>
         </div>
         <Prov tag="OBSERVED" />
@@ -702,32 +743,50 @@ function CorridorOverview(p: InspectTabProps) {
           </span>
           <p className="lead-label">segments clear enough to read (≥ 50 % clear sky)</p>
         </div>
-        <div>
-          <span className={`big num ${o.anchorGray ? "is-gray" : ""}`}>
-            {o.anchorValid}
-            <small>/{o.anchorTotal}</small>
-          </span>
-          <p className="lead-label">on Brazi–Buftea{o.anchorGray ? `, ${o.anchorGray} GRAY` : ""}</p>
-        </div>
+        {isM300 ? (
+          <div>
+            <span className={`big num ${o.anchorGray ? "is-gray" : ""}`}>
+              {o.anchorValid}
+              <small>/{o.anchorTotal}</small>
+            </span>
+            <p className="lead-label">on Brazi–Buftea{o.anchorGray ? `, ${o.anchorGray} GRAY` : ""}</p>
+          </div>
+        ) : (
+          <div>
+            <span className="big num">{v.sceneIds.length}</span>
+            <p className="lead-label">Landsat 9 scene{v.sceneIds.length === 1 ? "" : "s"} in this view · anchor {c?.anchor_train ?? "—"}</p>
+          </div>
+        )}
       </div>
       <p className="takeaway">
         {o.sceneTotal - o.sceneValid > 0
-          ? `${o.sceneTotal - o.sceneValid} segments are too cloudy in this scene and show GRAY: no value is guessed.`
-          : "Every segment is readable in this scene."}{" "}
-        Click a segment on the map to inspect it.
+          ? `${o.sceneTotal - o.sceneValid} segment${o.sceneTotal - o.sceneValid === 1 ? " is" : "s are"} too cloudy in ${
+              p.unionView ? "every scene" : "this scene"
+            } and show GRAY: no value is guessed.`
+          : p.unionView
+            ? "Every segment is readable in at least one scene."
+            : "Every segment is readable in this scene."}{" "}
+        {p.unionView ? "Each segment keeps its own scene ID and date; nothing is averaged. " : ""}Click a segment on the map to
+        inspect it.
       </p>
       <div className="ctx-grid">
         <div className="ctx">
           <span className="ctx-k">Archived scene date</span>
-          <span className="ctx-v num">{p.scene ? formatUtc(p.scene.acq_time_utc) : "—"}</span>
+          <span className="ctx-v num">{p.unionView ? v.dates.join(" + ") : p.scene ? formatUtc(p.scene.acq_time_utc) : "—"}</span>
           <span className="ctx-s">Landsat 9 {p.scene?.pass_type === "NIGHT" ? "night" : "day"} pass</span>
         </div>
         <div className="ctx">
           <span className="ctx-k">Train circulation date</span>
-          <span className="ctx-v num">{p.schedule?.trip_key.service_date ?? "—"}</span>
-          <span className="ctx-s">IRN 473 origin date</span>
+          <span className="ctx-v num">{isM300 ? (p.schedule?.trip_key.service_date ?? "—") : "—"}</span>
+          <span className="ctx-s">{isM300 ? "IRN 473 origin date" : `${c?.anchor_train ?? "Anchor train"}: see the Trains tab`}</span>
         </div>
       </div>
+      {p.unionView && (
+        <details className="disclose">
+          <summary>Scenes in this view</summary>
+          <Kv rows={v.sceneIds.map((sid) => [sid.slice(10, 25), <code className="wrap">{sid}</code>])} />
+        </details>
+      )}
       <NextSteps onRunStory={p.onRunStory} />
     </div>
   );
