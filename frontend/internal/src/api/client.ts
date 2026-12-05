@@ -11,10 +11,12 @@
  *  - Simulations: unreachable / route not merged (404/405/501) / 5xx -> deterministic LOCAL
  *    PREVIEW (labelled as such). 401/403 are shown as auth errors — never silently bypassed.
  */
-import { FIXTURE_HAZARDS, FIXTURE_SEGMENTS, FIXTURE_THERMAL, FIXTURE_TRAIN_DETAIL } from "../data/fixtures";
+import { FIXTURE_CORRIDORS, FIXTURE_HAZARDS, FIXTURE_SEGMENTS, FIXTURE_THERMAL, FIXTURE_TRAIN_DETAIL } from "../data/fixtures";
+import { rejectReason, type SharpeningLoad } from "../lib/sharpening";
 import { fromServerSignals, type LayerSignal, type ServerSignal } from "../lib/hazards";
 import { localDes, localWhatIf } from "../lib/simulators";
 import type {
+  CorridorCatalogEntry,
   DesSimulationRequest,
   DesSimulationResult,
   HazardObservation,
@@ -23,6 +25,8 @@ import type {
   PassType,
   RailSegment,
   SegmentThermalObservation,
+  Sentinel3BackdropMeta,
+  ThermalSharpeningResponse,
   WhatIfRequest,
   WhatIfResult,
 } from "../types/contracts";
@@ -53,6 +57,18 @@ export function setRole(role: StaffRole) {
 function bearer(): string {
   return activeRole === "custom" ? (import.meta.env.VITE_INTERNAL_API_TOKEN as string) : DEMO_TOKENS[activeRole];
 }
+
+/**
+ * MapLibre `transformRequest` hook: the national backdrop PNG and any other internal_api
+ * asset MapLibre fetches itself need the same staff bearer as our JSON calls (401 otherwise).
+ */
+export function authorizeMapRequest(url: string): { url: string; headers?: Record<string, string> } {
+  const internal = url.startsWith("/api/internal/") || url.startsWith(`${window.location.origin}/api/internal/`) || (API_BASE !== "" && url.startsWith(`${API_BASE}/api/internal/`));
+  return internal ? { url, headers: { Authorization: `Bearer ${bearer()}` } } : { url };
+}
+
+/** Absolute URL for an internal_api path (MapLibre image sources need one). */
+export const apiUrl = (path: string) => (API_BASE ? `${API_BASE}${path}` : new URL(path, window.location.origin).toString());
 
 // --- transport -----------------------------------------------------------------------
 
@@ -120,7 +136,7 @@ async function requestWithHeaders<T>(
   }
   const type = res.headers.get("content-type") ?? "";
   // A dev-server SPA fallback (HTML) means the proxy target is down.
-  if (!type.includes("application/json")) throw new Error("internal_api unreachable");
+  if (!/application\/(geo\+)?json/.test(type)) throw new Error("internal_api unreachable");
   return { body: (await res.json()) as T, headers: res.headers };
 }
 
@@ -159,21 +175,76 @@ export async function checkHealth(signal?: AbortSignal): Promise<boolean> {
   }
 }
 
-export function fetchRailSegments(signal?: AbortSignal, corridorId = "M300") {
+/** `ALL` = every deep corridor P3 serves (M300 today; M800 / M500 once P2 Step 2B lands). */
+export type CorridorQuery = "M300" | "M800" | "M500" | "ALL";
+const inCorridor = (c: CorridorQuery) => (id: string) => c === "ALL" || id === c;
+
+export function fetchRailSegments(signal?: AbortSignal, corridorId: CorridorQuery = "ALL") {
   return withFallback<RailSegment[]>(
     () => request(`/api/internal/rail-segments?corridor_id=${encodeURIComponent(corridorId)}`, {}, signal),
-    () => FIXTURE_SEGMENTS.filter((s) => s.corridor_id === corridorId),
+    () => FIXTURE_SEGMENTS.filter((s) => inCorridor(corridorId)(s.corridor_id)),
     signal,
   );
 }
 
 /** One pass type per request — DAY and NIGHT are never mixed (Guardrail 1). */
-export function fetchHeatmap(passType: PassType, signal?: AbortSignal) {
+export function fetchHeatmap(passType: PassType, signal?: AbortSignal, corridorId: CorridorQuery = "ALL") {
   return withFallback<SegmentThermalObservation[]>(
-    () => request(`/api/internal/heatmap?pass_type=${passType}`, {}, signal),
+    () => request(`/api/internal/heatmap?pass_type=${passType}&corridor_id=${encodeURIComponent(corridorId)}`, {}, signal),
     () => FIXTURE_THERMAL.filter((o) => o.pass_type === passType),
     signal,
   );
+}
+
+// --- D-46 multi-scale national overview ------------------------------------------------------
+
+/** Result of an optional live layer: there is NO fixture substitute for these. */
+export type Optional<T> = { ok: true; data: T } | { ok: false; data: null; reason: string };
+
+async function optional<T>(live: () => Promise<T>, signal?: AbortSignal): Promise<Optional<T>> {
+  try {
+    return { ok: true, data: await live() };
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    if (err instanceof HttpError && err.status === 503) return { ok: false, data: null, reason: `not delivered yet (503: ${err.message})` };
+    return { ok: false, data: null, reason: describe(err) };
+  }
+}
+
+/** Deep corridor catalog. Offline, the frozen catalog fixture is listed and labelled as such. */
+export function fetchCorridors(signal?: AbortSignal) {
+  return withFallback<CorridorCatalogEntry[]>(
+    () => request("/api/internal/corridors", {}, signal),
+    () => FIXTURE_CORRIDORS,
+    signal,
+    { notFoundFallsBack: true },
+  );
+}
+
+/** 1 km Sentinel-3 backdrop metadata (bounds, LST range). No offline substitute: the PNG is live-only. */
+export function fetchBackdropMeta(signal?: AbortSignal) {
+  return optional<Sentinel3BackdropMeta>(() => request("/api/internal/backdrop/s3", {}, signal), signal);
+}
+
+/** Romanian OSM railway network (ODbL) for the national overview. */
+export function fetchNationalNetwork(signal?: AbortSignal) {
+  return optional<GeoJSON.FeatureCollection>(() => request("/api/internal/national-network", {}, signal), signal);
+}
+
+// --- D-52 thermal sharpening (MODELED) ----------------------------------------------------
+
+/**
+ * MODELED 1 km → 100 m neural sharpening. Live payload only: on 503 / unreachable / invalid
+ * it resolves "unavailable" — the bundled contract fixture is never shown as live data.
+ */
+export async function fetchThermalSharpening(signal?: AbortSignal, corridorId: CorridorQuery = "M300"): Promise<SharpeningLoad> {
+  const r = await optional<unknown>(
+    () => request(`/api/internal/thermal-sharpening?corridor_id=${encodeURIComponent(corridorId)}`, {}, signal),
+    signal,
+  );
+  if (!r.ok) return { state: "unavailable", reason: r.reason };
+  const bad = rejectReason(r.data);
+  return bad ? { state: "unavailable", reason: `rejected: ${bad}` } : { state: "ok", data: r.data as ThermalSharpeningResponse };
 }
 
 /**
@@ -184,7 +255,11 @@ export function fetchTrain(trainNumber: string, serviceDate: string, signal?: Ab
   const qs = serviceDate ? `?service_date=${encodeURIComponent(serviceDate)}` : "";
   return withFallback<InternalTrainDetail>(
     () => request(`/api/internal/trains/${encodeURIComponent(trainNumber)}${qs}`, {}, signal),
-    () => FIXTURE_TRAIN_DETAIL,
+    () => {
+      // Only IRN 473 has a frozen fixture; never show its timetable under another train number.
+      if (trainNumber !== FIXTURE_TRAIN_DETAIL.schedule.trip_key.train_number) throw new Error(`no offline timetable for ${trainNumber}`);
+      return FIXTURE_TRAIN_DETAIL;
+    },
     signal,
   );
 }

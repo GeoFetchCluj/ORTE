@@ -177,10 +177,10 @@ describe("Independent multi-hazard layers — never averaged (mirrors P3 risk.py
   });
 
   it("'At least 2 signals active' counts independent signals over enabled layers", () => {
-    // SEG_001: LST +5.8 °C and EGMS -8.4 mm/yr; SEG_002: LST +5.3 °C and 34.6 mm rain.
-    for (const id of ["M300_SEG_001", "M300_SEG_002"]) {
-      expect(matchesFilter(countSignals(sig(id), allLayers), "AT_LEAST_2_ACTIVE")).toBe(true);
-    }
+    // SEG_001: LST +5.8 °C and EGMS -8.4 mm/yr. SEG_002: LST +5.3 °C but only 34.6 mm rain,
+    // below the D-48 60.0 mm storm rule, so it is a single signal.
+    expect(matchesFilter(countSignals(sig("M300_SEG_001"), allLayers), "AT_LEAST_2_ACTIVE")).toBe(true);
+    expect(matchesFilter(countSignals(sig("M300_SEG_002"), allLayers), "AT_LEAST_2_ACTIVE")).toBe(false);
     const onlyThermal: LayerId[] = ["THERMAL_LST"];
     expect(matchesFilter(countSignals(sig("M300_SEG_001"), onlyThermal), "AT_LEAST_2_ACTIVE")).toBe(false);
   });
@@ -196,7 +196,7 @@ describe("Independent multi-hazard layers — never averaged (mirrors P3 risk.py
   it("an unrecognised unit is UNCLASSIFIED, never guessed (frost/snow in mm)", () => {
     const s2 = computeSignals([{ ...FIXTURE_HAZARDS[0], hazard_type: "FROST_SNOW", unit: "mm", value: 40 }], []);
     expect(byLayer(s2).get("FROST_SNOW")?.status).toBe("UNCLASSIFIED");
-    const ok = computeSignals([{ ...FIXTURE_HAZARDS[0], hazard_type: "FROST_SNOW", unit: "°C", value: -2 }], []);
+    const ok = computeSignals([{ ...FIXTURE_HAZARDS[0], hazard_type: "FROST_SNOW", unit: "°C", value: -15 }], []);
     expect(byLayer(ok).get("FROST_SNOW")?.status).toBe("ACTIVE");
   });
 

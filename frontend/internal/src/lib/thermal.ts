@@ -151,3 +151,45 @@ export function sharedPixelNeighbors(
   }
   return out.sort();
 }
+
+// --- D-48 thermal observation confidence ---------------------------------------------------
+
+export type ThermalConfidence = "HIGH" | "MEDIUM" | "LOW" | "INSUFFICIENT";
+
+/** Same text P3 serves as `confidence_basis` (backend/internal_api/risk.py), used offline. */
+export const THERMAL_CONFIDENCE_BASIS =
+  "Clear-sky radiometric confidence of 100 m native corridor surface LST from the scene's " +
+  "valid_coverage_pct (HIGH >= 95 %, MEDIUM 80-95 %, LOW 50-80 %, INSUFFICIENT < 50 % / " +
+  "GRAY). Not rail-head thermometer precision; see shared_pixel_group.";
+
+/**
+ * D-48 tier from clear-sky valid coverage of the segment's 100 m native pixels.
+ * GRAY (< 50 % or no LST) is always INSUFFICIENT. A coverage tier, never rail-head precision.
+ */
+export function thermalConfidence(obs: SegmentThermalObservation | undefined): ThermalConfidence {
+  if (!obs || thermalStatus(obs) !== "VALID") return "INSUFFICIENT";
+  const pct = obs.valid_coverage_pct;
+  if (pct >= 95) return "HIGH";
+  if (pct >= 80) return "MEDIUM";
+  return "LOW";
+}
+
+export const CONFIDENCE_RANGE: Record<ThermalConfidence, string> = {
+  HIGH: "≥ 95 % clear sky",
+  MEDIUM: "80–95 % clear sky",
+  LOW: "50–80 % clear sky",
+  INSUFFICIENT: "< 50 % · GRAY",
+};
+
+/** "#116–#127" style compact list of segment numbers (contiguous runs collapsed). */
+export function compactIds(ids: string[]): string {
+  const nums = ids.map((id) => Number(/(\d+)$/.exec(id)?.[1] ?? NaN)).filter(Number.isFinite).sort((a, b) => a - b);
+  const runs: string[] = [];
+  for (let i = 0; i < nums.length; ) {
+    let j = i;
+    while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+    runs.push(j > i ? `#${nums[i]}–#${nums[j]}` : `#${nums[i]}`);
+    i = j + 1;
+  }
+  return runs.join(", ");
+}

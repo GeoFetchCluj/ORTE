@@ -8,6 +8,7 @@
  * independent screening signals are active ("At least 2 signals active") or missing
  * ("Missing observation"). Rules are inspection-priority screening, not safety limits.
  */
+import { THERMAL_CONFIDENCE_BASIS, thermalConfidence } from "./thermal";
 import type { HazardObservation, HazardType, SegmentThermalObservation } from "../types/contracts";
 
 export type LayerId = "THERMAL_LST" | HazardType;
@@ -31,7 +32,13 @@ export interface LayerDef {
   caveat?: string;
 }
 
+/** D-48 screening thresholds (identical to P3 `risk.py`, D-51). Screening, not safety limits. */
 export const THERMAL_ANOMALY_ACTIVE_C = 5.0;
+export const EGMS_ACTIVE_MM_YR = 5.0;
+export const PRECIPITATION_ACTIVE_MM = 60.0;
+export const FROST_ACTIVE_C = -15.0;
+export const SEISMIC_ACTIVE_ML = 4.5;
+export const VEGETATION_ACTIVE_NDVI = 0.7;
 
 export const LAYERS: LayerDef[] = [
   {
@@ -48,7 +55,7 @@ export const LAYERS: LayerDef[] = [
     unit: "mm/yr",
     source: "Copernicus EGMS",
     ruleText: "|velocity| ≥ 5.0 mm/yr",
-    rules: [{ units: ["mm/yr", "mm/year"], isActive: (v) => Math.abs(v) >= 5, text: "|velocity| ≥ 5.0 mm/yr" }],
+    rules: [{ units: ["mm/yr", "mm/year"], isActive: (v) => Math.abs(v) >= EGMS_ACTIVE_MM_YR, text: "|velocity| ≥ 5.0 mm/yr" }],
     caveat:
       "Predeal–Timișu de Sus (28 May 2025) is a post-event corridor case study and monitoring context, not a retrospective prediction.",
   },
@@ -57,17 +64,23 @@ export const LAYERS: LayerDef[] = [
     label: "Precipitation",
     unit: "mm",
     source: "ERA5-Land / Open-Meteo",
-    ruleText: "accumulation ≥ 30.0 mm",
-    rules: [{ units: ["mm"], isActive: (v) => v >= 30, text: "accumulation ≥ 30.0 mm" }],
+    ruleText: `accumulation ≥ ${PRECIPITATION_ACTIVE_MM.toFixed(1)} mm (severe 72 h storm)`,
+    rules: [
+      { units: ["mm"], isActive: (v) => v >= PRECIPITATION_ACTIVE_MM, text: "accumulation ≥ 60.0 mm (severe 72 h storm)" },
+    ],
   },
   {
     id: "FROST_SNOW",
     label: "Frost / snow",
     unit: "°C | %",
     source: "ERA5-Land / CLMS",
-    ruleText: "temperature ≤ 0.0 °C | snow cover ≥ 50 %",
+    ruleText: `temperature ≤ ${FROST_ACTIVE_C.toFixed(1)} °C | snow cover ≥ 50 %`,
     rules: [
-      { units: ["°c", "degc", "c"], isActive: (v) => v <= 0, text: "temperature ≤ 0.0 °C" },
+      {
+        units: ["°c", "degc", "c"],
+        isActive: (v) => v <= FROST_ACTIVE_C,
+        text: "temperature ≤ −15.0 °C (severe CWR tensile freeze)",
+      },
       { units: ["%"], isActive: (v) => v >= 50, text: "snow cover fraction ≥ 50 %" },
     ],
   },
@@ -76,16 +89,22 @@ export const LAYERS: LayerDef[] = [
     label: "Seismic event",
     unit: "M_L",
     source: "EMSC-CSEM FDSN",
-    ruleText: "magnitude ≥ 3.5 M_L",
-    rules: [{ units: ["m_l", "ml"], isActive: (v) => v >= 3.5, text: "magnitude ≥ 3.5 M_L" }],
+    ruleText: `magnitude ≥ ${SEISMIC_ACTIVE_ML.toFixed(1)} M_L`,
+    rules: [
+      {
+        units: ["m_l", "ml"],
+        isActive: (v) => v >= SEISMIC_ACTIVE_ML,
+        text: "magnitude ≥ 4.5 M_L (post-quake rail inspection trigger)",
+      },
+    ],
   },
   {
     id: "VEGETATION_NDVI",
     label: "Vegetation (NDVI)",
     unit: "NDVI",
     source: "Sentinel-2 L2A",
-    ruleText: "NDVI ≥ 0.6",
-    rules: [{ units: ["ndvi"], isActive: (v) => v >= 0.6, text: "NDVI ≥ 0.6" }],
+    ruleText: `NDVI ≥ ${VEGETATION_ACTIVE_NDVI.toFixed(2)} (dense canopy)`,
+    rules: [{ units: ["ndvi"], isActive: (v) => v >= VEGETATION_ACTIVE_NDVI, text: "NDVI ≥ 0.70 (dense canopy)" }],
     caveat: "Seasonal vegetation context only: Sentinel-2 does not detect fallen trees in real time.",
   },
 ];
@@ -103,6 +122,8 @@ export interface LayerSignal {
   confidence: HazardObservation["confidence"] | null;
   provenance: "OBSERVED" | "MODELED" | null;
   notes?: string | null;
+  /** D-48: how `confidence` was derived (thermal layer: clear-sky radiometric coverage). */
+  confidenceBasis?: string | null;
   rule: string;
   count: number;
 }
@@ -151,7 +172,8 @@ function thermalSignal(observations: SegmentThermalObservation[]): LayerSignal {
     unit: "°C",
     acq_time_utc: latest.acq_time_utc,
     source: `${latest.source_sensor} ${latest.scene_id} (${latest.native_resolution_m} m native)`,
-    confidence: null,
+    confidence: thermalConfidence(latest),
+    confidenceBasis: THERMAL_CONFIDENCE_BASIS,
     provenance: "OBSERVED",
   };
 }
@@ -184,6 +206,7 @@ export interface ServerSignal {
   provenance?: "OBSERVED" | "MODELED" | null;
   observation_count: number;
   screening_rule: string;
+  confidence_basis?: string | null;
 }
 
 const STATUS_FROM_SERVER: Record<ServerSignal["status"], SignalStatus> = {
@@ -205,6 +228,7 @@ export function fromServerSignals(signals: ServerSignal[]): LayerSignal[] {
       source: s.source ?? null,
       confidence: s.confidence ?? null,
       provenance: s.provenance ?? null,
+      confidenceBasis: s.confidence_basis ?? null,
       rule: s.screening_rule,
       count: s.observation_count,
     }));

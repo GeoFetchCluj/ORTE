@@ -191,6 +191,8 @@ export interface DesTrajectory {
 export interface DesRun {
   trajectories: { scheduled: DesTrajectory[]; simulated: DesTrajectory[] };
   result: DesSimulationResult;
+  /** Minutes each train waits in the TIMETABLE itself (planned crossing), per train. */
+  plannedWaitMin: [number, number];
 }
 
 function trajectory(req: DesSimulationRequest, idx: 0 | 1, tr: Trace): DesTrajectory {
@@ -245,6 +247,7 @@ export function localDes(req: DesSimulationRequest): DesRun {
   });
 
   return {
+    plannedWaitMin: [out(planned[0].hold[0] + planned[0].hold[1]), out(planned[1].hold[0] + planned[1].hold[1])],
     trajectories: {
       scheduled: [trajectory(req, 0, planned[0]), trajectory(req, 1, planned[1])],
       simulated: [trajectory(req, 0, disturbed[0]), trajectory(req, 1, disturbed[1])],
@@ -270,4 +273,56 @@ export function desMatchesLocal(live: DesSimulationResult, local: DesSimulationR
       Math.abs(t.scheduled_arrival_min - l.scheduled_arrival_min) < 0.05
     );
   });
+}
+
+const f1 = (n: number) => (Math.abs(n) < 0.05 ? 0 : n).toFixed(1);
+
+/**
+ * Split each train's total station wait into the planned crossing wait (in the timetable)
+ * and the extra knock-on hold the scenario adds on top. Never negative.
+ */
+export function splitWaits(result: DesSimulationResult, plannedWaitMin: [number, number]) {
+  return result.trains.map((t, i) => {
+    const planned = plannedWaitMin[i] ?? 0;
+    return { train_id: t.train_id, planned, extra: Math.max(0, t.crossing_wait_min - planned) };
+  });
+}
+
+/**
+ * One plain-English sentence above the space-time diagram. Built only from the result's
+ * own numbers; says "hypothetical" implicitly via the card, never an operational order.
+ */
+export function desTakeaway(req: DesSimulationRequest, result: DesSimulationResult, plannedWaitMin: [number, number]): {
+  tone: "cascade" | "absorbed" | "none";
+  text: string;
+} {
+  const [a, b] = result.trains;
+  const capped = req.train_a_capped_speed_kmh < req.baseline_speed_kmh;
+  const what = [
+    capped ? `capped at ${req.train_a_capped_speed_kmh} km/h` : null,
+    req.train_a_initial_delay_min > 0 ? `${f1(req.train_a_initial_delay_min)} min late` : null,
+  ]
+    .filter(Boolean)
+    .join(" and ");
+  if (b && b.total_delay_min >= 0.05) {
+    return {
+      tone: "cascade",
+      text: `Knock-on cascade: ${a.train_id}${what ? ` (${what})` : ""} delays opposing train ${b.train_id} by +${f1(b.total_delay_min)} min at the passing siding.`,
+    };
+  }
+  if (a && a.total_delay_min >= 0.05) {
+    const planned = plannedWaitMin[0] ?? 0;
+    return {
+      tone: "absorbed",
+      text:
+        `No knock-on delay: ${b?.train_id ?? "the opposing train"} keeps its timetable. ` +
+        (planned > 0
+          ? `${a.train_id}'s planned ${f1(planned)} min wait at the passing siding absorbs part of the cap; it arrives +${f1(a.total_delay_min)} min late.`
+          : `${a.train_id} arrives +${f1(a.total_delay_min)} min late.`),
+    };
+  }
+  return {
+    tone: "none",
+    text: `No delay: both trains keep their timetable${plannedWaitMin[0] > 0 ? `, ${a.train_id} takes its normal ${f1(plannedWaitMin[0])} min scheduled pass at the siding` : ""}.`,
+  };
 }
