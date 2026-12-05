@@ -36,6 +36,7 @@ from contracts.schemas import (
     HazardObservation,
     InternalTrainDetail,
     JuryScoreboardMetrics,
+    LiveConditionsResponse,
     RailSegment,
     SegmentThermalObservation,
     Sentinel3BackdropMeta,
@@ -136,6 +137,27 @@ def test_fixtures_validate_against_frozen_pydantic_contracts() -> None:
         )
     with pytest.raises(ValidationError):
         ThermalSharpeningSummary.model_validate({**sharp_raw["summary"], "aim_space_used": True})
+
+    live_raw = json.loads(
+        (FIXTURES_DIR / "live_conditions_demo.json").read_text(encoding="utf-8")
+    )
+    live = LiveConditionsResponse.model_validate(live_raw)
+    assert live.live_status == "LIVE"
+    assert len(live.weather_stations) == 4
+    assert all(w.meteo_provenance == "OBSERVED" for w in live.weather_stations)
+    assert all(w.rail_model_provenance == "MODELED" for w in live.weather_stations)
+    assert all(e.provenance == "OBSERVED" for e in live.seismic_events)
+    # Offline mode must also validate cleanly with zero stations/events
+    offline_live = LiveConditionsResponse.model_validate(
+        {
+            "fetched_at_utc": live_raw["fetched_at_utc"],
+            "live_status": "OFFLINE",
+            "weather_status": "OFFLINE",
+            "seismic_status": "OFFLINE",
+            "offline_note": "Airplane mode — live feeds paused",
+        }
+    )
+    assert offline_live.live_status == "OFFLINE"
 
     fixture_manifest = json.loads((FIXTURES_DIR / "manifest.json").read_text(encoding="utf-8"))
     assert fixture_manifest["status"] == "DEMO_FIXTURE_ONLY"
@@ -1216,6 +1238,26 @@ def test_d52_thermal_sharpening_artifacts_and_guardrails() -> None:
         live = ThermalSharpeningResponse.model_validate(live_resp.json())
         assert live.summary.winning_model == "MLP_NEURAL_RESIDUAL"
         assert len(live.segments) == 166
+
+        # D-62: verify M800, M500 & ALL gap-filling inference pass all 17 P3 cross-checks
+        for cid, expected_rows, min_sharp in (
+            ("M800", 223, 220),
+            ("M500", 200, 198),
+            ("ALL", 589, 575),
+        ):
+            c_resp = client.get(
+                "/api/internal/thermal-sharpening", params={"corridor_id": cid}, headers=hdr
+            )
+            assert c_resp.status_code == 200
+            parsed_c = ThermalSharpeningResponse.model_validate(c_resp.json())
+            assert len(parsed_c.segments) == expected_rows
+            n_sharp = sum(1 for r in parsed_c.segments if r.sharpened_100m_lst_c is not None)
+            assert n_sharp >= min_sharp
+            for r in parsed_c.segments:
+                assert r.provenance == "MODELED"
+                if r.s3_1km_lst_c is None:
+                    assert r.sharpened_100m_lst_c is None
+                    assert r.residual_c is None
         assert (
             client.get(
                 "/api/internal/thermal-sharpening",
