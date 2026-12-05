@@ -1224,3 +1224,76 @@ def test_d52_thermal_sharpening_artifacts_and_guardrails() -> None:
             ).status_code
             == 422
         )
+
+
+def test_p2_d46_m800_and_m500_deep_corridors_and_live_api() -> None:
+    """P2 D-46 Step 2B / D-58 Regression: M800 & M500 Parquets validate & wire live into Zone 1."""
+    expected_units = {
+        "EGMS_GROUND_MOTION": {"mm/yr"},
+        "PRECIPITATION": {"mm"},
+        "FROST_SNOW": {"°C"},
+        "VEGETATION_NDVI": {"NDVI"},
+        "SEISMIC_EMSC": {"M_L"},
+    }
+    for cid, seg_count, obs_count, haz_count in (
+        ("M800", 223, 446, 1115),
+        ("M500", 200, 400, 1000),
+    ):
+        low = cid.lower()
+        seg_path = REPO_ROOT / "data" / "processed" / f"segments_{low}.parquet"
+        seg_rows = pq.read_table(seg_path).to_pylist()
+        assert len(seg_rows) == seg_count
+        for row in seg_rows:
+            seg = RailSegment.model_validate(row)
+            assert seg.corridor_id == cid
+
+        obs_path = REPO_ROOT / "data" / "processed" / f"thermal_obs_{low}.parquet"
+        obs_rows = pq.read_table(obs_path).to_pylist()
+        assert len(obs_rows) == obs_count
+        for row in obs_rows:
+            obs = SegmentThermalObservation.model_validate(row)
+            assert obs.native_resolution_m == 100
+            assert obs.pass_type == "DAY"
+            if obs.valid_coverage_pct < 50.0:
+                assert obs.lst_median_c is None
+                assert obs.lst_anomaly_c is None
+
+        haz_path = REPO_ROOT / "data" / "processed" / f"hazards_{low}.parquet"
+        haz_rows = pq.read_table(haz_path).to_pylist()
+        assert len(haz_rows) == haz_count
+        units: dict[str, set[str]] = {}
+        for row in haz_rows:
+            hz = HazardObservation.model_validate(row)
+            units.setdefault(hz.hazard_type, set()).add(hz.unit)
+        assert units == expected_units
+
+    with TestClient(internal_app) as client:
+        hdr = {"Authorization": "Bearer viewer-demo-token"}
+        corridors = [
+            CorridorCatalogEntry.model_validate(c)
+            for c in client.get("/api/internal/corridors", headers=hdr).json()
+        ]
+        assert [c.corridor_id for c in corridors] == ["M300", "M800", "M500"]
+        assert sum(c.segment_count for c in corridors) == 589
+        assert sum(c.length_km for c in corridors) == pytest.approx(592.171, abs=0.1)
+
+        all_segs = client.get(
+            "/api/internal/rail-segments", params={"corridor_id": "ALL"}, headers=hdr
+        )
+        assert all_segs.status_code == 200
+        assert len(all_segs.json()) == 589
+
+        for cid, obs_count, sample_seg in (
+            ("M800", 446, "M800_SEG_100"),
+            ("M500", 400, "M500_SEG_150"),
+        ):
+            hm = client.get(
+                "/api/internal/heatmap",
+                params={"pass_type": "DAY", "corridor_id": cid},
+                headers=hdr,
+            )
+            assert hm.status_code == 200
+            assert len(hm.json()) == obs_count
+            rk = client.get(f"/api/internal/segments/{sample_seg}/risk", headers=hdr)
+            assert rk.status_code == 200
+            assert rk.json()["hazard_data_source"] == "PROCESSED_PARQUET"

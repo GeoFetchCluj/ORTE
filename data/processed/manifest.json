@@ -179,6 +179,90 @@
       "provenance": "MODELED"
     },
     {
+      "artifact_id": "segments_m800",
+      "path": "data/processed/segments_m800.parquet",
+      "status": "REAL_PROCESSED",
+      "record_count": 223,
+      "corridor_length_km": 225.393,
+      "sha256": "1f6f87841a0c06c670e9715940b5a2585b5354f932f9e9da3bb158fedfb28a4f",
+      "source": "OpenStreetMap M800 București Nord – Constanța railway geometry (EPSG:3844, 1 km chunks, real 160 km/h speed limits, D-46/D-58)",
+      "license": "ODbL-1.0",
+      "provenance": "OBSERVED"
+    },
+    {
+      "artifact_id": "thermal_obs_m800",
+      "path": "data/processed/thermal_obs_m800.parquet",
+      "status": "REAL_PROCESSED",
+      "record_count": 446,
+      "sensor": "LANDSAT9_TIRS2",
+      "native_resolution_m": 100,
+      "delivered_grid_m": 30,
+      "pass_type": "DAY",
+      "sha256": "0bce5b34472d637325f624e793fc6cb61c41e487f5e385cd178122b1e7e48b5a",
+      "source": "USGS Landsat 9 C2 L2SP ST_B10 & QA_PIXEL (2024-07-18 P182/R029 + 2024-07-11 P181/R029 DAY scenes, 100 m native / 30 m grid + Piloto railtemp, D-46/D-58)",
+      "license": "USGS Public Domain + CC BY 4.0 (ERA5-Land)",
+      "provenance": "OBSERVED"
+    },
+    {
+      "artifact_id": "hazards_m800",
+      "path": "data/processed/hazards_m800.parquet",
+      "status": "REAL_PROCESSED",
+      "record_count": 1115,
+      "layers": [
+        "EGMS_GROUND_MOTION",
+        "PRECIPITATION",
+        "FROST_SNOW",
+        "VEGETATION_NDVI",
+        "SEISMIC_EMSC"
+      ],
+      "sha256": "b65ad8d190d988ea09f7d87bee1858b4e3529b401695f52af6e5a381abd1f981",
+      "source": "Independent 5-layer M800 hazard bundle (ERA5-Land, S2 L2A NDVI, EMSC seismic, DEM GLO-30 + honest INSUFFICIENT EGMS fallback, D-46/D-58)",
+      "license": "Copernicus Free & Open + CC BY 4.0",
+      "provenance": "OBSERVED"
+    },
+    {
+      "artifact_id": "segments_m500",
+      "path": "data/processed/segments_m500.parquet",
+      "status": "REAL_PROCESSED",
+      "record_count": 200,
+      "corridor_length_km": 200.404,
+      "sha256": "bf30743dc4c26cf66e3e72785100e6c4796a45019ec3362fdcdbc6545750b2af",
+      "source": "OpenStreetMap M500 București Nord – Buzău – Focșani railway geometry (EPSG:3844, 1 km chunks, D-46/D-58)",
+      "license": "ODbL-1.0",
+      "provenance": "OBSERVED"
+    },
+    {
+      "artifact_id": "thermal_obs_m500",
+      "path": "data/processed/thermal_obs_m500.parquet",
+      "status": "REAL_PROCESSED",
+      "record_count": 400,
+      "sensor": "LANDSAT9_TIRS2",
+      "native_resolution_m": 100,
+      "delivered_grid_m": 30,
+      "pass_type": "DAY",
+      "sha256": "d5baeba3e3cbaa3712058e35bcff5bc5958fdeb77ef18bc16eafc09ff852597a",
+      "source": "USGS Landsat 9 C2 L2SP ST_B10 & QA_PIXEL (2024-08-19 P182/R029 + P182/R028 same-orbit DAY scenes, 100 m native / 30 m grid + Piloto railtemp, D-46/D-58)",
+      "license": "USGS Public Domain + CC BY 4.0 (ERA5-Land)",
+      "provenance": "OBSERVED"
+    },
+    {
+      "artifact_id": "hazards_m500",
+      "path": "data/processed/hazards_m500.parquet",
+      "status": "REAL_PROCESSED",
+      "record_count": 1000,
+      "layers": [
+        "EGMS_GROUND_MOTION",
+        "PRECIPITATION",
+        "FROST_SNOW",
+        "VEGETATION_NDVI",
+        "SEISMIC_EMSC"
+      ],
+      "sha256": "79e906b1ff068f338de2de90c48e8490313d10b8cab74225b4dab1070dc4bfb8",
+      "source": "Independent 5-layer M500 hazard bundle (ERA5-Land, S2 L2A NDVI, Vrancea EMSC seismic, DEM GLO-30 + honest INSUFFICIENT EGMS fallback, D-46/D-58)",
+      "license": "Copernicus Free & Open + CC BY 4.0",
+      "provenance": "OBSERVED"
+    },
+    {
       "artifact_id": "telemetry_demo",
       "path": "contracts/fixtures/telemetry_demo.json",
       "status": "DEMO_FIXTURE_ONLY",
