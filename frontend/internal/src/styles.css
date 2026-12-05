@@ -227,23 +227,31 @@ kbd {
 .tip-badge { font-size: var(--t-xs); font-weight: 750; color: var(--accent); }
 .tip-foot { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); font-size: var(--t-xs); color: var(--muted); }
 
-/* corridor callouts (macro view) */
+/* corridor callouts (macro view). No `position` here: MapLibre's .maplibregl-marker is
+   position:absolute, and overriding it stacks the markers in document flow. */
 .corridor-callout {
-  position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 0;
-  padding: 5px 10px 6px; margin-bottom: 9px; border-radius: var(--r); cursor: pointer;
+  display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap;
+  padding: 3px 8px 3px 7px; border-radius: 999px; cursor: pointer;
   background: var(--surface); border: 1.5px solid var(--obs); box-shadow: var(--shadow-2);
-  font-family: var(--sans); color: var(--ink); transition: transform var(--ease), opacity var(--ease), box-shadow var(--ease);
+  font-family: var(--sans); color: var(--ink); line-height: 1.3; transition: opacity var(--ease), box-shadow var(--ease), background var(--ease);
 }
 .corridor-callout::after {
-  content: ""; position: absolute; left: 50%; bottom: -6px; width: 10px; height: 10px; transform: translateX(-50%) rotate(45deg);
-  background: var(--surface); border-right: 1.5px solid var(--obs); border-bottom: 1.5px solid var(--obs);
+  content: ""; position: absolute; width: 7px; height: 7px; background: var(--surface);
+  border: 1.5px solid var(--obs); border-width: 0;
 }
-.corridor-callout:hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(15, 23, 42, 0.08), 0 10px 26px rgba(15, 118, 110, 0.22); }
+.cc-a-right::after { right: -5px; top: 50%; transform: translateY(-50%) rotate(45deg); border-top-width: 1.5px; border-right-width: 1.5px; }
+.cc-a-left::after { left: -5px; top: 50%; transform: translateY(-50%) rotate(45deg); border-bottom-width: 1.5px; border-left-width: 1.5px; }
+.cc-a-top::after { top: -5px; left: 50%; transform: translateX(-50%) rotate(45deg); border-top-width: 1.5px; border-left-width: 1.5px; }
+.cc-a-bottom::after { bottom: -5px; left: 50%; transform: translateX(-50%) rotate(45deg); border-bottom-width: 1.5px; border-right-width: 1.5px; }
+.corridor-callout:hover { box-shadow: 0 2px 4px rgba(15, 23, 42, 0.08), 0 8px 22px rgba(15, 118, 110, 0.25); }
+.corridor-callout.is-active { background: var(--obs); color: var(--surface); }
+.corridor-callout.is-active::after { background: var(--obs); }
+.corridor-callout.is-active .cc-sub { color: var(--surface); opacity: 0.85; }
 .corridor-callout.is-pending { border-style: dashed; border-color: var(--muted); }
-.corridor-callout.is-pending::after { border-color: var(--muted); border-style: dashed; }
+.corridor-callout.is-pending::after { border-color: var(--muted); }
 .corridor-callout.is-hidden { visibility: hidden; pointer-events: none; }
-.cc-id { font-weight: 800; font-size: 14px; letter-spacing: 0.02em; }
-.cc-sub { font-size: var(--t-xs); color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cc-id { font-weight: 800; font-size: 12.5px; letter-spacing: 0.02em; }
+.cc-sub { font-size: var(--t-xs); font-weight: 650; color: var(--ink-2); }
 
 /* floating bottom-left pills */
 .overlay-bl {
@@ -265,7 +273,7 @@ kbd {
 .seg { display: inline-flex; border: 1px solid var(--line-2); border-radius: var(--r-sm); overflow: hidden; }
 .seg button { border: 0; background: transparent; padding: 4px 10px; font-size: var(--t-sm); font-weight: 650; color: var(--ink-2); }
 .seg button.on { background: var(--ink); color: var(--surface); }
-.scene-select { max-width: 220px; min-width: 180px; font-variant-numeric: tabular-nums; }
+.scene-select { max-width: 270px; min-width: 180px; font-variant-numeric: tabular-nums; }
 
 .legend-pill { gap: 14px; }
 .lg-title { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--ink); }
@@ -781,7 +789,7 @@ button.stop-btn:hover { background: var(--surface-2); }
   .tab-body, .result, .toast, .scoreboard, .proof, .scale-pill { animation-name: fade; }
   .skeleton-line, .status-loading .dot { animation: none; }
   .workspace, .bar, .bench-bar { transition: none; }
-  .corridor-callout, .corridor-callout:hover { transform: none; transition: opacity var(--ease); }
+  .corridor-callout { transition: none; }
 }
 
 /* ===================================================================== projector sizes */

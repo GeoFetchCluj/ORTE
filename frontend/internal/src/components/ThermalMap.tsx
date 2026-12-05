@@ -2,9 +2,12 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState }
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { authorizeMapRequest } from "../api/client";
+import { calloutSpot } from "../lib/corridorView";
 import {
   MACRO_ZOOM_MAX,
   ROMANIA_BOUNDS,
+  ROMANIA_FIT_MAX_ZOOM,
+  ROMANIA_FIT_PADDING,
   backdropOpacityExpression,
   boundsCenter,
   imageCorners,
@@ -45,6 +48,8 @@ export interface ThermalMapHandle {
   flyToPoint: (lonLat: [number, number], zoom?: number) => void;
   /** Fit a WGS84 bounding box (corridor callouts, Romania overview). */
   flyToBounds: (b: BoundsWgs84, opts?: { maxZoom?: number }) => void;
+  /** Frame all of Romania tightly (story 1, Romania button, first load). */
+  fitRomania: () => void;
 }
 
 /** National 1 km Sentinel-3 backdrop (live only: there is no offline PNG substitute). */
@@ -222,6 +227,14 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
       },
       flyToPoint: (lonLat, zoom = 12) => {
         mapRef.current?.flyTo({ center: lonLat, zoom, duration: 1400, essential: true, padding: padding() });
+      },
+      fitRomania: () => {
+        mapRef.current?.fitBounds(toLngLatBounds(ROMANIA_BOUNDS), {
+          padding: ROMANIA_FIT_PADDING,
+          maxZoom: ROMANIA_FIT_MAX_ZOOM,
+          duration: 1400,
+          essential: true,
+        });
       },
       flyToBounds: (b, opts) => {
         mapRef.current?.fitBounds(toLngLatBounds(b), {
@@ -636,21 +649,23 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     if (!map || !ready) return;
     for (const m of corridorMarkersRef.current) m.remove();
     corridorMarkersRef.current = corridors.map((c) => {
+      const spot = calloutSpot(c.corridor_id, c.bounds_wgs84, segments);
       const el = document.createElement("button");
       el.type = "button";
-      el.className = `corridor-callout${c.loadedSegments ? "" : " is-pending"}${c.corridor_id === activeCorridorId ? " is-active" : ""}`;
-      el.setAttribute(
-        "aria-label",
-        `${c.corridor_id}: ${c.loadedSegments ? "zoom to 100 m corridor view" : "100 m segments pending"}`,
-      );
-      el.innerHTML = `<span class="cc-id">${esc(c.corridor_id)}</span><span class="cc-sub">${
-        c.loadedSegments ? `${c.loadedSegments} segments · 100 m` : "100 m pending"
+      el.className = `corridor-callout cc-a-${spot.anchor}${c.loadedSegments ? "" : " is-pending"}${
+        c.corridor_id === activeCorridorId ? " is-active" : ""
+      }`;
+      const what = c.loadedSegments ? `${c.loadedSegments} segments at 100 m` : "100 m segments pending";
+      el.setAttribute("aria-label", `${c.corridor_id}, ${c.name}: ${what}. Open the 100 m corridor view.`);
+      el.title = `${c.name} · ${what} · anchor ${c.anchor_train ?? "—"}`;
+      el.innerHTML = `<span class="cc-id">${esc(c.corridor_id)}</span><span class="cc-sub num">${
+        c.loadedSegments ? c.loadedSegments : "pending"
       }</span>`;
       el.addEventListener("click", (e) => {
         e.stopPropagation();
         onCorridorRef.current(c);
       });
-      return new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat(boundsCenter(c.bounds_wgs84)).addTo(map);
+      return new maplibregl.Marker({ element: el, anchor: spot.anchor, offset: spot.offset }).setLngLat(spot.lngLat).addTo(map);
     });
     const sync = () => {
       const macro = map.getZoom() < MACRO_ZOOM_MAX;
@@ -661,7 +676,7 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     return () => {
       map.off("zoom", sync);
     };
-  }, [ready, corridors, activeCorridorId]);
+  }, [ready, corridors, activeCorridorId, segments]);
 
   // Initial fit to Brazi–Buftea once data arrives.
   const fittedRef = useRef(false);
@@ -669,7 +684,7 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     const map = mapRef.current;
     if (!map || !ready || !fitReady || fittedRef.current || !segments.length) return;
     if (startNational) {
-      map.fitBounds(toLngLatBounds(ROMANIA_BOUNDS), { padding: padding(), duration: 0 });
+      map.fitBounds(toLngLatBounds(ROMANIA_BOUNDS), { padding: ROMANIA_FIT_PADDING, maxZoom: ROMANIA_FIT_MAX_ZOOM, duration: 0 });
       fittedRef.current = true;
       return;
     }
