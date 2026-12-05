@@ -1,6 +1,5 @@
 import { BatteryCharging, PauseCircle, Radio, Square } from "lucide-react";
 import type { ForegroundGpsState } from "../hooks/useForegroundGps";
-import { formatAgeSeconds } from "../services/telemetryLogic";
 
 interface SharingActiveBarProps {
   gpsState: ForegroundGpsState;
@@ -22,16 +21,16 @@ export function SharingActiveBar({ gpsState, onStopSharing }: SharingActiveBarPr
       <div className="sharing-bar-info">
         <div className="sharing-bar-title">
           {isPaused ? (
-            <PauseCircle size={15} aria-hidden="true" />
+            <PauseCircle size={16} aria-hidden="true" />
           ) : (
-            <Radio size={15} className="sharing-pulse-icon" aria-hidden="true" />
+            <Radio size={16} className="sharing-pulse-icon" aria-hidden="true" />
           )}
           <strong>
             {isPaused
               ? "Paused (Tab Hidden)"
               : isError
                 ? "Location Unavailable"
-                : "Sharing Foreground GPS"}
+                : "Sharing GPS · In-RAM only"}
           </strong>
         </div>
 
@@ -40,18 +39,18 @@ export function SharingActiveBar({ gpsState, onStopSharing }: SharingActiveBarPr
             gpsState.errorMessage
           ) : (
             <>
-              {gpsState.pingsSent} pings · {formatAgeSeconds(gpsState.sessionElapsedSec)}
+              Auto-expires in <strong>{gpsState.remainingExpirySec} s</strong> · never saved or
+              logged
               {gpsState.lastProjectedSegmentId && (
                 <>
                   {" "}
-                  · <code>{gpsState.lastProjectedSegmentId}</code> ({gpsState.lastProjectedProgressM}{" "}
-                  m)
+                  · <code>{gpsState.lastProjectedSegmentId}</code>
                 </>
               )}
               {gpsState.batteryCurrentPct !== null && (
                 <>
                   {" "}
-                  · <BatteryCharging size={11} className="inline-icon" aria-hidden="true" />{" "}
+                  · <BatteryCharging size={12} className="inline-icon" aria-hidden="true" />{" "}
                   {gpsState.batteryCurrentPct}%
                 </>
               )}
@@ -61,7 +60,7 @@ export function SharingActiveBar({ gpsState, onStopSharing }: SharingActiveBarPr
       </div>
 
       <button type="button" className="btn-stop-sharing" onClick={onStopSharing}>
-        <Square size={13} fill="currentColor" aria-hidden="true" />
+        <Square size={14} fill="currentColor" aria-hidden="true" />
         <span>Stop Sharing</span>
       </button>
     </aside>

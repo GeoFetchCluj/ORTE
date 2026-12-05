@@ -1,8 +1,12 @@
 import irn473ScheduleRaw from "@fixtures/irn473_schedule_demo.json";
 import segmentsDemoRaw from "@fixtures/segments_demo.json";
 import telemetryDemoRaw from "@fixtures/telemetry_demo.json";
+import ir1581OfficialRaw from "./ir1581_m800_official.json";
+import ir1661OfficialRaw from "./ir1661_m500_official.json";
 import irn473OfficialRaw from "./irn473_m300_official.json";
 import m300SegmentsRaw from "./m300_segments.json";
+import m500SegmentsRaw from "./m500_segments.json";
+import m800SegmentsRaw from "./m800_segments.json";
 import type {
   AggregatedTrainTelemetry,
   InfoferTrainSnapshot,
@@ -19,30 +23,75 @@ export const SEGMENTS_DEMO_FIXTURE = segmentsDemoRaw as RailSegment[];
 export const TELEMETRY_DEMO_FIXTURE = telemetryDemoRaw as AggregatedTrainTelemetry;
 
 /**
- * Real committed M300 corridor geometry (166 ~1 km OSM segments in EPSG:3844,
- * Brașov M300_SEG_001 -> București Nord M300_SEG_166) & official CFR XML IRN 473
- * overnight Demo Day timetable (service_date = 2026-12-11, +1d morning arrival).
- * Aligns 1:1 with Zone 2 Public API (`:8002`) per D-27 / D-34.
+ * Zone 2's 5-step Brazi–Buftea Demo Replay is configured exclusively for IRN 473 (M300) per D-63.
+ */
+export const DEMO_REPLAY_TRAIN = "IRN 473";
+
+/**
+ * Real committed open OSM corridor segments (589 total across M300/M800/M500)
+ * & official CFR Călători 2025–2026 anchor schedules (`OGL-ROU-1.0`, D-58 / D-60 / D-63).
  */
 export const M300_SEGMENTS_CORRIDOR = m300SegmentsRaw as RailSegment[];
-export const IRN473_OFFICIAL_FALLBACK = irn473OfficialRaw as TrainSchedule;
+export const M800_SEGMENTS_CORRIDOR = m800SegmentsRaw as RailSegment[];
+export const M500_SEGMENTS_CORRIDOR = m500SegmentsRaw as RailSegment[];
 
-export const PUBLIC_TRAINS_FIXTURE: PublicTrainSummary[] = [
-  {
-    train_number: IRN473_OFFICIAL_FALLBACK.trip_key.train_number,
-    operator: IRN473_OFFICIAL_FALLBACK.trip_key.operator,
-    corridor_id: IRN473_OFFICIAL_FALLBACK.corridor_id,
-    origin: IRN473_OFFICIAL_FALLBACK.origin,
-    destination: IRN473_OFFICIAL_FALLBACK.destination,
-    service_date: IRN473_OFFICIAL_FALLBACK.trip_key.service_date,
-    schedule_edition: IRN473_OFFICIAL_FALLBACK.trip_key.schedule_edition,
-    source_license: IRN473_OFFICIAL_FALLBACK.source_license,
+export const CORRIDOR_SEGMENTS_BY_ID: Record<string, RailSegment[]> = {
+  M300: M300_SEGMENTS_CORRIDOR,
+  M800: M800_SEGMENTS_CORRIDOR,
+  M500: M500_SEGMENTS_CORRIDOR,
+};
+
+export const IRN473_OFFICIAL_FALLBACK = irn473OfficialRaw as TrainSchedule;
+export const IR1581_OFFICIAL_FALLBACK = ir1581OfficialRaw as TrainSchedule;
+export const IR1661_OFFICIAL_FALLBACK = ir1661OfficialRaw as TrainSchedule;
+
+export const OFFICIAL_SCHEDULES_BY_TRAIN: Record<string, TrainSchedule> = {
+  "IRN 473": IRN473_OFFICIAL_FALLBACK,
+  "IR 1581": IR1581_OFFICIAL_FALLBACK,
+  "IR 1661": IR1661_OFFICIAL_FALLBACK,
+};
+
+function normalizeTrainKey(raw: string): string {
+  return raw.toUpperCase().replace(/[^0-9A-Z]/g, "");
+}
+
+export function getOfflineScheduleForTrain(trainNumber: string): TrainSchedule {
+  const key = normalizeTrainKey(trainNumber);
+  for (const sched of Object.values(OFFICIAL_SCHEDULES_BY_TRAIN)) {
+    const designation = sched.trip_key.train_number;
+    const numericSuffix = designation.split(" ").pop() ?? "";
+    if (key === normalizeTrainKey(designation) || key === normalizeTrainKey(numericSuffix)) {
+      return sched;
+    }
+  }
+  return IRN473_OFFICIAL_FALLBACK;
+}
+
+function summarizeSchedule(schedule: TrainSchedule): PublicTrainSummary {
+  return {
+    train_number: schedule.trip_key.train_number,
+    operator: schedule.trip_key.operator,
+    corridor_id: schedule.corridor_id,
+    origin: schedule.origin,
+    destination: schedule.destination,
+    service_date: schedule.trip_key.service_date,
+    schedule_edition: schedule.trip_key.schedule_edition,
+    source_license: schedule.source_license,
     provenance: "OBSERVED",
-  },
+  };
+}
+
+/**
+ * Full 3-train official CFR 2025–2026 catalog mirroring Zone 2 `GET /api/public/trains` (D-63).
+ */
+export const PUBLIC_TRAINS_FIXTURE: PublicTrainSummary[] = [
+  summarizeSchedule(IRN473_OFFICIAL_FALLBACK),
+  summarizeSchedule(IR1581_OFFICIAL_FALLBACK),
+  summarizeSchedule(IR1661_OFFICIAL_FALLBACK),
 ];
 
 /**
- * Deterministic offline Infofer cached snapshots for 0-GPS fallback & demo comparison.
+ * Deterministic offline Infofer cached snapshots for 0-GPS fallback & demo comparison (IRN 473).
  * Explicitly distinguishes INFOFER_IRIS_APPROX (station-passage approximation) vs
  * INFOFER_OPERATOR_GPS (TFC/ATC operator GPS) per Guardrail 7.
  */
@@ -71,15 +120,20 @@ export const OFFLINE_INFOFER_SNAPSHOTS: Record<
 };
 
 /**
- * Default 0-GPS schedule-first position payload: anchors on the first M300-linked
+ * Default 0-GPS schedule-first position payload: anchors on the first corridor-linked
  * timetable stop (matching Zone 2 Public API `GET /api/public/trains/{n}/position`).
  */
 export function buildScheduleFirstTelemetry(
   schedule: TrainSchedule = IRN473_OFFICIAL_FALLBACK
 ): AggregatedTrainTelemetry {
   const nowIso = new Date().toISOString();
+  const corridorPrefix = `${schedule.corridor_id}_SEG_`;
   const firstLinkedSegment =
-    schedule.stops.find((stop) => stop.segment_id !== null)?.segment_id ?? "M300_SEG_001";
+    schedule.stops.find(
+      (stop) => stop.segment_id !== null && stop.segment_id.startsWith(corridorPrefix)
+    )?.segment_id ??
+    schedule.stops.find((stop) => stop.segment_id !== null)?.segment_id ??
+    `${schedule.corridor_id}_SEG_001`;
 
   return {
     trip_key: schedule.trip_key,
@@ -95,8 +149,8 @@ export function buildScheduleFirstTelemetry(
 }
 
 /**
- * Geographic station anchors along Romanian Corridor M300 aligned with real
- * `segments_m300.parquet` segment IDs (D-34) for MapLibre rendering.
+ * Geographic station anchors along Romanian Corridors M300, M800, and M500 aligned with real
+ * `segments_<corridor>.parquet` segment IDs (D-34 / D-58 / D-60) for MapLibre rendering.
  */
 export interface CorridorStationAnchor {
   station_name: string;
@@ -159,7 +213,6 @@ export const M300_STATION_ANCHORS: CorridorStationAnchor[] = [
     lat: 44.92145,
     lon: 25.99979,
     official_cfr_km: 567.9,
-    is_major: true,
   },
   {
     station_name: "Brazi",
@@ -210,16 +263,65 @@ export const M300_STATION_ANCHORS: CorridorStationAnchor[] = [
   },
 ];
 
-export interface DemoReplayStepMeta {
-  label: string;
-  segment_id: string;
-  progress_m: number;
-  telemetry: AggregatedTrainTelemetry;
+function buildAnchorsFromSchedule(
+  schedule: TrainSchedule,
+  segments: RailSegment[],
+  majorSegmentIds: Set<string>,
+  shortLabels: Record<string, string>
+): CorridorStationAnchor[] {
+  const segById = new Map(segments.map((s) => [s.segment_id, s]));
+  const anchors: CorridorStationAnchor[] = [];
+  for (const stop of schedule.stops) {
+    if (!stop.segment_id) continue;
+    const seg = segById.get(stop.segment_id);
+    if (!seg) continue;
+    anchors.push({
+      station_name: stop.station_name,
+      short_label:
+        shortLabels[stop.segment_id] ??
+        stop.station_name.replace(/\s+Gr\.A$/i, "").replace(/\s+Hm\.$/i, ""),
+      segment_id: stop.segment_id,
+      lat: seg.center_lat,
+      lon: seg.center_lon,
+      official_cfr_km: stop.official_cfr_km ?? 0,
+      is_major: majorSegmentIds.has(stop.segment_id),
+    });
+  }
+  return anchors;
 }
+
+export const M800_STATION_ANCHORS: CorridorStationAnchor[] = buildAnchorsFromSchedule(
+  IR1581_OFFICIAL_FALLBACK,
+  M800_SEGMENTS_CORRIDOR,
+  new Set(["M800_SEG_001", "M800_SEG_147", "M800_SEG_223"]),
+  {
+    M800_SEG_001: "București N.",
+    M800_SEG_147: "Fetești",
+    M800_SEG_223: "Constanța",
+  }
+);
+
+export const M500_STATION_ANCHORS: CorridorStationAnchor[] = buildAnchorsFromSchedule(
+  IR1661_OFFICIAL_FALLBACK,
+  M500_SEGMENTS_CORRIDOR,
+  new Set(["M500_SEG_001", "M500_SEG_062", "M500_SEG_131", "M500_SEG_200"]),
+  {
+    M500_SEG_001: "București N.",
+    M500_SEG_062: "Ploiești Sud",
+    M500_SEG_131: "Buzău",
+    M500_SEG_200: "Focșani",
+  }
+);
+
+export const CORRIDOR_ANCHORS_BY_ID: Record<string, CorridorStationAnchor[]> = {
+  M300: M300_STATION_ANCHORS,
+  M800: M800_STATION_ANCHORS,
+  M500: M500_STATION_ANCHORS,
+};
 
 /**
  * Deterministic 5-step Brazi -> Buftea sequence matching P5 `:8002`
- * `POST /api/passenger/demo-replay` (`M300_SEG_116`, `123`, `128`, `138`, `151`).
+ * `POST /api/passenger/demo-replay` (`M300_SEG_116`, `123`, `128`, `138`, `151`) for IRN 473.
  */
 export const DEMO_REPLAY_STEPS: AggregatedTrainTelemetry[] = [
   {

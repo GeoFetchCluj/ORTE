@@ -18,6 +18,8 @@ import {
   STALENESS_EXPIRY_SEC,
   buildPassengerHeadline,
   formatAgeSeconds,
+  getCorridorRouteSummary,
+  isDemoReplaySupported,
   type ResolvedTelemetryState,
 } from "../services/telemetryLogic";
 import type {
@@ -58,6 +60,7 @@ export function PositionStatusCard({
   const provMeta = PROVENANCE_META[effective.provenance];
   const confMeta = CONFIDENCE_META[effective.confidence_class];
 
+  const { corridorTitle, originNote } = getCorridorRouteSummary(schedule);
   const { headline, subline } = buildPassengerHeadline(
     resolved,
     schedule,
@@ -68,6 +71,19 @@ export function PositionStatusCard({
   const isVolatileGps =
     effective.source_type === "GPS_AGGREGATED" || effective.source_type === "DEMO_REPLAY";
   const isHypothetical = effective.provenance === "HYPOTHETICAL";
+  const isLowSingle =
+    effective.source_type === "GPS_AGGREGATED" && effective.confidence_class === "LOW_SINGLE";
+  const isDiscordant =
+    effective.source_type === "GPS_AGGREGATED" && effective.confidence_class === "DISCORDANT";
+  const supportsDemo = isDemoReplaySupported(schedule.trip_key.train_number);
+
+  // Never show emerald high-confidence styling for LOW_SINGLE or DISCORDANT pings
+  const effectiveSourceTone = isLowSingle
+    ? "amber"
+    : isDiscordant
+      ? "rose"
+      : sourceMeta.tone;
+
   const freshnessPct = isVolatileGps
     ? Math.max(0, Math.min(100, (remainingFreshSec / STALENESS_EXPIRY_SEC) * 100))
     : 100;
@@ -77,11 +93,11 @@ export function PositionStatusCard({
       className={`hero-card ${isHypothetical ? "hero-card--hypothetical" : ""}`}
       aria-label="Live train status"
     >
-      {/* Unmistakable HYPOTHETICAL Demo Replay banner when active */}
+      {/* Unmistakable HYPOTHETICAL Demo Replay banner (violet #6D28D9) */}
       {isHypothetical && (
         <div className="hero-demo-strip" role="status">
           <div className="hero-demo-strip-copy">
-            <Sparkles size={14} aria-hidden="true" />
+            <Sparkles size={15} aria-hidden="true" />
             <span>
               <strong>HYPOTHETICAL</strong> · Synthetic Demo Replay (not live GPS)
             </span>
@@ -101,7 +117,7 @@ export function PositionStatusCard({
       {/* Clean 120 s staleness auto-expiry notice */}
       {isStaleExpired && revertedFromSource && (
         <div className="hero-expiry-strip" role="status">
-          <AlertTriangle size={14} aria-hidden="true" />
+          <AlertTriangle size={15} aria-hidden="true" />
           <span>
             <strong>120 s auto-expiry:</strong> <code>{revertedFromSource}</code> expired and
             reverted to <strong>{sourceMeta.consumerLabel}</strong>.
@@ -109,16 +125,15 @@ export function PositionStatusCard({
         </div>
       )}
 
-      {/* Top identity row: IRN 473 badge + Brașov -> București Nord */}
+      {/* Top identity row: Train badge + Corridor pill + Route */}
       <div className="hero-identity-row">
-        <span className="train-badge">{schedule.trip_key.train_number}</span>
+        <div className="hero-badges-col">
+          <span className="train-badge">{schedule.trip_key.train_number}</span>
+          <span className="corridor-chip">{schedule.corridor_id}</span>
+        </div>
         <div className="route-copy">
-          <h2 className="route-title">Brașov → București Nord</h2>
-          {schedule.origin && !schedule.origin.toLowerCase().includes("bra") && (
-            <span className="route-origin-note">
-              International service from {schedule.origin} · {schedule.trip_key.operator}
-            </span>
-          )}
+          <h2 className="route-title">{corridorTitle}</h2>
+          {originNote && <span className="route-origin-note">{originNote}</span>}
         </div>
       </div>
 
@@ -128,11 +143,11 @@ export function PositionStatusCard({
         <p className="hero-subline">{subline}</p>
       </div>
 
-      {/* Crisp semantic pills */}
+      {/* Consistent Gate 4 Provenance & Confidence Pills */}
       <div className="hero-pills" aria-label="Data source and provenance">
-        <span className={`pill pill--${sourceMeta.tone}`}>
-          <Radio size={11} aria-hidden="true" />
-          <span>{sourceMeta.consumerLabel}</span>
+        <span className={`pill pill--${effectiveSourceTone}`}>
+          <Radio size={12} aria-hidden="true" />
+          <span>{isLowSingle ? "Your Phone (Local)" : sourceMeta.consumerLabel}</span>
         </span>
         <span className={`pill pill--prov-${provMeta.tone}`}>
           <span>{provMeta.label}</span>
@@ -149,11 +164,11 @@ export function PositionStatusCard({
         <div className="freshness-inline">
           <div className="freshness-inline-top">
             <span className="freshness-age">
-              <Clock size={12} aria-hidden="true" />
+              <Clock size={13} aria-hidden="true" />
               <span>{formatAgeSeconds(effectiveAgeSec)} ago</span>
             </span>
             <span className="freshness-rem">
-              Expires in <strong>{remainingFreshSec}s</strong>
+              Auto-expires in <strong>{remainingFreshSec} s</strong>
             </span>
           </div>
           <div
@@ -169,8 +184,10 @@ export function PositionStatusCard({
                 remainingFreshSec <= 25
                   ? "staleness-fill--danger"
                   : isHypothetical
-                    ? "staleness-fill--amber"
-                    : "staleness-fill--ok"
+                    ? "staleness-fill--violet"
+                    : isLowSingle
+                      ? "staleness-fill--amber"
+                      : "staleness-fill--emerald"
               }`}
               style={{ width: `${freshnessPct}%` }}
             />
@@ -194,7 +211,13 @@ export function PositionStatusCard({
 
         <button type="button" className="btn-hero-secondary" onClick={onTryDemoReplay}>
           <FlaskConical size={16} aria-hidden="true" />
-          <span>{isHypothetical ? "Demo Controls" : "Try Demo Replay"}</span>
+          <span>
+            {isHypothetical
+              ? "Demo Controls"
+              : supportsDemo
+                ? "Try Demo Replay"
+                : "Run M300 Demo (IRN 473)"}
+          </span>
         </button>
       </div>
 
@@ -207,7 +230,7 @@ export function PositionStatusCard({
           aria-expanded={detailsOpen}
         >
           <span className="details-toggle-label">
-            <ShieldCheck size={14} aria-hidden="true" />
+            <ShieldCheck size={15} aria-hidden="true" />
             <span>Data Source &amp; Privacy Details</span>
           </span>
           {detailsOpen ? (
@@ -288,8 +311,9 @@ export function PositionStatusCard({
               <div className="tech-meta-row">
                 <dt>Zone 2 Privacy &amp; Isolation</dt>
                 <dd>
-                  {apiMode === "LIVE_PUBLIC_API" ? "Public API :8002" : "Offline Fixtures"} · RAM-only
-                  60 s window / 120 s expiry · Zero stored GPS/IDs · Isolated from Zone 1
+                  {apiMode === "LIVE_PUBLIC_API" ? "Public API :8002" : "Offline Official Snapshots"}{" "}
+                  · RAM-only 60 s window / 120 s expiry · Zero stored GPS or device IDs · Strictly
+                  isolated Public Zone 2
                 </dd>
               </div>
             </dl>

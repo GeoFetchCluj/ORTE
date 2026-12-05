@@ -5,6 +5,8 @@
 
 export type ProvenanceTag = "OBSERVED" | "MODELED" | "HYPOTHETICAL";
 
+export type CorridorId = "M300" | "M800" | "M500";
+
 export type PositionSourceType =
   | "SCHEDULE"
   | "INFOFER_OPERATOR_GPS"
@@ -104,6 +106,7 @@ export interface PublicHealthResponse {
   service: string;
   zone: string;
   isolated_from_internal_db: boolean;
+  m300_volunteer_covered_segment_count?: number;
 }
 
 export interface PublicTrainSummary {

@@ -1,0 +1,226 @@
+{
+  "trip_key": {
+    "operator": "CFR Călători",
+    "train_number": "IR 1581",
+    "service_date": "2026-12-12",
+    "direction": "DOWN",
+    "schedule_edition": "2025-2026_OGL_20251203"
+  },
+  "corridor_id": "M800",
+  "origin": "Bucureşti Nord Gr.A",
+  "destination": "Constanţa",
+  "source_license": "OGL-ROU-1.0",
+  "provenance": "OBSERVED",
+  "stops": [
+    {
+      "station_name": "Bucureşti Nord Gr.A",
+      "stop_type": "ORIGIN",
+      "arrival_local": null,
+      "departure_local": "08:17",
+      "arrival_day_offset": null,
+      "departure_day_offset": 0,
+      "official_cfr_km": 0.0,
+      "segment_id": "M800_SEG_001"
+    },
+    {
+      "station_name": "Bucureşti Băneasa Hm.",
+      "stop_type": "PASS",
+      "arrival_local": "08:24",
+      "departure_local": "08:24",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 6.8,
+      "segment_id": "M800_SEG_008"
+    },
+    {
+      "station_name": "Pantelimon",
+      "stop_type": "PASS",
+      "arrival_local": "08:31",
+      "departure_local": "08:31",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 16.345,
+      "segment_id": "M800_SEG_018"
+    },
+    {
+      "station_name": "Brăneşti Hm.",
+      "stop_type": "PASS",
+      "arrival_local": "08:38",
+      "departure_local": "08:38",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 29.75,
+      "segment_id": "M800_SEG_031"
+    },
+    {
+      "station_name": "Fundulea Hm.",
+      "stop_type": "PASS",
+      "arrival_local": "08:43",
+      "departure_local": "08:43",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 41.968,
+      "segment_id": "M800_SEG_043"
+    },
+    {
+      "station_name": "Săruleşti",
+      "stop_type": "PASS",
+      "arrival_local": "08:48",
+      "departure_local": "08:48",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 53.585,
+      "segment_id": "M800_SEG_055"
+    },
+    {
+      "station_name": "Lehliu",
+      "stop_type": "PASS",
+      "arrival_local": "08:55",
+      "departure_local": "08:55",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 69.85,
+      "segment_id": "M800_SEG_071"
+    },
+    {
+      "station_name": "Dor Mărunt Hm.",
+      "stop_type": "PASS",
+      "arrival_local": "08:58",
+      "departure_local": "08:58",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 77.793,
+      "segment_id": "M800_SEG_079"
+    },
+    {
+      "station_name": "Dragoş Vodă Hm.",
+      "stop_type": "PASS",
+      "arrival_local": "09:06",
+      "departure_local": "09:06",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 96.048,
+      "segment_id": "M800_SEG_097"
+    },
+    {
+      "station_name": "Ciulniţa",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "09:13",
+      "departure_local": "09:14",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 109.133,
+      "segment_id": "M800_SEG_110"
+    },
+    {
+      "station_name": "Perişoru Hm.",
+      "stop_type": "PASS",
+      "arrival_local": "09:21",
+      "departure_local": "09:21",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 121.428,
+      "segment_id": "M800_SEG_122"
+    },
+    {
+      "station_name": "Jegălia Hm.",
+      "stop_type": "PASS",
+      "arrival_local": "09:24",
+      "departure_local": "09:24",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 127.721,
+      "segment_id": "M800_SEG_128"
+    },
+    {
+      "station_name": "Bărăganu Hm.",
+      "stop_type": "PASS",
+      "arrival_local": "09:28",
+      "departure_local": "09:28",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 136.7,
+      "segment_id": "M800_SEG_137"
+    },
+    {
+      "station_name": "Feteşti",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "09:36",
+      "departure_local": "09:37",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 146.556,
+      "segment_id": "M800_SEG_147"
+    },
+    {
+      "station_name": "Cernavodă Pod",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "09:53",
+      "departure_local": "09:54",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 166.523,
+      "segment_id": "M800_SEG_167"
+    },
+    {
+      "station_name": "Saligny Hm.",
+      "stop_type": "PASS",
+      "arrival_local": "10:00",
+      "departure_local": "10:00",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 173.767,
+      "segment_id": "M800_SEG_174"
+    },
+    {
+      "station_name": "Mircea Vodă Hm.",
+      "stop_type": "PASS",
+      "arrival_local": "10:03",
+      "departure_local": "10:03",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 180.023,
+      "segment_id": "M800_SEG_180"
+    },
+    {
+      "station_name": "Medgidia",
+      "stop_type": "COMMERCIAL",
+      "arrival_local": "10:09",
+      "departure_local": "10:10",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 190.462,
+      "segment_id": "M800_SEG_190"
+    },
+    {
+      "station_name": "Basarabi",
+      "stop_type": "PASS",
+      "arrival_local": "10:20",
+      "departure_local": "10:20",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 207.561,
+      "segment_id": "M800_SEG_207"
+    },
+    {
+      "station_name": "Palas",
+      "stop_type": "PASS",
+      "arrival_local": "10:27",
+      "departure_local": "10:27",
+      "arrival_day_offset": 0,
+      "departure_day_offset": 0,
+      "official_cfr_km": 220.996,
+      "segment_id": "M800_SEG_220"
+    },
+    {
+      "station_name": "Constanţa",
+      "stop_type": "DESTINATION",
+      "arrival_local": "10:33",
+      "departure_local": null,
+      "arrival_day_offset": 0,
+      "departure_day_offset": null,
+      "official_cfr_km": 224.884,
+      "segment_id": "M800_SEG_223"
+    }
+  ]
+}

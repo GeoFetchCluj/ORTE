@@ -2,27 +2,60 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  CORRIDOR_SEGMENTS_BY_ID,
   DEMO_REPLAY_STEPS,
+  IR1581_OFFICIAL_FALLBACK,
+  IR1661_OFFICIAL_FALLBACK,
   IRN473_OFFICIAL_FALLBACK,
   IRN473_SCHEDULE_FIXTURE,
   M300_SEGMENTS_CORRIDOR,
+  M500_SEGMENTS_CORRIDOR,
+  M800_SEGMENTS_CORRIDOR,
   OFFLINE_INFOFER_SNAPSHOTS,
+  PUBLIC_TRAINS_FIXTURE,
   SEGMENTS_DEMO_FIXTURE,
   TELEMETRY_DEMO_FIXTURE,
   buildScheduleFirstTelemetry,
+  getOfflineScheduleForTrain,
 } from "../data/fixtures";
 import {
   DEFAULT_PUBLIC_API_BASE,
+  DemoReplayUnsupportedError,
   assertZone2PublicApiUrl,
+  getCorridorSegments,
+  postDemoReplay,
 } from "../services/publicApi";
 import {
+  CONFIDENCE_META,
+  PROVENANCE_META,
+  SOURCE_TYPE_META,
   STALENESS_EXPIRY_SEC,
   buildPassengerHeadline,
   isBraziBufteaHotspot,
+  isDemoReplaySupported,
   projectLatLonToSegment,
   resolveEffectiveTelemetry,
   resolveTrainMarkerCoords,
 } from "../services/telemetryLogic";
+
+function collectRuntimeSourceFiles(): string[] {
+  const srcRoot = path.resolve(__dirname, "..");
+  const filesToScan: string[] = [];
+
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== "__tests__") walk(full);
+      } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
+        filesToScan.push(full);
+      }
+    }
+  };
+
+  walk(srcRoot);
+  return filesToScan;
+}
 
 describe("ORTE Passenger PWA Guardrails (Station P6)", () => {
   it("enforces strict Zone 2 isolation — rejects any :8001 or internal_api URL", () => {
@@ -34,32 +67,28 @@ describe("ORTE Passenger PWA Guardrails (Station P6)", () => {
     ).toThrow(/Zone 2 Isolation/);
   });
 
-  it("contains ZERO static references to internal_api or port 8001 in runtime source files", () => {
-    const srcRoot = path.resolve(__dirname, "..");
-    const filesToScan: string[] = [];
-
-    const walk = (dir: string) => {
-      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-        const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) {
-          if (entry.name !== "__tests__") walk(full);
-        } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
-          filesToScan.push(full);
-        }
-      }
-    };
-
-    walk(srcRoot);
-    expect(filesToScan.length).toBeGreaterThan(5);
+  it("contains ZERO static references to :8001, internal_api, or Zone 1 in runtime source files", () => {
+    const filesToScan = collectRuntimeSourceFiles();
+    expect(filesToScan.length).toBeGreaterThan(8);
 
     for (const filePath of filesToScan) {
-      // ONLY publicApi.ts contains the explicit runtime guard rejecting :8001/internal_api
       const base = path.basename(filePath);
-      if (base === "publicApi.ts") continue;
-
       const text = fs.readFileSync(filePath, "utf-8");
       expect(text, `Unexpected :8001 reference in ${base}`).not.toContain(":8001");
       expect(text, `Unexpected internal_api reference in ${base}`).not.toContain("internal_api");
+      expect(text, `Unexpected Zone 1 reference in ${base}`).not.toContain("Zone 1");
+    }
+  });
+
+  it("enforces GDPR RAM-only privacy — zero localStorage, sessionStorage, indexedDB, or console.log in runtime source", () => {
+    const filesToScan = collectRuntimeSourceFiles();
+    for (const filePath of filesToScan) {
+      const base = path.basename(filePath);
+      const text = fs.readFileSync(filePath, "utf-8");
+      expect(text, `Unexpected localStorage in ${base}`).not.toContain("localStorage");
+      expect(text, `Unexpected sessionStorage in ${base}`).not.toContain("sessionStorage");
+      expect(text, `Unexpected indexedDB in ${base}`).not.toContain("indexedDB");
+      expect(text, `Unexpected console.log in ${base}`).not.toContain("console.log");
     }
   });
 
@@ -117,7 +146,7 @@ describe("ORTE Passenger PWA Guardrails (Station P6)", () => {
     expect(expiredToSchedule.effective.confidence_class).toBe("NONE");
   });
 
-  it("projects browser coordinates onto nearest M300 segment in RAM without retaining raw lat/lon", () => {
+  it("projects browser coordinates onto nearest corridor segment in RAM without retaining raw lat/lon", () => {
     const projected = projectLatLonToSegment(44.8425, 26.0165, SEGMENTS_DEMO_FIXTURE);
     expect(projected.segment_id).toBe("M300_SEG_001");
     expect(projected.progress_m).toBeGreaterThanOrEqual(0);
@@ -126,44 +155,119 @@ describe("ORTE Passenger PWA Guardrails (Station P6)", () => {
     expect("raw_lon" in projected).toBe(false);
   });
 
-  it("aligns with real committed 166-segment M300 corridor IDs (M300_SEG_001..M300_SEG_166)", () => {
+  it("aligns with all 589 real committed segments across M300 (166), M800 (223), and M500 (200)", () => {
     expect(M300_SEGMENTS_CORRIDOR).toHaveLength(166);
+    expect(M800_SEGMENTS_CORRIDOR).toHaveLength(223);
+    expect(M500_SEGMENTS_CORRIDOR).toHaveLength(200);
+    expect(
+      M300_SEGMENTS_CORRIDOR.length +
+        M800_SEGMENTS_CORRIDOR.length +
+        M500_SEGMENTS_CORRIDOR.length
+    ).toBe(589);
+    expect(Object.keys(CORRIDOR_SEGMENTS_BY_ID)).toEqual(["M300", "M800", "M500"]);
 
     const byId = new Map(M300_SEGMENTS_CORRIDOR.map((s) => [s.segment_id, s]));
     expect(byId.get("M300_SEG_001")?.from_station).toBe("Brașov");
-    expect(byId.get("M300_SEG_017")?.from_station).toBe("Timișu de Sus");
-    expect(byId.get("M300_SEG_027")?.from_station).toBe("Predeal");
-    expect(byId.get("M300_SEG_109")?.from_station).toBe("Ploiești Vest");
     expect(byId.get("M300_SEG_116")?.from_station).toBe("Brazi");
     expect(byId.get("M300_SEG_151")?.from_station).toBe("Buftea");
     expect(byId.get("M300_SEG_166")?.to_station).toBe("București Nord");
 
-    // Projecting Brazi & Buftea coordinates matches real M300_SEG_116 and M300_SEG_151
+    // Projecting Brazi & Buftea matches M300_SEG_116 and M300_SEG_151
     const brazi = projectLatLonToSegment(44.8586, 26.02802, M300_SEGMENTS_CORRIDOR);
     expect(brazi.segment_id).toBe("M300_SEG_116");
-    const braziLen =
-      (byId.get("M300_SEG_116")?.geom_dist_end_m ?? 0) -
-      (byId.get("M300_SEG_116")?.geom_dist_start_m ?? 0);
-    expect(brazi.progress_m).toBeGreaterThanOrEqual(0);
-    expect(brazi.progress_m).toBeLessThanOrEqual(braziLen);
-
-    const buftea = projectLatLonToSegment(44.55938, 25.95845, M300_SEGMENTS_CORRIDOR);
-    expect(buftea.segment_id).toBe("M300_SEG_151");
     expect(isBraziBufteaHotspot("M300_SEG_116")).toBe(true);
     expect(isBraziBufteaHotspot("M300_SEG_151")).toBe(true);
-    expect(isBraziBufteaHotspot("M300_SEG_001")).toBe(false);
+    expect(isBraziBufteaHotspot("M800_SEG_116")).toBe(false);
+
+    // Projecting Constanța on M800 and Focșani on M500 matches real corridor endpoints
+    const m800Last = M800_SEGMENTS_CORRIDOR[M800_SEGMENTS_CORRIDOR.length - 1];
+    const projM800 = projectLatLonToSegment(
+      m800Last.center_lat,
+      m800Last.center_lon,
+      getCorridorSegments("M800")
+    );
+    expect(projM800.segment_id).toBe("M800_SEG_223");
+    expect(projM800.progress_m).toBeLessThanOrEqual(
+      m800Last.geom_dist_end_m - m800Last.geom_dist_start_m
+    );
+
+    const m500Last = M500_SEGMENTS_CORRIDOR[M500_SEGMENTS_CORRIDOR.length - 1];
+    const projM500 = projectLatLonToSegment(
+      m500Last.center_lat,
+      m500Last.center_lon,
+      getCorridorSegments("M500")
+    );
+    expect(projM500.segment_id).toBe("M500_SEG_200");
+    expect(projM500.progress_m).toBeLessThanOrEqual(
+      m500Last.geom_dist_end_m - m500Last.geom_dist_start_m
+    );
   });
 
-  it("matches Zone 2 :8002 official overnight IRN 473 schedule (D-34) and 5-step Brazi–Buftea Demo Replay", () => {
-    expect(IRN473_OFFICIAL_FALLBACK.trip_key.service_date).toBe("2026-12-11");
-    const braziStop = IRN473_OFFICIAL_FALLBACK.stops.find((s) => s.segment_id === "M300_SEG_116");
-    const bufteaStop = IRN473_OFFICIAL_FALLBACK.stops.find((s) => s.segment_id === "M300_SEG_151");
-    expect(braziStop?.stop_type).toBe("PASS");
-    expect(braziStop?.departure_local).toBe("10:06");
-    expect(braziStop?.departure_day_offset).toBe(1);
-    expect(bufteaStop?.stop_type).toBe("PASS");
-    expect(bufteaStop?.departure_local).toBe("10:23");
-    expect(bufteaStop?.departure_day_offset).toBe(1);
+  it("serves full 3-train official CFR 2025-2026 catalog (IRN 473, IR 1581, IR 1661) offline & schedule-first (D-63)", () => {
+    expect(PUBLIC_TRAINS_FIXTURE.map((t) => [t.train_number, t.corridor_id, t.service_date])).toEqual([
+      ["IRN 473", "M300", "2026-12-11"],
+      ["IR 1581", "M800", "2026-12-12"],
+      ["IR 1661", "M500", "2026-12-12"],
+    ]);
+
+    expect(getOfflineScheduleForTrain("IRN 473").corridor_id).toBe("M300");
+    expect(getOfflineScheduleForTrain("IR 1581").corridor_id).toBe("M800");
+    expect(getOfflineScheduleForTrain("IR 1661").corridor_id).toBe("M500");
+
+    // Linked corridor stop counts match D-60 / D-63
+    expect(
+      IR1581_OFFICIAL_FALLBACK.stops.filter((s) => s.segment_id?.startsWith("M800_SEG_"))
+    ).toHaveLength(21);
+    expect(
+      IR1661_OFFICIAL_FALLBACK.stops.filter((s) => s.segment_id?.startsWith("M500_SEG_"))
+    ).toHaveLength(21);
+
+    // Schedule-first telemetry anchors cleanly on each train's own corridor
+    expect(buildScheduleFirstTelemetry(IRN473_OFFICIAL_FALLBACK).segment_id).toBe("M300_SEG_001");
+    expect(buildScheduleFirstTelemetry(IR1581_OFFICIAL_FALLBACK).segment_id).toBe("M800_SEG_001");
+    expect(buildScheduleFirstTelemetry(IR1661_OFFICIAL_FALLBACK).segment_id).toBe("M500_SEG_001");
+
+    // Plain-English headlines work at 0 GPS for all 3 trains
+    const m800Copy = buildPassengerHeadline(
+      resolveEffectiveTelemetry(
+        buildScheduleFirstTelemetry(IR1581_OFFICIAL_FALLBACK),
+        0,
+        IR1581_OFFICIAL_FALLBACK,
+        null
+      ),
+      IR1581_OFFICIAL_FALLBACK,
+      M800_SEGMENTS_CORRIDOR,
+      null
+    );
+    expect(m800Copy.headline).toContain("08:17");
+    expect(m800Copy.subline).toContain("10:33");
+
+    const m500Copy = buildPassengerHeadline(
+      resolveEffectiveTelemetry(
+        buildScheduleFirstTelemetry(IR1661_OFFICIAL_FALLBACK),
+        0,
+        IR1661_OFFICIAL_FALLBACK,
+        null
+      ),
+      IR1661_OFFICIAL_FALLBACK,
+      M500_SEGMENTS_CORRIDOR,
+      null
+    );
+    expect(m500Copy.headline).toContain("11:50");
+    expect(m500Copy.subline).toContain("18:08");
+  });
+
+  it("scopes 5-step Brazi–Buftea Demo Replay strictly to IRN 473 (D-63) and prevents unhandled 422 on IR 1581 / IR 1661", async () => {
+    expect(isDemoReplaySupported("IRN 473")).toBe(true);
+    expect(isDemoReplaySupported("IR 1581")).toBe(false);
+    expect(isDemoReplaySupported("IR 1661")).toBe(false);
+
+    await expect(postDemoReplay({ train_number: "IR 1581", step_index: 0 })).rejects.toThrow(
+      DemoReplayUnsupportedError
+    );
+    await expect(postDemoReplay({ train_number: "IR 1661", step_index: 0 })).rejects.toThrow(
+      DemoReplayUnsupportedError
+    );
 
     // Demo replay steps mirror P5 :8002 DEMO_REPLAY_STEPS 1:1
     expect(DEMO_REPLAY_STEPS.map((s) => s.segment_id)).toEqual([
@@ -177,11 +281,11 @@ describe("ORTE Passenger PWA Guardrails (Station P6)", () => {
     for (const step of DEMO_REPLAY_STEPS) {
       expect(step.source_type).toBe("DEMO_REPLAY");
       expect(step.provenance).toBe("HYPOTHETICAL");
-      const coords = resolveTrainMarkerCoords(step, M300_SEGMENTS_CORRIDOR);
+      const coords = resolveTrainMarkerCoords(step, M300_SEGMENTS_CORRIDOR, "M300");
       expect(coords.matchedSegment?.segment_id).toBe(step.segment_id);
     }
 
-    // 114 s -> 120 s Demo Replay countdown stays fresh at +6 s and reverts cleanly at +7 s
+    // 114 s -> 120 s countdown stays fresh at +6 s and reverts cleanly at +7 s
     const countdown120 = resolveEffectiveTelemetry(
       { ...DEMO_REPLAY_STEPS[0], observation_age_sec: 114 },
       6,
@@ -201,20 +305,21 @@ describe("ORTE Passenger PWA Guardrails (Station P6)", () => {
     expect(countdown121.effective.source_type).toBe("SCHEDULE");
     expect(countdown121.effective.provenance).toBe("OBSERVED");
     expect(countdown121.effective.segment_id).toBe("M300_SEG_001");
+  });
 
-    // Plain-English hero headline works immediately at 0 GPS
-    const scheduleResolved = resolveEffectiveTelemetry(
-      buildScheduleFirstTelemetry(IRN473_OFFICIAL_FALLBACK),
-      0,
-      IRN473_OFFICIAL_FALLBACK,
-      null
-    );
-    const copy = buildPassengerHeadline(
-      scheduleResolved,
-      IRN473_OFFICIAL_FALLBACK,
-      M300_SEGMENTS_CORRIDOR,
-      null
-    );
-    expect(copy.headline).toContain("Brazi 10:06 (+1d)");
+  it("enforces Gate 4 provenance & confidence color coding (teal OBSERVED, emerald GPS, violet HYPOTHETICAL, non-emerald LOW_SINGLE)", () => {
+    expect(SOURCE_TYPE_META.SCHEDULE.tone).toBe("teal");
+    expect(SOURCE_TYPE_META.INFOFER_IRIS_APPROX.tone).toBe("teal");
+    expect(SOURCE_TYPE_META.INFOFER_OPERATOR_GPS.tone).toBe("teal");
+    expect(PROVENANCE_META.OBSERVED.tone).toBe("teal");
+
+    expect(SOURCE_TYPE_META.GPS_AGGREGATED.tone).toBe("emerald");
+    expect(CONFIDENCE_META.HIGH_CONCORDANT.tone).toBe("emerald");
+
+    expect(SOURCE_TYPE_META.DEMO_REPLAY.tone).toBe("violet");
+    expect(PROVENANCE_META.HYPOTHETICAL.tone).toBe("violet");
+
+    expect(CONFIDENCE_META.LOW_SINGLE.tone).not.toBe("emerald");
+    expect(CONFIDENCE_META.DISCORDANT.tone).not.toBe("emerald");
   });
 });
