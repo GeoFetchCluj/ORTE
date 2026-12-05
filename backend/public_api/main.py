@@ -15,10 +15,12 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, date, datetime, timedelta
 from functools import cache
 from itertools import groupby
+from math import isfinite
+from os import getenv
 from pathlib import Path
 from typing import Literal
 
@@ -42,10 +44,13 @@ from contracts.schemas import (
 
 PROCESSED_DIR = Path(__file__).resolve().parents[2] / "data" / "processed"
 SCHEDULE_PARQUET = PROCESSED_DIR / "irn473_schedule.parquet"
+ANCHOR_SCHEDULE_PARQUET = PROCESSED_DIR / "anchor_trains_schedule.parquet"
 SEGMENTS_PARQUET = PROCESSED_DIR / "segments_m300.parquet"
 INFOFER_SNAPSHOT_PARQUET = PROCESSED_DIR / "infofer_snapshot.parquet"
+DAYTIME_DEMO_SERVICE_DATE = date(2026, 12, 12)
 # The Demo Day morning arrival belongs to the December 11 departure from Lokoshaza.
-DEMO_SERVICE_DATE = date(2026, 12, 11)
+IRN473_SERVICE_DATE = date(2026, 12, 11)
+DEMO_REPLAY_TRAIN = "IRN 473"
 PASSENGER_STOP_TYPES = {"ORIGIN", "COMMERCIAL", "DESTINATION"}
 # Brazi, one segment en route to Crivina, Crivina, Periș, and Buftea.
 DEMO_REPLAY_STEPS = (
@@ -82,6 +87,27 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             application.state.telemetry_bridge = None
 
 
+def _cors_origins(extra_origins: str) -> list[str]:
+    origins = ["http://127.0.0.1:5174", "http://127.0.0.1:4174"]
+    for candidate in extra_origins.split(","):
+        candidate = candidate.strip()
+        if "*" in candidate or any(char.isspace() for char in candidate):
+            continue
+        try:
+            url = httpx.URL(candidate)
+        except httpx.InvalidURL:
+            continue
+        if (
+            url.scheme in {"http", "https"}
+            and url.host
+            and not url.userinfo
+            and url.raw_path == b"/"
+            and not url.fragment
+        ):
+            origins.append(f"{url.scheme}://{url.netloc.decode('ascii')}")
+    return list(dict.fromkeys(origins))
+
+
 app = FastAPI(
     title="ORTE Public Passenger PWA API (Zone 2)",
     version="0.1.0",
@@ -93,14 +119,15 @@ app = FastAPI(
 )
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://127.0.0.1:5174", "http://127.0.0.1:4174"],
+    allow_origins=_cors_origins(getenv("PUBLIC_CORS_EXTRA_ORIGINS", "")),
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
 
 
+@app.exception_handler(422)
 @app.exception_handler(RequestValidationError)
-async def invalid_request(_request: Request, _error: RequestValidationError) -> JSONResponse:
+async def invalid_request(_request: Request, _error: Exception) -> JSONResponse:
     """Use a fixed error body so invalid submissions cannot echo tokens or coordinates."""
     return JSONResponse(
         status_code=422,
@@ -161,27 +188,41 @@ class DemoReplayRequest(_PassengerRequest):
 
 
 @cache
-def _segment_lengths() -> dict[tuple[str, str], float]:
+def _segment_lengths(corridor_id: str) -> dict[str, float]:
+    path = {
+        "M300": SEGMENTS_PARQUET,
+        "M800": PROCESSED_DIR / "segments_m800.parquet",
+        "M500": PROCESSED_DIR / "segments_m500.parquet",
+    }[corridor_id]
     table = read_table(
-        SEGMENTS_PARQUET,
+        path,
         columns=["corridor_id", "segment_id", "geom_dist_start_m", "geom_dist_end_m"],
-    )
-    return {
-        (row["corridor_id"], row["segment_id"]): row["geom_dist_end_m"] - row["geom_dist_start_m"]
-        for row in table.to_pylist()
-    }
+    ).sort_by([("geom_dist_start_m", "ascending")])
+    lengths = {}
+    for row in table.to_pylist():
+        length = row["geom_dist_end_m"] - row["geom_dist_start_m"]
+        if row["corridor_id"] != corridor_id or not isfinite(length) or length <= 0:
+            raise ValueError("Invalid corridor segment lengths")
+        lengths[row["segment_id"]] = length
+    return lengths
 
 
-@cache
-def _load_schedules() -> tuple[TrainSchedule, ...]:
-    """Read the committed CFR timetable without consulting the internal service."""
-    rows = read_table(SCHEDULE_PARQUET).sort_by(
-        [("train_number", "ascending"), ("seq", "ascending")]
-    )
+def _available_segment_lengths(corridor_id: str) -> dict[str, float]:
+    try:
+        return _segment_lengths(corridor_id)
+    except (OSError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=503, detail="Corridor segments unavailable") from exc
+
+
+def _read_schedules(path: Path) -> list[TrainSchedule]:
+    rows = read_table(path).sort_by([("train_number", "ascending"), ("seq", "ascending")])
     schedules = []
-    for _, train_rows in groupby(rows.to_pylist(), key=lambda row: row["train_number"]):
+    for train_number, train_rows in groupby(rows.to_pylist(), key=lambda row: row["train_number"]):
         stops_in_order = list(train_rows)
         head = stops_in_order[0]
+        service_date = (
+            IRN473_SERVICE_DATE if train_number == DEMO_REPLAY_TRAIN else DAYTIME_DEMO_SERVICE_DATE
+        )
         stops = [
             TrainScheduleStop.model_validate(row)
             for row in stops_in_order
@@ -191,13 +232,23 @@ def _load_schedules() -> tuple[TrainSchedule, ...]:
             TrainSchedule.model_validate(
                 {
                     **head,
-                    "trip_key": {**head, "service_date": DEMO_SERVICE_DATE},
+                    "trip_key": {**head, "service_date": service_date},
                     "stops": stops,
                 }
             )
         )
+    return schedules
+
+
+@cache
+def _load_schedules() -> tuple[TrainSchedule, ...]:
+    """Read both committed CFR artifacts, with IRN 473 first for existing PWA clients."""
+    schedules = _read_schedules(SCHEDULE_PARQUET)
     if not schedules:
         raise ValueError("Empty official schedule")
+    # Minimal isolated runs may only have the M300 schedule.
+    with suppress(FileNotFoundError):
+        schedules.extend(_read_schedules(ANCHOR_SCHEDULE_PARQUET))
     return tuple(schedules)
 
 
@@ -213,13 +264,15 @@ def _train_lookup_key(train_number: str) -> str:
 
 
 @app.get("/health", tags=["system"])
-async def health() -> dict[str, str | bool]:
+async def health(response: Response) -> dict[str, str | bool | int]:
     """Return Zone 2 service health and architectural isolation status."""
+    response.headers["Cache-Control"] = "no-store"
     return {
         "status": "ok",
         "service": "public_api",
         "zone": "ZONE_2_PUBLIC_PASSENGER",
         "isolated_from_internal_db": True,
+        "m300_volunteer_covered_segment_count": gps_aggregator.covered_segment_count("M300"),
     }
 
 
@@ -257,7 +310,9 @@ def train_position(train_number: str, response: Response) -> AggregatedTrainTele
 
     # An official stop gives a corridor anchor. The timetable alone supplies no live progress.
     station_segments = {
-        stop.station_name.casefold(): stop.segment_id for stop in schedule.stops if stop.segment_id
+        stop.station_name.casefold(): stop.segment_id
+        for stop in schedule.stops
+        if stop.segment_id and stop.segment_id.startswith(f"{schedule.corridor_id}_SEG_")
     }
     snapshot = load_cached_infofer_snapshot(
         schedule.trip_key, snapshot_parquet_path=INFOFER_SNAPSHOT_PARQUET, now_utc=now
@@ -276,12 +331,21 @@ def train_position(train_number: str, response: Response) -> AggregatedTrainTele
         )
 
     segment_id = next(iter(station_segments.values()), None)
+    progress_m = 0.0
     if segment_id is None:
-        raise HTTPException(status_code=503, detail="No scheduled corridor position available")
+        # Older daytime timetables may lack linked stops. Use the real corridor entry.
+        lengths = _available_segment_lengths(schedule.corridor_id)
+        if not lengths:
+            raise HTTPException(status_code=503, detail="No scheduled corridor position available")
+        if schedule.trip_key.direction == "UP":
+            segment_id = next(reversed(lengths))
+            progress_m = lengths[segment_id]
+        else:
+            segment_id = next(iter(lengths))
     return AggregatedTrainTelemetry(
         trip_key=schedule.trip_key,
         segment_id=segment_id,
-        progress_m=0,
+        progress_m=progress_m,
         window_start_utc=now,
         window_end_utc=now,
         observation_age_sec=0,
@@ -305,7 +369,7 @@ def location_session(body: LocationSessionRequest, response: Response) -> Locati
         status = "started"
     else:
         if body.ephemeral_token is None:
-            raise HTTPException(status_code=422, detail="A session token is required")
+            raise HTTPException(status_code=422)
         gps_aggregator.stop_session(
             ephemeral_token=body.ephemeral_token, trip_key=trip_key, now_utc=now
         )
@@ -335,26 +399,24 @@ def passenger_observation(
     response.headers["Cache-Control"] = "no-store"
     schedule = train_schedule(body.trip_key.train_number)
     if body.trip_key.model_dump() != schedule.trip_key.model_dump():
-        raise HTTPException(status_code=422, detail="Trip does not match the official timetable")
+        raise HTTPException(status_code=422)
 
-    try:
-        max_progress = _segment_lengths().get((schedule.corridor_id, body.segment_id))
-    except (OSError, ValueError, KeyError) as exc:
-        raise HTTPException(status_code=503, detail="Corridor segments unavailable") from exc
+    max_progress = _available_segment_lengths(schedule.corridor_id).get(body.segment_id)
     if max_progress is None or body.progress_m > max_progress:
-        raise HTTPException(status_code=422, detail="Invalid corridor segment or progress")
+        raise HTTPException(status_code=422)
 
     try:
         result = gps_aggregator.ingest_session_ping(
             ephemeral_token=body.ephemeral_token,
             trip_key=schedule.trip_key,
+            corridor_id=schedule.corridor_id,
             segment_id=body.segment_id,
             progress_m=body.progress_m,
             observed_at_utc=body.observed_at_utc,
             now_utc=datetime.now(UTC),
         )
     except ValueError:
-        raise HTTPException(status_code=422, detail="Invalid observation time") from None
+        raise HTTPException(status_code=422) from None
     if result is None:
         raise HTTPException(status_code=401, detail="Active consent session required")
 
@@ -370,6 +432,8 @@ def demo_replay(
 ) -> AggregatedTrainTelemetry:
     response.headers["Cache-Control"] = "no-store"
     trip_key = train_schedule(body.train_number).trip_key
+    if trip_key.train_number != DEMO_REPLAY_TRAIN:
+        raise HTTPException(status_code=422)
     segment_id, progress_m = DEMO_REPLAY_STEPS[body.step_index % len(DEMO_REPLAY_STEPS)]
     observed_at = datetime.now(UTC) - timedelta(seconds=body.observation_age_sec)
     telemetry = AggregatedTrainTelemetry(

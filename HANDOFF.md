@@ -52,6 +52,14 @@
 ### Cross-Lane Coordination Note (2026-12-04 — `P1` -> `P2`)
 - Per `AGENTS.md` Section 3 & explicit user approval, **`P1 (P1_Vlad)`** built, trained, and validated the standalone `D-52` EO ML Thermal Sharpening pipeline (`pipeline/thermal_sharpening.py` -> `data/processed/thermal_sharpening_metrics.json` + `data/processed/thermal_sharpening_m300.parquet`) on separate branch **`feat/p1-thermal-sharpening`** so **`P2 (P2_David)`** stays 100% uninterrupted on `D-46` Step 2B (`M800` + `M500`) with zero file overlap. Ownership of `pipeline/thermal_sharpening.py` returns cleanly to `P2` after PR merge.
 
+### Gate 4 Passenger Field Test (2026-12-05, P5 to P6 and P3)
+
+- Both measured Scoreboard inputs remain `PENDING_INPUT`. Volunteer phones are pending, and no field readings are available yet. Automated GPS requests are verification data.
+- **P6 (P6_Maria)** opens the passenger PWA from a trusted HTTPS link on at least two consenting phones. Use the same HTTPS origin to proxy PWA API requests to Zone 2, or set `PUBLIC_CORS_EXTRA_ORIGINS` to the exact PWA origin when the HTTPS API uses a separate origin.
+- **P5 (P5_Cici)** starts a fresh Zone 2 process for the M300 rehearsal and reads `m300_volunteer_covered_segment_count` from `GET /health` at the end. Use at least three simultaneous consenting sessions on the same M300 segment to exercise high-confidence coverage. Volunteer coverage is `100 × covered segments / 166`. The independent synthetic replay baseline is `5 / 166 = 3.01%`.
+- **P6 (P6_Maria)** records elapsed foreground minutes and OS battery percentage-point drop on at least two unplugged phones. Calculate each phone's hourly rate as `drop × 60 / minutes` and report the mean and phone count.
+- **P3 (P3_Radu)** records the measured `gps_volunteer_coverage_pct` and `pwa_battery_drain_pct_per_hr` in `scoreboard_inputs.json` when the aggregate results arrive. The handoff needs only aggregate counts, timing, and battery rates.
+
 ### Gotchas & Quota Notes
 - Never commit anything inside `data/aim_space_private/` (except `.gitkeep`); mandatory local purge deadline is **31 January 2027**.
 - Never report Landsat 9 thermal resolution as `30 m` (`100 m native / 30 m grid` enforced by Pydantic + tests).

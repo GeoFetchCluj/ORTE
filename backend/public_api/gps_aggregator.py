@@ -25,6 +25,7 @@ class _Ping:
     segment_id: str
     progress_m: float
     observed_at_utc: datetime
+    coverage_corridor_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,7 +81,13 @@ class InMemoryGpsAggregator:
         self._pings: dict[str, dict[bytes, _Ping]] = {}
         self._positions: dict[str, _Position] = {}
         self._sessions: dict[bytes, _Session] = {}
+        self._covered_segments: dict[str, set[str]] = {}
         self._lock = Lock()
+
+    def covered_segment_count(self, corridor_id: str) -> int:
+        """Count distinct segments covered by qualifying volunteer fixes in this process."""
+        with self._lock:
+            return len(self._covered_segments.get(corridor_id, ()))
 
     def start_session(self, trip_key: TrainTripKey, now_utc: datetime) -> str:
         """Issue a trip-bound credential after the caller has obtained consent."""
@@ -123,8 +130,9 @@ class InMemoryGpsAggregator:
         progress_m: float,
         observed_at_utc: datetime,
         now_utc: datetime,
+        corridor_id: str | None = None,
     ) -> AggregatedTrainTelemetry | None:
-        """Atomically authenticate, accept fresh projected GPS and resolve telemetry."""
+        """Accept consented GPS; supply a corridor ID only for catalog-validated segments."""
         now_utc = _as_utc(now_utc)
         trip_id = trip_key.model_dump_json()
         digest = _token_digest(ephemeral_token)
@@ -143,14 +151,19 @@ class InMemoryGpsAggregator:
                 raise ValueError("GPS observation is outside the active sharing window")
 
             self._expire_trip(trip_id, now_utc)
-            if (
+            is_new_observation = (
                 session.last_observation_utc is None
                 or ping.observed_at_utc > session.last_observation_utc
-            ):
-                self._pings.setdefault(trip_id, {})[digest] = ping
+            )
+            if is_new_observation:
+                self._pings.setdefault(trip_id, {})[digest] = replace(
+                    ping, coverage_corridor_id=corridor_id
+                )
                 session.last_observation_utc = ping.observed_at_utc
                 session.active_at_utc = max(session.active_at_utc, now_utc)
-            confidence, position = self._resolve(trip_id, now_utc)
+            confidence, position = self._resolve(
+                trip_id, now_utc, coverage_corridor_id=corridor_id if is_new_observation else None
+            )
 
         return self._telemetry(trip_key, now_utc, confidence, position)
 
@@ -292,7 +305,9 @@ class InMemoryGpsAggregator:
         if position is not None and now_utc - position.window_end_utc > self._expiry:
             del self._positions[trip_id]
 
-    def _resolve(self, trip_id: str, now_utc: datetime) -> tuple[_Confidence, _Position | None]:
+    def _resolve(
+        self, trip_id: str, now_utc: datetime, *, coverage_corridor_id: str | None = None
+    ) -> tuple[_Confidence, _Position | None]:
         previous = self._positions.get(trip_id)
         pings = {
             digest: ping
@@ -317,6 +332,13 @@ class InMemoryGpsAggregator:
                 )
                 if previous is None or position.window_end_utc >= previous.window_end_utc:
                     self._positions[trip_id] = position
+                    if coverage_corridor_id is not None and all(
+                        ping.coverage_corridor_id == coverage_corridor_id
+                        for ping in concordant.values()
+                    ):
+                        self._covered_segments.setdefault(coverage_corridor_id, set()).add(
+                            segment_id
+                        )
                 elif previous.window_end_utc <= now_utc:
                     return "HIGH_CONCORDANT", previous
                 return "HIGH_CONCORDANT", position
