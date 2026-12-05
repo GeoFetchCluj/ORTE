@@ -227,6 +227,16 @@ paths:
           description: JuryScoreboardMetrics payload
         "401":
           description: Unauthorized
+  /api/internal/live-conditions:
+    get:
+      summary: Retrieve live real-time corridor weather (Open-Meteo), live MODELED UIC 60 rail stress & recent EMSC Romania earthquakes (D-61; graceful OFFLINE in airplane mode)
+      security:
+        - StaffBearerJWT: []
+      responses:
+        "200":
+          description: LiveConditionsResponse envelope (LIVE, PARTIAL, or OFFLINE — never 5xx in airplane mode)
+        "401":
+          description: Unauthorized
   /api/internal/telemetry/aggregate:
     post:
       summary: One-way service-authenticated bridge receiving anonymized AggregatedTrainTelemetry from Zone 2

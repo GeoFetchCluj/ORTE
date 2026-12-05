@@ -179,6 +179,34 @@
       "provenance": "MODELED"
     },
     {
+      "artifact_id": "thermal_sharpening_m800",
+      "path": "data/processed/thermal_sharpening_m800.parquet",
+      "summary_path": "data/processed/thermal_sharpening_metrics.json",
+      "status": "REAL_PROCESSED",
+      "record_count": 223,
+      "sharpened_count": 222,
+      "winning_model": "MLP_NEURAL_RESIDUAL",
+      "sha256": "2488cc97bbc2cd6ab249894db719d3fc5af9aedd20009d900daa29695f6d8d32",
+      "aim_space_used": false,
+      "source": "Zero-shot July 9, 2024 gap-filling 100 m inference of MLP_NEURAL_RESIDUAL over M800 using S3 1 km + July 5-8 S2 L2A + DEM GLO-30 (no same-day L9 pass, D-62)",
+      "license": "Copernicus Free & Open + USGS Public Domain",
+      "provenance": "MODELED"
+    },
+    {
+      "artifact_id": "thermal_sharpening_m500",
+      "path": "data/processed/thermal_sharpening_m500.parquet",
+      "summary_path": "data/processed/thermal_sharpening_metrics.json",
+      "status": "REAL_PROCESSED",
+      "record_count": 200,
+      "sharpened_count": 200,
+      "winning_model": "MLP_NEURAL_RESIDUAL",
+      "sha256": "599aedf963c0405f009e2384db00db9895c0e1cc6414c421e333a9bc7ddf156a",
+      "aim_space_used": false,
+      "source": "Zero-shot July 9, 2024 gap-filling 100 m inference of MLP_NEURAL_RESIDUAL over M500 using S3 1 km + July 8/13 S2 L2A + DEM GLO-30 (no same-day L9 pass, D-62)",
+      "license": "Copernicus Free & Open + USGS Public Domain",
+      "provenance": "MODELED"
+    },
+    {
       "artifact_id": "segments_m800",
       "path": "data/processed/segments_m800.parquet",
       "status": "REAL_PROCESSED",

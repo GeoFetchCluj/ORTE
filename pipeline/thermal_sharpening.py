@@ -77,6 +77,33 @@ DEM_ITEMS: tuple[str, ...] = (
     "Copernicus_DSM_COG_10_N45_00_E025_00_DEM",
     "Copernicus_DSM_COG_10_N45_00_E026_00_DEM",
 )
+S2_SUMMER_2024_ITEMS_M800: tuple[str, ...] = (
+    "S2A_MSIL2A_20240708T090601_R050_T35TMK_20240708T132705",  # 0.0% cloud (București-Lehliu)
+    "S2A_MSIL2A_20240708T090601_R050_T35TNK_20240708T132203",  # 0.0% cloud (Lehliu-Fetești)
+    "S2A_MSIL2A_20240705T085601_R007_T35TPK_20240706T031515",  # 0.3% cloud (Fetești-Medgidia)
+    "S2A_MSIL2A_20240708T090601_R050_T35TMJ_20240708T132559",  # 0.0% cloud (S București)
+    "S2A_MSIL2A_20240708T090601_R050_T35TNJ_20240708T132739",  # 0.0% cloud (Fetești S)
+    "S2A_MSIL2A_20240705T085601_R007_T35TPJ_20240706T031433",  # 4.7% cloud (Medgidia-Constanța)
+)
+DEM_ITEMS_M800: tuple[str, ...] = (
+    "Copernicus_DSM_COG_10_N44_00_E026_00_DEM",
+    "Copernicus_DSM_COG_10_N44_00_E027_00_DEM",
+    "Copernicus_DSM_COG_10_N44_00_E028_00_DEM",
+)
+S2_SUMMER_2024_ITEMS_M500: tuple[str, ...] = (
+    "S2A_MSIL2A_20240708T090601_R050_T35TMK_20240708T132705",  # 0.0% cloud (București-Ploiești)
+    "S2A_MSIL2A_20240708T090601_R050_T35TNK_20240708T132203",  # 0.0% cloud (Ploiești-Buzău)
+    "S2A_MSIL2A_20240708T090601_R050_T35TNL_20240708T132856",  # 0.0% cloud (Buzău-Focșani)
+    "S2B_MSIL2A_20240713T090559_R050_T35TML_20240713T124425",  # 1.2% cloud (W Focșani)
+)
+DEM_ITEMS_M500: tuple[str, ...] = (
+    "Copernicus_DSM_COG_10_N44_00_E025_00_DEM",
+    "Copernicus_DSM_COG_10_N44_00_E026_00_DEM",
+    "Copernicus_DSM_COG_10_N44_00_E027_00_DEM",
+    "Copernicus_DSM_COG_10_N45_00_E025_00_DEM",
+    "Copernicus_DSM_COG_10_N45_00_E026_00_DEM",
+    "Copernicus_DSM_COG_10_N45_00_E027_00_DEM",
+)
 S2_SCL_INVALID: tuple[int, ...] = (0, 1, 3, 6, 8, 9, 10, 11)
 S2_BOA_SCALE = 1e-4
 S2_BOA_OFFSET = -0.1
@@ -236,6 +263,8 @@ def _mosaic_s2_indices(
     dst_shape: tuple[int, int],
     dst_transform: Affine,
     dst_bounds: tuple[float, float, float, float],
+    *,
+    s2_items: tuple[str, ...] = S2_SUMMER_2024_ITEMS,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Fetch clear July 2024 Sentinel-2 L2A bands & compute SCL-masked NDVI, NDBI, NDWI, albedo."""
     token = _fetch_sas_token(client, "sentinel-2-l2a")
@@ -244,7 +273,7 @@ def _mosaic_s2_indices(
     ndwi = np.full(dst_shape, np.nan, dtype=np.float32)
     albedo = np.full(dst_shape, np.nan, dtype=np.float32)
 
-    for item_id in S2_SUMMER_2024_ITEMS:
+    for item_id in s2_items:
         item = _fetch_stac_item(client, "sentinel-2-l2a", item_id)
         assets = item["assets"]
         scl = _read_warped_cog(
@@ -305,11 +334,13 @@ def _mosaic_dem_elev_slope(
     dst_shape: tuple[int, int],
     dst_transform: Affine,
     dst_bounds: tuple[float, float, float, float],
+    *,
+    dem_items: tuple[str, ...] = DEM_ITEMS,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Fetch Copernicus DEM GLO-30 COGs onto the 100 m grid and compute terrain slope (deg)."""
     token = _fetch_sas_token(client, "cop-dem-glo-30")
     elev = np.full(dst_shape, np.nan, dtype=np.float32)
-    for item_id in DEM_ITEMS:
+    for item_id in dem_items:
         item = _fetch_stac_item(client, "cop-dem-glo-30", item_id)
         tile = _read_warped_cog(
             _signed_href(item["assets"]["data"]["href"], token),
@@ -636,6 +667,110 @@ def run_thermal_sharpening_pipeline(
     out_df = pd.DataFrame([row.model_dump(mode="python") for row in segment_rows])
     out_df.to_parquet(output_parquet_path, index=False)
     print(f"[D-52] Wrote {output_metrics_path} & {output_parquet_path} ({len(out_df)} rows)")
+
+    # D-62: Run zero-shot gap-filling 100 m inference on M800 & M500 for the July 9, 2024
+    # Sentinel-3 overpass (where no Landsat 9 overpass flew over M800/M500 -> l9=None!).
+    with httpx.Client(timeout=45.0, follow_redirects=True) as client:
+        for extra_cid, extra_s2, extra_dem in (
+            ("M800", S2_SUMMER_2024_ITEMS_M800, DEM_ITEMS_M800),
+            ("M500", S2_SUMMER_2024_ITEMS_M500, DEM_ITEMS_M500),
+        ):
+            seg_path = PROCESSED_DIR / f"segments_{extra_cid.lower()}.parquet"
+            if not seg_path.exists():
+                continue
+            extra_segs = gpd.read_parquet(seg_path)
+            e_shape, e_transform, e_bounds = _build_target_grid(
+                extra_segs, pad_x_m=3_000.0, pad_y_m=3_000.0
+            )
+            print(
+                f"[D-62] Running {winner.model_name} inference on {extra_cid} "
+                f"({len(extra_segs)} segs, grid {e_shape[1]}x{e_shape[0]} px)..."
+            )
+            e_s3 = _rasterize_s3_1km(s3_df, e_shape, e_transform, e_bounds)
+            e_ndvi, e_ndbi, e_ndwi, e_alb = _mosaic_s2_indices(
+                client, e_shape, e_transform, e_bounds, s2_items=extra_s2
+            )
+            e_elev, e_slope = _mosaic_dem_elev_slope(
+                client, e_shape, e_transform, e_bounds, dem_items=extra_dem
+            )
+            e_stack = np.stack(
+                [
+                    e_s3,
+                    e_ndvi,
+                    e_ndbi,
+                    e_ndwi,
+                    e_alb,
+                    e_elev,
+                    e_slope,
+                    _local_1km_anomaly(e_ndvi),
+                    _local_1km_anomaly(e_ndbi),
+                    _local_1km_anomaly(e_elev),
+                ],
+                axis=-1,
+            )
+            extra_rows: list[ThermalSharpeningSegmentRow] = []
+            for _, seg in extra_segs.to_crs(TARGET_CRS).iterrows():
+                sid = str(seg["segment_id"])
+                cid = str(seg["corridor_id"])
+                mid = seg.geometry.interpolate(0.5, normalized=True)
+                col = int(math.floor((mid.x - e_bounds[0]) / GRID_RES_M))
+                row = int(math.floor((e_bounds[3] - mid.y) / GRID_RES_M))
+                r0, r1 = max(0, row - 1), min(e_shape[0], row + 2)
+                c0, c1 = max(0, col - 1), min(e_shape[1], col + 2)
+                patch = e_stack[r0:r1, c0:c1, :].reshape(-1, len(FEATURE_NAMES))
+                s3_patch = patch[:, 0]
+                valid_s3 = np.isfinite(s3_patch)
+                valid_all = np.all(np.isfinite(patch), axis=1)
+                if not np.any(valid_s3):
+                    extra_rows.append(
+                        ThermalSharpeningSegmentRow(
+                            segment_id=sid,
+                            corridor_id=cid,
+                            s3_1km_lst_c=None,
+                            sharpened_100m_lst_c=None,
+                            l9_100m_observed_lst_c=None,
+                            residual_c=None,
+                            model_name=winner.model_name,
+                            provenance="MODELED",
+                        )
+                    )
+                    continue
+                s3_val = float(np.median(s3_patch[valid_s3]))
+                if np.any(valid_all):
+                    feat_med = np.median(patch[valid_all], axis=0).reshape(1, -1)
+                    resid = float(fitted_winner.predict(feat_med)[0])
+                    extra_rows.append(
+                        ThermalSharpeningSegmentRow(
+                            segment_id=sid,
+                            corridor_id=cid,
+                            s3_1km_lst_c=round(s3_val, 2),
+                            sharpened_100m_lst_c=round(s3_val + resid, 2),
+                            l9_100m_observed_lst_c=None,
+                            residual_c=round(resid, 2),
+                            model_name=winner.model_name,
+                            provenance="MODELED",
+                        )
+                    )
+                else:
+                    extra_rows.append(
+                        ThermalSharpeningSegmentRow(
+                            segment_id=sid,
+                            corridor_id=cid,
+                            s3_1km_lst_c=round(s3_val, 2),
+                            sharpened_100m_lst_c=None,
+                            l9_100m_observed_lst_c=None,
+                            residual_c=None,
+                            model_name=winner.model_name,
+                            provenance="MODELED",
+                        )
+                    )
+            extra_out = PROCESSED_DIR / f"thermal_sharpening_{extra_cid.lower()}.parquet"
+            pd.DataFrame([r.model_dump(mode="python") for r in extra_rows]).to_parquet(
+                extra_out, index=False
+            )
+            n_sharp = sum(1 for r in extra_rows if r.sharpened_100m_lst_c is not None)
+            print(f"[D-62] Wrote {extra_out} ({len(extra_rows)} rows, {n_sharp} sharpened)")
+
     return response
 
 

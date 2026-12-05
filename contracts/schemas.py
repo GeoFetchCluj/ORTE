@@ -485,3 +485,69 @@ class ThermalSharpeningResponse(BaseModel):
 
     summary: ThermalSharpeningSummary
     segments: list[ThermalSharpeningSegmentRow]
+
+
+class LiveWeatherStation(BaseModel):
+    """Real-time corridor weather (OBSERVED) + live UIC 60 rail-stress estimate (MODELED, D-61)."""
+
+    corridor_id: str = Field(..., min_length=1, description="M300, M800, or M500")
+    station_name: str = Field(..., min_length=1)
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lon: float = Field(..., ge=-180.0, le=180.0)
+    observed_at_utc: datetime
+    air_temp_c: float
+    wind_speed_ms: float = Field(..., ge=0.0)
+    solar_rad_wm2: float = Field(..., ge=0.0)
+    precip_mm: float = Field(..., ge=0.0)
+    meteo_provenance: Literal["OBSERVED"] = "OBSERVED"
+    t_rail_est_sun_c: float
+    t_rail_est_shade_c: float
+    t_neutral_assumed_c: float = Field(default=25.0)
+    ideal_thermal_stress_mpa: float = Field(
+        ...,
+        description="Negative (<0) = compressive summer buckling; positive (>0) = tensile winter",
+    )
+    stress_regime: Literal["COMPRESSIVE_SUMMER", "NEUTRAL", "TENSILE_WINTER"]
+    rail_model_provenance: Literal["MODELED"] = "MODELED"
+    source: str = Field(default="Open-Meteo Current Weather (CC BY 4.0) + Piloto UIC 60 railtemp")
+
+
+class LiveSeismicEvent(BaseModel):
+    """Recent real earthquake near Romanian rail corridors from EMSC-CSEM (OBSERVED, D-61)."""
+
+    event_id: str = Field(..., min_length=1)
+    time_utc: datetime
+    magnitude_ml: float
+    depth_km: float = Field(..., ge=0.0)
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lon: float = Field(..., ge=-180.0, le=180.0)
+    region: str = Field(..., min_length=1)
+    nearest_corridor_id: str = Field(..., min_length=1)
+    distance_km: float = Field(..., ge=0.0)
+    provenance: Literal["OBSERVED"] = "OBSERVED"
+    source: str = Field(default="EMSC-CSEM FDSN Seismic Catalog (CC BY 4.0)")
+
+
+class LiveConditionsResponse(BaseModel):
+    """Real-time weather, live UIC 60 rail stress, and EMSC seismic envelope (D-61).
+
+    Gracefully returns `live_status="OFFLINE"` with empty lists in airplane mode so offline
+    Demo Day never fails or blocks.
+    """
+
+    fetched_at_utc: datetime
+    live_status: Literal["LIVE", "PARTIAL", "OFFLINE"]
+    weather_status: Literal["LIVE", "OFFLINE"]
+    seismic_status: Literal["LIVE", "OFFLINE"]
+    weather_stations: list[LiveWeatherStation] = Field(default_factory=list)
+    seismic_events: list[LiveSeismicEvent] = Field(default_factory=list)
+    cache_ttl_sec: int = Field(default=300, ge=30)
+    offline_note: str | None = Field(default=None)
+    disclaimer: str = Field(
+        default=(
+            "Live meteorological (Open-Meteo, OBSERVED) and seismic (EMSC-CSEM, OBSERVED) feeds "
+            "paired with idealized UIC 60 rail temperature & axial stress (MODELED) for inspection "
+            "priority context only — never an automated speed restriction or dispatch command "
+            "(EU Reg. 402/2013). Gracefully degrades to OFFLINE in airplane mode."
+        )
+    )
