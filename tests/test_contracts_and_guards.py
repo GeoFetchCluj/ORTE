@@ -1083,7 +1083,22 @@ def test_p3_d46_multiscale_corridors_backdrop_and_anchor_trains() -> None:
         assert net_resp.status_code == 200
         net_gj = net_resp.json()
         assert net_gj["type"] == "FeatureCollection"
-        assert len(net_gj["features"]) == 519
+        assert len(net_gj["features"]) == 3318
+        assert net_gj["s3_native_resolution_m"] == 1000
+        assert net_gj["valid_segments"] == 3303
+        assert net_gj["cloud_masked_segments"] == 15
+        for feat in net_gj["features"]:
+            p = feat["properties"]
+            assert p["native_resolution_m"] == 1000
+            assert p["provenance"] == "OBSERVED"
+            assert p["nearest_hub"]
+            if p["valid_coverage_pct"] < 50.0:
+                assert p["s3_lst_c"] is None
+                assert p["s3_lst_anomaly_c"] is None
+                assert p["thermal_status"] == "INSUFFICIENT"
+            else:
+                assert p["s3_lst_c"] is not None
+                assert p["thermal_status"] == "VALID"
 
         all_segs = client.get(
             "/api/internal/rail-segments", params={"corridor_id": "ALL"}, headers=hdr
