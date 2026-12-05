@@ -2,12 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   CUSTOM_TOKEN_AVAILABLE,
   NotFoundError,
+  apiUrl,
   checkHealth,
+  fetchBackdropMeta,
   fetchCorridorRisk,
+  fetchCorridors,
   fetchGroundMotion,
   fetchHeatmap,
+  fetchNationalNetwork,
   fetchRailSegments,
   fetchScoreboard,
+  fetchThermalSharpening,
   fetchTrain,
   getRole,
   setRole as setApiRole,
@@ -18,6 +23,7 @@ import {
 } from "./api/client";
 import { FIXTURE_HAZARDS } from "./data/fixtures";
 import { HazardsTab } from "./components/HazardsTab";
+import { IconPanel } from "./components/icons";
 import { InspectTab } from "./components/InspectTab";
 import { RouteTab } from "./components/RouteTab";
 import { Scoreboard } from "./components/Scoreboard";
@@ -34,15 +40,18 @@ import {
   type LayerId,
   type LayerSignal,
 } from "./lib/hazards";
+import { ROMANIA_BOUNDS, S3_RAMP, corridorStatus, rampGradient, scalePill, type ScaleMode } from "./lib/multiscale";
 import { T_NEUTRAL_DEFAULT_C } from "./lib/physics";
 import { buildRows, computeLocalKpis } from "./lib/scoreboard";
-import { anchorRange, anchorSegments } from "./lib/schedule";
+import { anchorRange, anchorSegments, formatUtc } from "./lib/schedule";
+import type { SharpeningLoad } from "./lib/sharpening";
 import {
   CLEAR_SCENE_ID,
   CLOUDY_SCENE_ID,
   HEATWAVE_SEGMENT_ID,
   LANDSLIDE_POINT,
   LANDSLIDE_SEGMENT_ID,
+  SCOREBOARD_STORY,
   STORIES,
   neighbourhood,
   pickScene,
@@ -59,32 +68,38 @@ import {
   thermalStatus,
 } from "./lib/thermal";
 import type {
+  CorridorCatalogEntry,
   HazardObservation,
   InternalTrainDetail,
   JuryScoreboardResponse,
   PassType,
   RailSegment,
   SegmentThermalObservation,
+  Sentinel3BackdropMeta,
 } from "./types/contracts";
 
 /** Overnight IRN 473 departing 2026-12-11 passes Brazi–Buftea on Demo Day morning (Dec 12). */
 const DEFAULT_SERVICE_DATE = "2026-12-11";
 const TRAIN_NUMBER = "IRN 473";
+/** The corridor every analysis panel, hazard filter and scoreboard KPI is computed on. */
+const ANALYSIS_CORRIDOR = "M300";
 
 type Tab = "inspect" | "simulate" | "hazards" | "route";
 const TABS: { id: Tab; label: string }[] = [
   { id: "inspect", label: "Inspect" },
-  { id: "simulate", label: "Simulate" },
   { id: "hazards", label: "Hazards" },
-  { id: "route", label: "IRN 473" },
+  { id: "simulate", label: "Simulate" },
+  { id: "route", label: "Trains" },
 ];
 
 type Load<T> = { state: "loading" } | ({ state: "ok" } & Sourced<T>) | { state: "error"; message: string };
 const ok = <T,>(l: Load<T>) => (l.state === "ok" ? l : null);
+type LiveOnly<T> = { state: "loading" } | { state: "ok"; data: T } | { state: "unavailable"; reason: string };
 
 export function App() {
   const mapRef = useRef<ThermalMapHandle | null>(null);
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
+  const deepLinked = params.has("segment") || params.has("tab") || params.get("view") === "scoreboard";
 
   // --- data --------------------------------------------------------------------------------
   const [apiUp, setApiUp] = useState<boolean | null>(null);
@@ -92,6 +107,10 @@ export function App() {
   const [heatLoad, setHeatLoad] = useState<Load<SegmentThermalObservation[]>>({ state: "loading" });
   const [trainLoad, setTrainLoad] = useState<Load<InternalTrainDetail | null>>({ state: "loading" });
   const [hazLoad, setHazLoad] = useState<Load<{ rows: HazardObservation[]; dataSource: HazardDataSource }>>({ state: "loading" });
+  const [corridorsLoad, setCorridorsLoad] = useState<Load<CorridorCatalogEntry[]>>({ state: "loading" });
+  const [backdropMeta, setBackdropMeta] = useState<LiveOnly<Sentinel3BackdropMeta>>({ state: "loading" });
+  const [network, setNetwork] = useState<LiveOnly<GeoJSON.FeatureCollection>>({ state: "loading" });
+  const [sharpening, setSharpening] = useState<SharpeningLoad>({ state: "loading" });
   const [risk, setRisk] = useState<
     | { state: "idle" | "loading" }
     | { state: "ok"; map: Map<string, LayerSignal[]>; origin: DataOrigin; dataSource: HazardDataSource; reason?: string }
@@ -106,8 +125,12 @@ export function App() {
   const [serviceDate, setServiceDate] = useState(DEFAULT_SERVICE_DATE);
   const [selectedId, setSelectedId] = useState<string | null>(() => params.get("segment"));
   const [basemap, setBasemap] = useState(false); // airplane-mode safe default
+  const [showBackdrop, setShowBackdrop] = useState(true);
+  const [mode, setMode] = useState<ScaleMode>(deepLinked ? "MICRO" : "MACRO");
   const [role, setRoleState] = useState<StaffRole>(getRole());
-  const [story, setStory] = useState<StoryId | null>(() => (params.get("view") === "scoreboard" ? 4 : null));
+  const [story, setStory] = useState<StoryId | null>(() =>
+    params.get("view") === "scoreboard" ? SCOREBOARD_STORY : deepLinked ? null : 1,
+  );
   const [toast, setToast] = useState<string | null>(null);
   const [tNeutral, setTNeutral] = useState(T_NEUTRAL_DEFAULT_C);
   const [enabledLayers, setEnabledLayers] = useState<LayerId[]>(LAYERS.map((l) => l.id));
@@ -120,13 +143,26 @@ export function App() {
 
   useEffect(() => {
     const ctl = new AbortController();
-    checkHealth(ctl.signal).then(setApiUp);
-    fetchRailSegments(ctl.signal)
+    const s = ctl.signal;
+    checkHealth(s).then(setApiUp);
+    fetchRailSegments(s)
       .then((r) => setSegmentsLoad({ state: "ok", ...r }))
-      .catch((e) => !ctl.signal.aborted && setSegmentsLoad({ state: "error", message: String(e) }));
-    fetchGroundMotion(ctl.signal)
+      .catch((e) => !s.aborted && setSegmentsLoad({ state: "error", message: String(e) }));
+    fetchGroundMotion(s)
       .then((r) => setHazLoad({ state: "ok", ...r }))
-      .catch((e) => !ctl.signal.aborted && setHazLoad({ state: "error", message: String(e) }));
+      .catch((e) => !s.aborted && setHazLoad({ state: "error", message: String(e) }));
+    fetchCorridors(s)
+      .then((r) => setCorridorsLoad({ state: "ok", ...r }))
+      .catch((e) => !s.aborted && setCorridorsLoad({ state: "error", message: String(e) }));
+    fetchBackdropMeta(s)
+      .then((r) => setBackdropMeta(r.ok ? { state: "ok", data: r.data } : { state: "unavailable", reason: r.reason }))
+      .catch(() => undefined);
+    fetchNationalNetwork(s)
+      .then((r) => setNetwork(r.ok ? { state: "ok", data: r.data } : { state: "unavailable", reason: r.reason }))
+      .catch(() => undefined);
+    fetchThermalSharpening(s)
+      .then(setSharpening)
+      .catch(() => undefined);
     return () => ctl.abort();
   }, []);
 
@@ -160,10 +196,12 @@ export function App() {
     return () => ctl.abort();
   }, [serviceDate]);
 
-
   // --- derived -------------------------------------------------------------------------------
-  const segments = ok(segmentsLoad)?.data ?? [];
+  const allSegments = ok(segmentsLoad)?.data ?? [];
+  const segments = useMemo(() => allSegments.filter((s) => s.corridor_id === ANALYSIS_CORRIDOR), [allSegments]);
   const observations = ok(heatLoad)?.data ?? [];
+  const analysisIds = useMemo(() => new Set(segments.map((s) => s.segment_id)), [segments]);
+  const analysisObs = useMemo(() => observations.filter((o) => analysisIds.has(o.segment_id)), [observations, analysisIds]);
   const detail = ok(trainLoad)?.data ?? null;
   const schedule = detail?.schedule ?? null;
 
@@ -182,7 +220,21 @@ export function App() {
     return list.length ? list.reduce((a, s) => a + (s.geom_dist_end_m - s.geom_dist_start_m), 0) / 1000 : null;
   }, [segments, anchorIds]);
 
-  const selected = segments.find((s) => s.segment_id === selectedId) ?? null;
+  const corridors = useMemo(
+    () => corridorStatus(ok(corridorsLoad)?.data ?? [], allSegments),
+    [corridorsLoad, allSegments],
+  );
+  const backdrop = useMemo(
+    () =>
+      backdropMeta.state === "ok"
+        ? { url: apiUrl(backdropMeta.data.image_url), bounds: backdropMeta.data.bounds_wgs84 }
+        : null,
+    [backdropMeta],
+  );
+  const networkData = network.state === "ok" ? network.data : null;
+  const networkKm = (networkData as { approx_network_km?: number } | null)?.approx_network_km ?? null;
+
+  const selected = allSegments.find((s) => s.segment_id === selectedId) ?? null;
   const sharedNeighborIds = useMemo(
     () => (selectedId ? sharedPixelNeighbors(sceneObs, selectedId) : []),
     [sceneObs, selectedId],
@@ -209,17 +261,15 @@ export function App() {
 
   // Hazards: independent per-layer signals; filters only COUNT them (never average).
   // Live: P3's own per-segment signals (loaded lazily for the whole corridor the first
-  // time the Hazards tab opens). Offline: identical rules computed from the fixtures.
+  // time the Hazards tab opens). Offline: identical D-48 rules computed from the fixtures.
   const segmentIds = useMemo(() => segments.map((s) => s.segment_id), [segments]);
   const segmentsReady = segmentsLoad.state === "ok" && heatLoad.state === "ok";
-  // Started once per session; deliberately not aborted on re-render (setting "loading"
-  // would otherwise cancel the batch it just started).
   const riskStarted = useRef(false);
   useEffect(() => {
     if (tab !== "hazards" || riskStarted.current || !segmentsReady) return;
     riskStarted.current = true;
     setRisk({ state: "loading" });
-    const day = observations.filter((o) => o.pass_type === "DAY");
+    const day = analysisObs.filter((o) => o.pass_type === "DAY");
     fetchCorridorRisk(segmentIds)
       .then((r) => {
         if (r.data) {
@@ -243,7 +293,7 @@ export function App() {
         riskStarted.current = false;
         setRisk({ state: "idle" });
       });
-  }, [tab, segmentsReady, segmentIds, observations]);
+  }, [tab, segmentsReady, segmentIds, analysisObs]);
 
   const signalMap = risk.state === "ok" ? risk.map : null;
   const counted = useMemo(
@@ -272,7 +322,7 @@ export function App() {
     () => anchorList.filter((id) => thermalStatus(sceneObs.get(id)) !== "VALID"),
     [anchorList, sceneObs],
   );
-  const focusIds = story === 2 ? grayAnchorIds : tab === "hazards" && hazardFilter ? matchingIds : [];
+  const focusIds = story === 3 ? grayAnchorIds : tab === "hazards" && hazardFilter ? matchingIds : [];
 
   // The scoreboard takes the full width for the jury; the drawer comes back on exit.
   const drawerBeforeBoard = useRef<boolean | null>(null);
@@ -300,11 +350,20 @@ export function App() {
         setBoard({ state: "idle" });
       });
   }, [view]);
-  const local = useMemo(() => computeLocalKpis(segments, observations), [segments, observations]);
+  const local = useMemo(() => computeLocalKpis(segments, analysisObs), [segments, analysisObs]);
   const boardRows = useMemo(
     () => buildRows(board.state === "ok" ? board.live : null, local.kpis),
     [board, local],
   );
+
+  // A collapsed drawer must not be reachable by keyboard or screen readers.
+  const drawerRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const el = drawerRef.current;
+    if (!el) return;
+    if (drawerOpen) el.removeAttribute("inert");
+    else el.setAttribute("inert", "");
+  }, [drawerOpen]);
 
   // --- actions -------------------------------------------------------------------------------
   const flash = useCallback((msg: string) => {
@@ -317,7 +376,7 @@ export function App() {
     if (id) setDrawerOpen(true);
   }, []);
 
-  const flyToStop = useCallback(
+  const focusSegment = useCallback(
     (segId: string) => {
       selectSegment(segId);
       setTab("inspect");
@@ -326,10 +385,24 @@ export function App() {
     [selectSegment],
   );
 
+  const selectCorridor = useCallback(
+    (c: CorridorCatalogEntry & { loadedSegments: number }) => {
+      setStory(null);
+      setView("map");
+      if (c.loadedSegments === 0) {
+        mapRef.current?.flyToBounds(c.bounds_wgs84, { maxZoom: 8.2 });
+        flash(`${c.corridor_id}: 100 m Landsat 9 segments arrive with P2 Step 2B. Showing the 1 km national view meanwhile.`);
+        return;
+      }
+      mapRef.current?.flyToBounds(c.bounds_wgs84, { maxZoom: 10 });
+    },
+    [flash],
+  );
+
   const runStory = useCallback(
     (id: StoryId) => {
       setStory(id);
-      if (id === 4) {
+      if (id === SCOREBOARD_STORY) {
         setView("scoreboard");
         return;
       }
@@ -338,13 +411,19 @@ export function App() {
       setHazardFilter(null);
       const has = (segId: string) => segments.some((s) => s.segment_id === segId);
       if (id === 1) {
+        setShowBackdrop(true);
+        setSelectedId(null);
+        setTab("inspect");
+        mapRef.current?.flyToBounds(ROMANIA_BOUNDS, { maxZoom: 6.5 });
+        if (backdropMeta.state === "unavailable") flash(`1 km Sentinel-3 heat map unavailable: ${backdropMeta.reason}`);
+      } else if (id === 2) {
         if (passType !== "DAY") setPassType("DAY");
         setSceneId(pickScene(scenes, CLEAR_SCENE_ID, "clearest"));
         const target = has(HEATWAVE_SEGMENT_ID) ? HEATWAVE_SEGMENT_ID : (anchorList[0] ?? null);
         setSelectedId(target);
         setTab("inspect");
         mapRef.current?.flyToSegments(anchorList.length ? anchorList : [], { maxZoom: 12.5 });
-      } else if (id === 2) {
+      } else if (id === 3) {
         if (passType !== "DAY") setPassType("DAY");
         const cloudy = pickScene(scenes, CLOUDY_SCENE_ID, "cloudiest");
         setSceneId(cloudy);
@@ -355,6 +434,8 @@ export function App() {
         mapRef.current?.flyToSegments(anchorList, { maxZoom: 12.5 });
         if (!gray) flash("No GRAY (< 50 %) segment on Brazi–Buftea in the loaded scenes.");
       } else {
+        if (passType !== "DAY") setPassType("DAY");
+        setSceneId(pickScene(scenes, CLEAR_SCENE_ID, "clearest"));
         setTab("hazards");
         if (has(LANDSLIDE_SEGMENT_ID)) {
           setSelectedId(LANDSLIDE_SEGMENT_ID);
@@ -366,7 +447,7 @@ export function App() {
         }
       }
     },
-    [segments, scenes, observations, anchorList, passType, flash],
+    [segments, scenes, observations, anchorList, passType, flash, backdropMeta],
   );
 
   useEffect(() => {
@@ -374,7 +455,7 @@ export function App() {
       const t = e.target as HTMLElement | null;
       if (t && (t.closest("input, select, textarea") || t.isContentEditable)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (["1", "2", "3", "4"].includes(e.key)) runStory(Number(e.key) as StoryId);
+      if (["1", "2", "3", "4", "5"].includes(e.key)) runStory(Number(e.key) as StoryId);
       else if (e.key === "Escape") {
         if (view === "scoreboard") {
           setView("map");
@@ -406,10 +487,24 @@ export function App() {
   const allLive = origins.every((o) => o === "LIVE_API");
   const anyLoading = origins.includes("loading");
   const allOffline = origins.every((o) => o === "OFFLINE_FIXTURE" || o === "error");
-  const statusLabel = anyLoading ? "Connecting…" : allLive ? "Live :8001" : allOffline ? "Offline fixtures" : "Partly offline";
+  const statusLabel = anyLoading ? "Connecting…" : allLive ? "Live · :8001" : allOffline ? "Offline fixtures" : "Partly offline";
   const statusTone = anyLoading ? "loading" : allLive ? "live" : allOffline ? "offline" : "partial";
+  const liveLayers: [string, LiveOnly<unknown> | SharpeningLoad][] = [
+    ["1 km heat map", backdropMeta],
+    ["Rail network", network],
+    ["Neural sharpening", sharpening],
+  ];
 
   const loading = segmentsLoad.state === "loading" || heatLoad.state === "loading";
+  const macro = mode === "MACRO";
+  const pill = scalePill(mode, ANALYSIS_CORRIDOR);
+  const pillDate = macro
+    ? backdropMeta.state === "ok"
+      ? formatUtc(backdropMeta.data.acq_time_utc)
+      : null
+    : scene
+      ? formatUtc(scene.acq_time_utc)
+      : null;
 
   return (
     <div className="app">
@@ -417,8 +512,7 @@ export function App() {
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark">ORTE</span>
-          <span className="brand-name">Ops Console</span>
-          <span className="zone">Zone 1</span>
+          <span className="brand-name">Rail Ops Console</span>
         </div>
 
         <nav className="stories" aria-label="Guided story presets">
@@ -430,24 +524,26 @@ export function App() {
               onClick={() => runStory(s.id)}
               title={`${s.hint} (key ${s.id})`}
               aria-keyshortcuts={String(s.id)}
+              aria-current={story === s.id ? "step" : undefined}
             >
-              <span className="story-n">{s.id}</span>
-              {s.label}
+              <kbd className="story-n">{s.id}</kbd>
+              <span className="story-long">{s.label}</span>
+              <span className="story-short">{s.short}</span>
             </button>
           ))}
         </nav>
 
         <div className="topbar-right">
           <details className="status-menu">
-            <summary className={`status status-${statusTone}`} title="Data sources">
+            <summary className={`status status-${statusTone}`}>
               <span className="dot" aria-hidden="true" />
               {statusLabel}
             </summary>
-            <div className="menu">
+            <div className="menu" role="group" aria-label="Data sources">
               <div className="menu-title">Data sources</div>
               <div className="menu-row">
                 <span>internal_api</span>
-                <b>{apiUp === null ? "checking…" : apiUp ? "online :8001" : "unreachable"}</b>
+                <b className={apiUp ? "t-live" : "t-off"}>{apiUp === null ? "checking…" : apiUp ? "online :8001" : "unreachable"}</b>
               </div>
               {resources.map(([name, l]) => (
                 <div className="menu-row" key={name}>
@@ -458,10 +554,19 @@ export function App() {
                   {l.state === "ok" && l.fallbackReason && <small>{l.fallbackReason}</small>}
                 </div>
               ))}
+              {liveLayers.map(([name, l]) => (
+                <div className="menu-row" key={name}>
+                  <span>{name}</span>
+                  <b className={l.state === "ok" ? "t-live" : "t-off"}>
+                    {l.state === "loading" ? "loading…" : l.state === "ok" ? "Live API" : "Not available"}
+                  </b>
+                  {l.state === "unavailable" && <small>{l.reason} · no offline substitute</small>}
+                </div>
+              ))}
             </div>
           </details>
 
-          <label className="role" title="Staff role used for API calls (demo tokens need OFFLINE_DEMO_MODE=true on internal_api)">
+          <label className="role" title="Staff role sent to the API (demo tokens need OFFLINE_DEMO_MODE=true on internal_api)">
             <span>Role</span>
             <select value={role} onChange={(e) => changeRole(e.target.value as StaffRole)}>
               <option value="viewer">viewer</option>
@@ -473,12 +578,13 @@ export function App() {
 
           <button
             type="button"
-            className="icon-btn drawer-toggle"
+            className="icon-btn"
             aria-pressed={drawerOpen}
+            aria-label={drawerOpen ? "Hide inspector" : "Show inspector"}
+            title={drawerOpen ? "Hide inspector" : "Show inspector"}
             onClick={() => setDrawerOpen((v) => !v)}
-            title={drawerOpen ? "Collapse inspector" : "Open inspector"}
           >
-            {drawerOpen ? "⇥" : "⇤"}
+            <IconPanel open={drawerOpen} />
           </button>
         </div>
       </header>
@@ -491,7 +597,7 @@ export function App() {
           ) : (
             <ThermalMap
               ref={mapRef}
-              segments={segments}
+              segments={allSegments}
               sceneObs={sceneObs}
               stops={schedule?.stops ?? []}
               anchorSegmentIds={anchorIds}
@@ -499,12 +605,32 @@ export function App() {
               sharedNeighborIds={sharedNeighborIds}
               focusIds={focusIds}
               basemap={basemap}
+              nationalNetwork={networkData}
+              backdrop={backdrop}
+              showBackdrop={showBackdrop}
+              corridors={corridors}
+              activeCorridorId={ANALYSIS_CORRIDOR}
+              onSelectCorridor={selectCorridor}
+              onScaleMode={setMode}
+              startNational={!deepLinked}
               rightInset={0}
               fitReady={segmentsLoad.state === "ok" && trainLoad.state !== "loading"}
               onSelectSegment={selectSegment}
             />
           )}
-          {loading && <div className="map-loading">Loading corridor…</div>}
+          {loading && <div className="map-loading" role="status">Loading corridor…</div>}
+
+          {/* Scale & provenance: what resolution and what kind of evidence you are looking at. */}
+          {view === "map" && (
+            <div className={`scale-pill scale-${mode.toLowerCase()}`} role="status" aria-live="polite">
+              <span className="sp-scale">{pill.scale}</span>
+              <span className="sp-sensor">{pill.sensor}</span>
+              <span className="sp-where">{pill.where}</span>
+              <Prov tag="OBSERVED" />
+              {pillDate && <span className="sp-date num">{pillDate}</span>}
+            </div>
+          )}
+
           {view === "scoreboard" && (
             <Scoreboard
               loading={board.state !== "ok" || loading}
@@ -514,6 +640,7 @@ export function App() {
               fallbackReason={board.state === "ok" ? board.reason : undefined}
               ctx={local.ctx}
               scenarios={board.state === "ok" && board.live ? board.live.scenario_breakdown : undefined}
+              sharpening={sharpening}
               onClose={() => {
                 setView("map");
                 setStory(null);
@@ -526,91 +653,159 @@ export function App() {
             </div>
           )}
 
-          <div className="overlay-bl">
-            <div className="pill scene-pill">
-              <div className="seg" role="radiogroup" aria-label="Pass type">
-                {(["DAY", "NIGHT"] as PassType[]).map((pt) => (
-                  <button key={pt} type="button" role="radio" aria-checked={passType === pt} className={passType === pt ? "on" : ""} onClick={() => setPassType(pt)}>
-                    {pt}
-                  </button>
-                ))}
+          {view === "map" && (
+            <div className="overlay-bl">
+              <div className="pill controls-pill">
+                {macro ? (
+                  <>
+                    <label className="pill-toggle">
+                      <input
+                        type="checkbox"
+                        checked={showBackdrop}
+                        disabled={!backdrop}
+                        onChange={(e) => setShowBackdrop(e.target.checked)}
+                      />
+                      1 km heat map
+                    </label>
+                    <span className="pill-sep" />
+                    <button
+                      type="button"
+                      className="pill-btn"
+                      onClick={() => {
+                        setStory(null);
+                        mapRef.current?.flyToSegments(anchorList, { maxZoom: 12.5 });
+                      }}
+                    >
+                      Zoom to Brazi–Buftea
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="seg" role="radiogroup" aria-label="Satellite pass">
+                      {(["DAY", "NIGHT"] as PassType[]).map((pt) => (
+                        <button
+                          key={pt}
+                          type="button"
+                          role="radio"
+                          aria-checked={passType === pt}
+                          className={passType === pt ? "on" : ""}
+                          onClick={() => setPassType(pt)}
+                        >
+                          {pt === "DAY" ? "Day" : "Night"}
+                        </button>
+                      ))}
+                    </div>
+                    <select
+                      className="scene-select"
+                      value={sceneId ?? ""}
+                      onChange={(e) => {
+                        setSceneId(e.target.value || null);
+                        setStory(null);
+                      }}
+                      disabled={!scenes.length}
+                      aria-label="Landsat 9 scene"
+                      title={scene?.scene_id}
+                    >
+                      {!scenes.length && <option value="">No {passType.toLowerCase()} scenes</option>}
+                      {scenes.map((s) => (
+                        <option key={s.scene_id} value={s.scene_id}>
+                          {s.acq_time_utc.slice(0, 10)} · {s.valid}/{s.total} clear
+                        </option>
+                      ))}
+                    </select>
+                    <span className="pill-sep" />
+                    <button type="button" className="pill-btn" onClick={() => mapRef.current?.flyToSegments(anchorList, { maxZoom: 12.5 })}>
+                      Brazi–Buftea
+                    </button>
+                    <button type="button" className="pill-btn" onClick={() => mapRef.current?.flyToSegments(segmentIds)}>
+                      Whole M300
+                    </button>
+                    <button type="button" className="pill-btn" onClick={() => runStory(1)}>
+                      Romania
+                    </button>
+                  </>
+                )}
+                <span className="pill-sep" />
+                <label className="pill-toggle" title="Online OpenStreetMap tiles. Keep off for airplane-mode demos.">
+                  <input type="checkbox" checked={basemap} onChange={(e) => setBasemap(e.target.checked)} />
+                  Online basemap
+                </label>
               </div>
-              <select
-                className="scene-select num"
-                value={sceneId ?? ""}
-                onChange={(e) => {
-                  setSceneId(e.target.value || null);
-                  setStory(null);
-                }}
-                disabled={!scenes.length}
-                aria-label="Satellite scene"
-                title={scene?.scene_id}
-              >
-                {!scenes.length && <option value="">No {passType} scenes</option>}
-                {scenes.map((s) => (
-                  <option key={s.scene_id} value={s.scene_id}>
-                    {s.acq_time_utc.slice(0, 10)} · {s.valid}/{s.total} valid
-                  </option>
-                ))}
-              </select>
-              <span className="pill-sep" />
-              <button type="button" className="pill-btn" onClick={() => mapRef.current?.flyToSegments(anchorList, { maxZoom: 12.5 })}>
-                Brazi–Buftea
-              </button>
-              <button type="button" className="pill-btn" onClick={() => mapRef.current?.flyToSegments([])}>
-                Full M300
-              </button>
-              <span className="pill-sep" />
-              <label className="pill-toggle" title="Online OpenStreetMap raster tiles (keep off for airplane-mode demos)">
-                <input type="checkbox" checked={basemap} onChange={(e) => setBasemap(e.target.checked)} />
-                Basemap
-              </label>
-            </div>
 
-            <div className="pill legend-pill" aria-label="Map legend">
-              <span className="lg-title">
-                Corridor LST °C <Prov tag="OBSERVED" />
-              </span>
-              <span className="lg-ramp-wrap">
-                <span
-                  className="lg-ramp"
-                  style={{
-                    background: `linear-gradient(90deg, ${LST_RAMP.map(([t, c]) => `${c} ${((t - LST_RAMP[0][0]) / (LST_RAMP[LST_RAMP.length - 1][0] - LST_RAMP[0][0])) * 100}%`).join(", ")})`,
-                  }}
-                />
-                <span className="lg-ticks num">
-                  <span>≤{LST_RAMP[0][0]}</span>
-                  <span>{LST_RAMP[2][0]}</span>
-                  <span>≥{LST_RAMP[LST_RAMP.length - 1][0]}</span>
-                </span>
-              </span>
-              <span className="lg-item">
-                <span className="lg-dash" style={{ color: INSUFFICIENT_GRAY }} />
-                {INSUFFICIENT_LABEL} &lt; 50 %
-              </span>
-              <span className="lg-item">
-                <span className="lg-halo lg-shared" />
-                Shared pixel
-              </span>
-              {focusIds.length > 0 && (
-                <span className="lg-item">
-                  <span className="lg-halo lg-focus" />
-                  {story === 2 ? "GRAY on Brazi–Buftea" : hazardFilter ? FILTER_LABEL[hazardFilter] : "Focus"}
-                </span>
+              {macro ? (
+                <div className="pill legend-pill" aria-label="Map legend">
+                  <span className="lg-title">Land surface °C</span>
+                  <span className="lg-ramp-wrap">
+                    <span className="lg-ramp" style={{ background: rampGradient(S3_RAMP) }} />
+                    <span className="lg-ticks num">
+                      <span>≤{S3_RAMP[0][0]}</span>
+                      <span>{S3_RAMP[2][0]}</span>
+                      <span>≥{S3_RAMP[S3_RAMP.length - 1][0]}</span>
+                    </span>
+                  </span>
+                  {backdropMeta.state === "ok" ? (
+                    <span className="lg-item num">
+                      scene {Math.round(backdropMeta.data.lst_min_c)}–{Math.round(backdropMeta.data.lst_max_c)} °C
+                    </span>
+                  ) : (
+                    <span className="lg-item">1 km map not available</span>
+                  )}
+                  <span className="lg-item">
+                    <span className="lg-swatch lg-cloud" aria-hidden="true" />
+                    Cloud: left blank
+                  </span>
+                  <span className="lg-item">
+                    <span className="lg-line" aria-hidden="true" />
+                    Railways{networkKm ? <span className="num">&nbsp;≈ {Math.round(networkKm).toLocaleString("en-US")} km</span> : null}
+                  </span>
+                  <Info label="About the 1 km heat map">
+                    Sentinel-3 SLSTR land surface temperature, 1 km native cells, 9 July 2024 day pass. It is the
+                    ground surface, not rail steel. Cloud-covered cells are left transparent, never filled in. Zoom in
+                    past level 8.5 to switch to 100 m native Landsat 9 corridor segments.
+                  </Info>
+                </div>
+              ) : (
+                <div className="pill legend-pill" aria-label="Map legend">
+                  <span className="lg-title">Corridor surface °C</span>
+                  <span className="lg-ramp-wrap">
+                    <span className="lg-ramp" style={{ background: rampGradient(LST_RAMP) }} />
+                    <span className="lg-ticks num">
+                      <span>≤{LST_RAMP[0][0]}</span>
+                      <span>{LST_RAMP[2][0]}</span>
+                      <span>≥{LST_RAMP[LST_RAMP.length - 1][0]}</span>
+                    </span>
+                  </span>
+                  <span className="lg-item">
+                    <span className="lg-dash" style={{ color: INSUFFICIENT_GRAY }} aria-hidden="true" />
+                    {INSUFFICIENT_LABEL} (&lt; 50 % clear sky)
+                  </span>
+                  <span className="lg-item">
+                    <span className="lg-halo lg-shared" aria-hidden="true" />
+                    Shares a 100 m pixel
+                  </span>
+                  {focusIds.length > 0 && (
+                    <span className="lg-item">
+                      <span className="lg-halo lg-focus" aria-hidden="true" />
+                      {story === 3 ? "GRAY on Brazi–Buftea" : hazardFilter ? FILTER_LABEL[hazardFilter] : "Focus"}
+                    </span>
+                  )}
+                </div>
               )}
             </div>
-          </div>
+          )}
         </div>
 
         {/* ---------------------------------------------------------------- inspector drawer */}
-        <aside className="drawer" aria-label="Inspector" aria-hidden={!drawerOpen}>
-          <div className="tabs" role="tablist">
+        <aside className="drawer" aria-label="Inspector" ref={drawerRef}>
+          <div className="tabs" role="tablist" aria-label="Inspector views">
             {TABS.map((t) => (
               <button
                 key={t.id}
+                id={`tab-${t.id}`}
                 type="button"
                 role="tab"
                 aria-selected={tab === t.id}
+                aria-controls="drawer-panel"
                 className={tab === t.id ? "on" : ""}
                 onClick={() => setTab(t.id)}
               >
@@ -619,10 +814,11 @@ export function App() {
             ))}
           </div>
 
-          <div className="drawer-body" role="tabpanel">
+          <div className="drawer-body" role="tabpanel" id="drawer-panel" aria-labelledby={`tab-${tab}`}>
             {tab === "inspect" && (
               <InspectTab
                 loading={loading}
+                macro={macro}
                 segment={selected}
                 obs={selected ? sceneObs.get(selected.segment_id) : undefined}
                 scene={scene}
@@ -632,7 +828,16 @@ export function App() {
                 tNeutral={tNeutral}
                 onTNeutral={setTNeutral}
                 onSelectSegment={selectSegment}
+                onFocusSegment={focusSegment}
                 overview={overview}
+                sharpening={sharpening}
+                backdropMeta={backdropMeta.state === "ok" ? backdropMeta.data : null}
+                backdropReason={backdropMeta.state === "unavailable" ? backdropMeta.reason : null}
+                networkLines={networkData?.features.length ?? null}
+                networkKm={networkKm}
+                corridors={corridors}
+                onSelectCorridor={selectCorridor}
+                onRunStory={runStory}
               />
             )}
             {tab === "simulate" && (
@@ -652,15 +857,16 @@ export function App() {
                 filter={hazardFilter}
                 onFilter={(f) => {
                   setHazardFilter(f);
-                  if (story === 2) setStory(null);
+                  if (story === 3) setStory(null);
                 }}
                 filterCounts={filterCounts}
                 matchingIds={matchingIds}
                 layerCoverage={layerCoverage}
                 totalSegments={segments.length}
                 selectedSegmentId={selectedId}
+                selectedRoute={selected ? `${selected.from_station} → ${selected.to_station}` : null}
                 signals={selectedSignals}
-                onSelectSegment={selectSegment}
+                onSelectSegment={focusSegment}
               />
             )}
             {tab === "route" && (
@@ -674,15 +880,16 @@ export function App() {
                 onServiceDate={setServiceDate}
                 anchor={anchor}
                 selectedSegmentId={selectedId}
-                onStop={flyToStop}
+                onStop={focusSegment}
+                corridors={corridors}
               />
             )}
           </div>
 
           <details className="drawer-foot">
             <summary>
-              <span>Inspection priority screening only · not an operational order</span>
-              <span className="foot-more">Notes</span>
+              <span className="foot-text">Inspection priority screening · not an operational order</span>
+              <span className="foot-more">Why</span>
             </summary>
             <div className="foot-body">
               <p>
@@ -693,12 +900,13 @@ export function App() {
               </p>
               <p>
                 Satellite LST is corridor surface temperature: two rail heads fill about 0.14 % of a 100 m native Landsat 9
-                pixel (delivered on a 30 m grid).
+                pixel (delivered on a 30 m grid). Sentinel-3 cells are 1 km native.
               </p>
               <p className="credits">
-                Landsat 9 C2 L2SP courtesy of the U.S. Geological Survey · Timetable: CFR Călători via data.gov.ro
-                (OGL-ROU-1.0) · Track geometry & basemap © OpenStreetMap contributors (ODbL) · Meteorology: ERA5-Land /
-                Open-Meteo (CC BY 4.0) · Copernicus EGMS / Sentinel data © European Union.
+                Landsat 9 C2 L2SP courtesy of the U.S. Geological Survey · Sentinel-3 SLSTR, Sentinel-2 & Copernicus DEM ©
+                European Union (Copernicus) · Timetable: CFR Călători via data.gov.ro (OGL-ROU-1.0) · Track geometry &
+                basemap © OpenStreetMap contributors (ODbL) · Meteorology: ERA5-Land / Open-Meteo (CC BY 4.0) · Copernicus
+                EGMS © European Union.
               </p>
               <div className="muted">
                 Local AIM Space VHR views are not part of this build. Any local VHR view must show the Section 13 credit

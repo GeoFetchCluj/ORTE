@@ -1,6 +1,17 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import { authorizeMapRequest } from "../api/client";
+import {
+  MACRO_ZOOM_MAX,
+  ROMANIA_BOUNDS,
+  backdropOpacityExpression,
+  boundsCenter,
+  imageCorners,
+  scaleMode,
+  toLngLatBounds,
+  type ScaleMode,
+} from "../lib/multiscale";
 import { normalizeStation } from "../lib/schedule";
 import {
   INSUFFICIENT_GRAY,
@@ -10,12 +21,26 @@ import {
   segmentColor,
   thermalStatus,
 } from "../lib/thermal";
-import type { RailSegment, SegmentThermalObservation, TrainScheduleStop } from "../types/contracts";
+import type {
+  BoundsWgs84,
+  CorridorCatalogEntry,
+  RailSegment,
+  SegmentThermalObservation,
+  TrainScheduleStop,
+} from "../types/contracts";
 
 export interface ThermalMapHandle {
   /** Smoothly fit the given segments (or all segments when empty). */
   flyToSegments: (ids: string[], opts?: { maxZoom?: number }) => void;
   flyToPoint: (lonLat: [number, number], zoom?: number) => void;
+  /** Fit a WGS84 bounding box (corridor callouts, Romania overview). */
+  flyToBounds: (b: BoundsWgs84, opts?: { maxZoom?: number }) => void;
+}
+
+/** National 1 km Sentinel-3 backdrop (live only: there is no offline PNG substitute). */
+export interface BackdropLayer {
+  url: string;
+  bounds: BoundsWgs84;
 }
 
 interface ThermalMapProps {
@@ -28,6 +53,17 @@ interface ThermalMapProps {
   /** Extra emphasis (story 2 GRAY segments, hazard filter matches). */
   focusIds: string[];
   basemap: boolean;
+  /** National OSM rail network (macro view). */
+  nationalNetwork: GeoJSON.FeatureCollection | null;
+  backdrop: BackdropLayer | null;
+  showBackdrop: boolean;
+  corridors: (CorridorCatalogEntry & { loadedSegments: number })[];
+  activeCorridorId: string | null;
+  onSelectCorridor: (c: CorridorCatalogEntry & { loadedSegments: number }) => void;
+  /** Reports scale-mode changes (zoom crossing 8.5). */
+  onScaleMode: (m: ScaleMode) => void;
+  /** Start on the national overview instead of fitting the anchor stretch. */
+  startNational: boolean;
   /** Right padding so fitted content is not hidden behind the inspector drawer. */
   rightInset: number;
   /** True once segments AND the timetable (anchor stretch) have settled. */
@@ -106,6 +142,14 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     sharedNeighborIds,
     focusIds,
     basemap,
+    nationalNetwork,
+    backdrop,
+    showBackdrop,
+    corridors,
+    activeCorridorId,
+    onSelectCorridor,
+    onScaleMode,
+    startNational,
     rightInset,
     fitReady,
     onSelectSegment,
@@ -118,6 +162,11 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
   const tipsRef = useRef(new Map<string, string>());
   const onSelectRef = useRef(onSelectSegment);
   onSelectRef.current = onSelectSegment;
+  const onScaleRef = useRef(onScaleMode);
+  onScaleRef.current = onScaleMode;
+  const onCorridorRef = useRef(onSelectCorridor);
+  onCorridorRef.current = onSelectCorridor;
+  const corridorMarkersRef = useRef<maplibregl.Marker[]>([]);
   const insetRef = useRef(rightInset);
   insetRef.current = rightInset;
   const [ready, setReady] = useState(false);
@@ -137,6 +186,14 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
       },
       flyToPoint: (lonLat, zoom = 12) => {
         mapRef.current?.flyTo({ center: lonLat, zoom, duration: 1400, essential: true, padding: padding() });
+      },
+      flyToBounds: (b, opts) => {
+        mapRef.current?.fitBounds(toLngLatBounds(b), {
+          padding: { top: 72, bottom: 120, left: 48, right: 48 + insetRef.current },
+          maxZoom: opts?.maxZoom ?? 12,
+          duration: 1600,
+          essential: true,
+        });
       },
     }),
     [byId, segments],
@@ -192,15 +249,28 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
           osm: OSM_SOURCE,
           segments: { type: "geojson", data: empty },
           stations: { type: "geojson", data: empty },
+          national: { type: "geojson", data: empty },
         },
         layers: [
-          { id: "bg", type: "background", paint: { "background-color": "#EEF2F6" } },
+          { id: "bg", type: "background", paint: { "background-color": "#EDF1F5" } },
           {
             id: "osm",
             type: "raster",
             source: "osm",
             layout: { visibility: "none" },
             paint: { "raster-opacity": 0.6, "raster-saturation": -0.85 },
+          },
+          // National OSM rail network: the macro view's skeleton, receding as you zoom in.
+          {
+            id: "national-rail",
+            type: "line",
+            source: "national",
+            layout: { "line-cap": "round", "line-join": "round" },
+            paint: {
+              "line-color": "#1E293B",
+              "line-width": ["interpolate", ["linear"], ["zoom"], 5, ["case", ["==", ["get", "usage"], "main"], 1.1, 0.6], 9, ["case", ["==", ["get", "usage"], "main"], 1.8, 1]],
+              "line-opacity": ["interpolate", ["linear"], ["zoom"], 5, 0.7, MACRO_ZOOM_MAX, 0.45, 11, 0.2],
+            },
           },
           {
             id: "seg-anchor-band",
@@ -271,7 +341,7 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
             type: "circle",
             source: "stations",
             paint: {
-              "circle-radius": ["case", ["get", "stopping"], 4.5, 3],
+              "circle-radius": ["interpolate", ["linear"], ["zoom"], 7, ["case", ["get", "stopping"], 2, 1], 9, ["case", ["get", "stopping"], 4.5, 3]],
               "circle-color": ["case", ["get", "stopping"], "#0F172A", "#FFFFFF"],
               "circle-stroke-color": "#0F172A",
               "circle-stroke-width": 1.5,
@@ -279,19 +349,31 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
           },
         ],
       },
-      center: [25.98, 44.65],
-      zoom: 10,
+      center: startNational ? boundsCenter(ROMANIA_BOUNDS) : [25.98, 44.65],
+      zoom: startNational ? 6.3 : 10,
       attributionControl: { compact: true },
       fadeDuration: 150,
+      // The national backdrop PNG (and any internal asset) needs the staff bearer.
+      transformRequest: (url) => authorizeMapRequest(url),
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
-    map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "top-left");
+    map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
 
     const markReady = () => {
       if (map.getSource("segments")) setReady(true);
     };
     map.on("styledata", markReady);
     map.on("load", markReady);
+    let lastMode: ScaleMode | null = null;
+    const reportMode = () => {
+      const m = scaleMode(map.getZoom());
+      if (m !== lastMode) {
+        lastMode = m;
+        onScaleRef.current(m);
+      }
+    };
+    map.on("zoom", reportMode);
+    map.on("load", reportMode);
 
     const tip = new maplibregl.Popup({
       closeButton: false,
@@ -354,12 +436,12 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
       const row = (k: string, v: string) => `<div class="tip-row"><span>${k}</span><b class="num">${v}</b></div>`;
       const body =
         status === "VALID"
-          ? row("Corridor LST", `${lst!.toFixed(1)} °C`) +
-            row("Valid coverage", `${o!.valid_coverage_pct.toFixed(0)} %`) +
-            row("Rail model · full sun", `${o!.t_rail_est_sun_c.toFixed(1)} °C`)
+          ? row("Corridor surface", `${lst!.toFixed(1)} °C`) +
+            row("Clear sky", `${o!.valid_coverage_pct.toFixed(0)} %`) +
+            row("Rail model, sun (MODELED)", `${o!.t_rail_est_sun_c.toFixed(1)} °C`)
           : status === "INSUFFICIENT"
             ? `<div class="tip-gray">${INSUFFICIENT_LABEL}</div>` +
-              row("Valid coverage", `${o!.valid_coverage_pct.toFixed(0)} % &lt; 50 %`)
+              row("Clear sky", `${o!.valid_coverage_pct.toFixed(0)} % &lt; 50 %`)
             : `<div class="tip-gray">No observation in this scene</div>`;
       tips.set(
         s.segment_id,
@@ -382,6 +464,16 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
         el.textContent = s.name.replace(/\s+(Hm\.|Gr\.\s*A)$/i, "");
         return new maplibregl.Marker({ element: el, anchor: "left", offset: [9, 0] }).setLngLat(s.coord).addTo(map);
       });
+    // Station names belong to the corridor view; the national view keeps only corridor callouts.
+    const sync = () => {
+      const macro = map.getZoom() < MACRO_ZOOM_MAX;
+      for (const m of markersRef.current) m.getElement().classList.toggle("is-hidden", macro);
+    };
+    sync();
+    map.on("zoom", sync);
+    return () => {
+      map.off("zoom", sync);
+    };
   }, [ready, stationFeatures]);
 
   // --- emphasis layers ---------------------------------------------------------------------
@@ -399,18 +491,88 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     map.setLayoutProperty("osm", "visibility", basemap ? "visible" : "none");
   }, [ready, basemap]);
 
+  // --- national network ----------------------------------------------------------------------
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    (map.getSource("national") as maplibregl.GeoJSONSource).setData(
+      nationalNetwork ?? { type: "FeatureCollection", features: [] },
+    );
+  }, [ready, nationalNetwork]);
+
+  // --- 1 km Sentinel-3 backdrop (image source, faded out across zoom 8.5) -------------------
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !backdrop) return;
+    if (!map.getSource("s3")) {
+      map.addSource("s3", { type: "image", url: backdrop.url, coordinates: imageCorners(backdrop.bounds) });
+      map.addLayer(
+        {
+          id: "s3-backdrop",
+          type: "raster",
+          source: "s3",
+          paint: {
+            "raster-opacity": backdropOpacityExpression() as maplibregl.ExpressionSpecification,
+            "raster-resampling": "nearest",
+            "raster-fade-duration": 0,
+          },
+        },
+        "national-rail",
+      );
+    }
+    map.setLayoutProperty("s3-backdrop", "visibility", showBackdrop ? "visible" : "none");
+  }, [ready, backdrop, showBackdrop]);
+
+  // --- corridor callouts (macro view) -------------------------------------------------------
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    for (const m of corridorMarkersRef.current) m.remove();
+    corridorMarkersRef.current = corridors.map((c) => {
+      const el = document.createElement("button");
+      el.type = "button";
+      el.className = `corridor-callout${c.loadedSegments ? "" : " is-pending"}${c.corridor_id === activeCorridorId ? " is-active" : ""}`;
+      el.setAttribute(
+        "aria-label",
+        `${c.corridor_id}: ${c.loadedSegments ? "zoom to 100 m corridor view" : "100 m segments pending"}`,
+      );
+      el.innerHTML = `<span class="cc-id">${esc(c.corridor_id)}</span><span class="cc-sub">${
+        c.loadedSegments ? `${c.loadedSegments} segments · 100 m` : "100 m pending"
+      }</span>`;
+      el.addEventListener("click", (e) => {
+        e.stopPropagation();
+        onCorridorRef.current(c);
+      });
+      return new maplibregl.Marker({ element: el, anchor: "bottom" }).setLngLat(boundsCenter(c.bounds_wgs84)).addTo(map);
+    });
+    const sync = () => {
+      const macro = map.getZoom() < MACRO_ZOOM_MAX;
+      for (const m of corridorMarkersRef.current) m.getElement().classList.toggle("is-hidden", !macro);
+    };
+    sync();
+    map.on("zoom", sync);
+    return () => {
+      map.off("zoom", sync);
+    };
+  }, [ready, corridors, activeCorridorId]);
+
   // Initial fit to Brazi–Buftea once data arrives.
   const fittedRef = useRef(false);
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready || !fitReady || fittedRef.current || !segments.length) return;
+    if (startNational) {
+      map.fitBounds(toLngLatBounds(ROMANIA_BOUNDS), { padding: padding(), duration: 0 });
+      fittedRef.current = true;
+      return;
+    }
     const anchor = segments.filter((s) => anchorSegmentIds.has(s.segment_id));
     const b = boundsOf(anchor.length ? anchor : segments);
     if (b) {
       map.fitBounds(b, { padding: padding(), maxZoom: 12.5, duration: 0 });
       fittedRef.current = true;
     }
-  }, [ready, fitReady, segments, anchorSegmentIds]);
+  }, [ready, fitReady, segments, anchorSegmentIds, startNational]);
 
-  return <div ref={containerRef} className="map" role="region" aria-label="Corridor M300 thermal map" />;
+  return <div ref={containerRef} className="map" role="region" aria-label="Romania rail thermal map: national 1 km overview and 100 m corridor view" />;
 });

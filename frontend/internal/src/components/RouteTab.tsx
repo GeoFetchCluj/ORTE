@@ -1,11 +1,12 @@
-import { useEffect, useRef } from "react";
-import type { DataOrigin } from "../api/client";
+import { useEffect, useRef, useState } from "react";
+import { NotFoundError, fetchTrain, type DataOrigin } from "../api/client";
 import { addDays, stopDayOffset } from "../lib/schedule";
-import type { InternalTrainDetail } from "../types/contracts";
+import type { CorridorCatalogEntry, InternalTrainDetail } from "../types/contracts";
 import { Callout, Prov, Skeleton, SourceChip } from "./ui";
 
 interface RouteTabProps {
   loading: boolean;
+  /** IRN 473 (primary anchor train), loaded by the app for the map. */
   detail: InternalTrainDetail | null;
   origin: DataOrigin | null;
   fallbackReason?: string;
@@ -15,7 +16,16 @@ interface RouteTabProps {
   anchor: [number, number] | null;
   selectedSegmentId: string | null;
   onStop: (segmentId: string) => void;
+  corridors: (CorridorCatalogEntry & { loadedSegments: number })[];
 }
+
+const PRIMARY = "IRN 473";
+/** D-48 anchor trains, one per deep corridor (used when the catalog has not loaded). */
+const DEFAULT_TRAINS: [string, string][] = [
+  [PRIMARY, "M300"],
+  ["IR 1581", "M800"],
+  ["IR 1661", "M500"],
+];
 
 const TYPE_LABEL: Record<string, string> = {
   ORIGIN: "Origin",
@@ -25,25 +35,73 @@ const TYPE_LABEL: Record<string, string> = {
   DESTINATION: "Terminus",
 };
 
+type Other =
+  | { state: "loading" }
+  | { state: "ok"; detail: InternalTrainDetail; origin: DataOrigin; reason?: string }
+  | { state: "error"; message: string };
+
 export function RouteTab(p: RouteTabProps) {
   const listRef = useRef<HTMLOListElement | null>(null);
-  const schedule = p.detail?.schedule;
+  const [train, setTrain] = useState(PRIMARY);
+  const [other, setOther] = useState<Other>({ state: "loading" });
+
+  // D-48 anchor trains always listed; the live catalog can only add to them.
+  const trains: [string, string][] = [...DEFAULT_TRAINS];
+  for (const c of p.corridors) {
+    if (c.anchor_train && !trains.some(([n]) => n === c.anchor_train)) trains.push([c.anchor_train, c.corridor_id]);
+  }
+  const corridorOf = new Map(trains);
+
+  useEffect(() => {
+    if (train === PRIMARY) return;
+    const ctl = new AbortController();
+    setOther({ state: "loading" });
+    fetchTrain(train, p.serviceDate, ctl.signal)
+      .then((r) => setOther({ state: "ok", detail: r.data, origin: r.origin, reason: r.fallbackReason }))
+      .catch((e) => {
+        if (ctl.signal.aborted) return;
+        setOther({
+          state: "error",
+          message: e instanceof NotFoundError ? `${train} does not run on ${p.serviceDate}: ${e.message}` : String(e instanceof Error ? e.message : e),
+        });
+      });
+    return () => ctl.abort();
+  }, [train, p.serviceDate]);
+
+  const primary = train === PRIMARY;
+  const detail = primary ? p.detail : other.state === "ok" ? other.detail : null;
+  const origin = primary ? p.origin : other.state === "ok" ? other.origin : null;
+  const reason = primary ? p.fallbackReason : other.state === "ok" ? other.reason : undefined;
+  const loading = primary ? p.loading : other.state === "loading";
+  const schedule = detail?.schedule;
   const key = schedule?.trip_key;
+  const linkedCount = schedule?.stops.filter((s) => s.segment_id).length ?? 0;
 
   // Bring the Brazi–Buftea stretch into view inside the timeline (not the page).
   useEffect(() => {
     const list = listRef.current;
     const row = list?.querySelector<HTMLElement>(".stop.anchor");
     const scroller = list?.closest<HTMLElement>(".drawer-body");
-    if (row && scroller) scroller.scrollTop = Math.max(0, row.offsetTop - 160);
+    if (row && scroller) scroller.scrollTop = Math.max(0, row.offsetTop - 200);
   }, [schedule]);
 
   return (
     <div className="tab-body">
+      <div className="train-picker" role="radiogroup" aria-label="Anchor train">
+        {trains.map(([n, c]) => (
+          <button key={n} type="button" role="radio" aria-checked={train === n} className={train === n ? "on" : ""} onClick={() => setTrain(n)}>
+            <span className="tp-n">{n}</span>
+            <span className="tp-c num">{c}</span>
+          </button>
+        ))}
+      </div>
+
       <header className="hero">
-        <div>
-          <div className="hero-id">{key?.train_number ?? "IRN 473"}</div>
-          <div className="hero-route">{schedule ? `${schedule.origin} → ${schedule.destination}` : "Official timetable"}</div>
+        <div className="hero-text">
+          <h2 className="hero-title">{schedule ? `${schedule.origin} → ${schedule.destination}` : train}</h2>
+          <div className="hero-sub">
+            {train} · corridor {corridorOf.get(train) ?? "—"} · official CFR timetable
+          </div>
         </div>
         <Prov tag="OBSERVED" />
       </header>
@@ -53,29 +111,29 @@ export function RouteTab(p: RouteTabProps) {
           <span>Train circulation date (origin)</span>
           <input type="date" value={p.serviceDate} onChange={(e) => e.target.value && p.onServiceDate(e.target.value)} />
         </label>
-        {p.origin && (
-          <SourceChip live={p.origin === "LIVE_API"} liveLabel="CFR XML · :8001" fallbackLabel="Offline fixture" reason={p.fallbackReason} />
-        )}
+        {origin && <SourceChip live={origin === "LIVE_API"} liveLabel="CFR XML · live" fallbackLabel="Offline fixture" reason={reason} />}
       </div>
 
-      {p.notFound && <Callout tone="warn">{p.notFound}</Callout>}
+      {primary && p.notFound && <Callout tone="warn">{p.notFound}</Callout>}
+      {!primary && other.state === "error" && <Callout tone="warn">{other.message}</Callout>}
       {key && key.service_date !== p.serviceDate && (
         <Callout tone="warn">
           Showing the offline fixture timetable for <span className="num">{key.service_date}</span>, not{" "}
           <span className="num">{p.serviceDate}</span>.
         </Callout>
       )}
-      {p.loading && <Skeleton lines={8} />}
+      {schedule && !primary && linkedCount === 0 && (
+        <Callout tone="gray" info="Stops link to 100 m corridor segments once P2 delivers this corridor's segments (Step 2B) and P3 re-runs the CFR XML ETL.">
+          No stop is linked to a 100 m segment yet: {corridorOf.get(train)} segments are pending.
+        </Callout>
+      )}
+      {loading && <Skeleton lines={8} />}
 
       {schedule && (
         <>
-          <p className="muted small">
-            {key!.operator} · {key!.direction} · edition <code>{key!.schedule_edition}</code> · data.gov.ro CFR XML (
-            {schedule.source_license})
-          </p>
           <ol className="timeline" ref={listRef}>
             {schedule.stops.map((s, i) => {
-              const inAnchor = p.anchor !== null && i >= p.anchor[0] && i <= p.anchor[1];
+              const inAnchor = primary && p.anchor !== null && i >= p.anchor[0] && i <= p.anchor[1];
               const stopping = s.stop_type !== "PASS" && s.stop_type !== "TECHNICAL";
               const off = stopDayOffset(s);
               const selected = s.segment_id !== null && s.segment_id === p.selectedSegmentId;
@@ -85,12 +143,12 @@ export function RouteTab(p: RouteTabProps) {
                 <>
                   <span className="stop-time num">
                     <span className="t-main">
-                    {time}
-                    {off > 0 && (
-                      <span className="dayoff" title={`${addDays(key!.service_date, off)} (+${off} day after origin date)`}>
-                        +{off}d
-                      </span>
-                    )}
+                      {time}
+                      {off > 0 && (
+                        <span className="dayoff" title={`${addDays(key!.service_date, off)} (+${off} day after origin date)`}>
+                          +{off}d
+                        </span>
+                      )}
                     </span>
                     {dwell && <span className="stop-dep">dep {dwell}</span>}
                   </span>
@@ -101,8 +159,8 @@ export function RouteTab(p: RouteTabProps) {
                     <span className="stop-name">{s.station_name}</span>
                     <span className="stop-meta">
                       <span className={`type type-${(s.stop_type ?? "na").toLowerCase()}`}>{s.stop_type ? TYPE_LABEL[s.stop_type] : "—"}</span>
-                      {s.official_cfr_km !== null && <span className="num">km Σ {s.official_cfr_km.toFixed(1)}</span>}
-                      {s.segment_id ? <span className="num link-hint">{s.segment_id.replace("M300_SEG_", "#")} →</span> : <span className="muted">off M300</span>}
+                      {s.official_cfr_km !== null && <span className="num">CFR km Σ {s.official_cfr_km.toFixed(1)}</span>}
+                      {s.segment_id ? <span className="num link-hint">{s.segment_id.replace(/^M\d+_SEG_/, "#")} on map</span> : null}
                     </span>
                   </span>
                 </>
@@ -121,14 +179,25 @@ export function RouteTab(p: RouteTabProps) {
             })}
           </ol>
           <p className="muted small">
-            <span className="anchor-key" /> Brazi–Buftea stretch · km Σ = official cumulative distance from the train's origin ·{" "}
-            <span className="dayoff">+1d</span> = day after origin date. Telemetry:{" "}
-            {p.detail?.latest_telemetry ? (
+            {primary && (
               <>
-                {p.detail.latest_telemetry.source_type} <Prov tag={p.detail.latest_telemetry.provenance} />
+                <span className="anchor-key" /> Brazi–Buftea stretch ·{" "}
               </>
-            ) : (
-              "none yet (bridge pending)"
+            )}
+            CFR km Σ = official cumulative distance from origin · <span className="dayoff">+1d</span> = day after the origin
+            date · {key!.operator}, edition <code>{key!.schedule_edition}</code>, data.gov.ro ({schedule.source_license}).
+            {primary && (
+              <>
+                {" "}
+                Telemetry:{" "}
+                {detail?.latest_telemetry ? (
+                  <>
+                    {detail.latest_telemetry.source_type} <Prov tag={detail.latest_telemetry.provenance} />
+                  </>
+                ) : (
+                  "none yet"
+                )}
+              </>
             )}
           </p>
         </>
