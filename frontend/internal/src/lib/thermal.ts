@@ -145,7 +145,7 @@ export function sharedPixelNeighbors(
   if (!self) return [];
   const out: string[] = [];
   for (const o of sceneObs.values()) {
-    if (o.segment_id !== segmentId && o.shared_pixel_group === self.shared_pixel_group) {
+    if (o.segment_id !== segmentId && o.scene_id === self.scene_id && o.shared_pixel_group === self.shared_pixel_group) {
       out.push(o.segment_id);
     }
   }
