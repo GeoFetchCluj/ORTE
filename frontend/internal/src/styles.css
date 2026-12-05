@@ -212,7 +212,8 @@ kbd {
   text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 4px #fff;
 }
 .stn-label.stn-pass { font-weight: 500; color: var(--ink-2); }
-.stn-label.is-hidden { opacity: 0; }
+/* MapLibre writes an inline opacity on markers, so hide with visibility, not opacity. */
+.stn-label.is-hidden { visibility: hidden; }
 .map-tip .maplibregl-popup-content {
   padding: 9px 11px; border-radius: var(--r); box-shadow: var(--shadow-2); font-size: var(--t-sm); min-width: 210px; font-family: var(--sans);
 }
@@ -223,6 +224,8 @@ kbd {
 .tip-row span { color: var(--ink-2); }
 .tip-row b { font-variant-numeric: tabular-nums; }
 .tip-gray { font-weight: 700; color: var(--gray-ink); }
+.tip-badge { font-size: var(--t-xs); font-weight: 750; color: var(--accent); }
+.tip-foot { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); font-size: var(--t-xs); color: var(--muted); }
 
 /* corridor callouts (macro view) */
 .corridor-callout {
@@ -238,7 +241,7 @@ kbd {
 .corridor-callout:hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(15, 23, 42, 0.08), 0 10px 26px rgba(15, 118, 110, 0.22); }
 .corridor-callout.is-pending { border-style: dashed; border-color: var(--muted); }
 .corridor-callout.is-pending::after { border-color: var(--muted); border-style: dashed; }
-.corridor-callout.is-hidden { opacity: 0; pointer-events: none; transform: translateY(4px); }
+.corridor-callout.is-hidden { visibility: hidden; pointer-events: none; }
 .cc-id { font-weight: 800; font-size: 14px; letter-spacing: 0.02em; }
 .cc-sub { font-size: var(--t-xs); color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
@@ -524,6 +527,22 @@ kbd {
 .slider input[type="range"] { width: 100%; accent-color: var(--mod); }
 .slider-scale { display: flex; justify-content: space-between; font-size: var(--t-xs); color: var(--muted); }
 
+/* D-56 national rail heat triage */
+.triage { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.triage-row {
+  width: 100%; display: grid; grid-template-columns: 18px 10px minmax(0, 1fr) auto; align-items: center; gap: 10px; text-align: left;
+  padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface);
+  transition: border-color var(--ease), background var(--ease);
+}
+.triage-row:hover { border-color: var(--ink-2); background: var(--surface-2); }
+.tr-rank { font-size: var(--t-sm); font-weight: 750; color: var(--muted); text-align: right; }
+.tr-main { display: flex; flex-direction: column; min-width: 0; }
+.tr-hub { font-weight: 700; font-size: 13.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tr-sub { font-size: var(--t-xs); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tr-val { display: flex; flex-direction: column; align-items: flex-end; font-weight: 750; font-size: 15px; line-height: 1.2; }
+.tr-val small { font-size: var(--t-xs); font-weight: 650; color: var(--ink-2); }
+.btn-wide { display: inline-flex; align-items: center; justify-content: center; gap: 8px; align-self: stretch; min-height: 36px; }
+
 /* national overview corridor list */
 .corridor-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .corridor-row {
@@ -771,6 +790,7 @@ button.stop-btn:hover { background: var(--surface-2); }
   .story-short { display: inline; }
 }
 @media (max-width: 1360px) {
+  .lg-opt { display: none; }
   .workspace { grid-template-columns: minmax(0, 1fr) 396px; }
   .brand-name { display: none; }
   .bench-row { grid-template-columns: 136px minmax(0, 1fr) 40px; }

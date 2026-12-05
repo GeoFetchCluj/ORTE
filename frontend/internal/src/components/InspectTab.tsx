@@ -40,7 +40,9 @@ import type {
   TrainScheduleStop,
 } from "../types/contracts";
 import { compactIds } from "../lib/thermal";
+import type { NationalNetworkMeta, NationalRailProps } from "../lib/national";
 import { IconArrowRight, IconClose } from "./icons";
+import { NationalTrackCard, RailHeatTriage } from "./NationalTrack";
 import { Callout, Info, Kv, Prov, Skeleton, Stat, fmt, signed } from "./ui";
 
 type CorridorRow = CorridorCatalogEntry & { loadedSegments: number };
@@ -67,6 +69,13 @@ interface InspectTabProps {
   corridors: CorridorRow[];
   onSelectCorridor: (c: CorridorRow) => void;
   onRunStory: (id: StoryId) => void;
+  /** D-56 national macro rail selected on the map (takes precedence over the overview). */
+  nationalSelected: NationalRailProps | null;
+  natMeta: NationalNetworkMeta;
+  hotspots: NationalRailProps[];
+  onPickNational: (macroId: string) => void;
+  onClearNational: () => void;
+  onDeepInspect: (macroId: string) => void;
 }
 
 /** Linear 0–60 °C scale for the rail-temperature comparison bar. */
@@ -76,6 +85,8 @@ const shortDate = (iso: string) =>
   new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
 export function InspectTab(p: InspectTabProps) {
+  if (p.nationalSelected)
+    return <NationalTrackCard p={p.nationalSelected} meta={p.natMeta} onClose={p.onClearNational} onDeepInspect={p.onDeepInspect} />;
   if (p.loading) return <Skeleton lines={6} />;
   if (!p.segment) return p.macro ? <NationalOverview {...p} /> : <CorridorOverview {...p} />;
 
@@ -573,12 +584,15 @@ function RailModel({
 
 function NationalOverview(p: InspectTabProps) {
   const m = p.backdropMeta;
+  const n = p.natMeta;
+  const when = n.s3_acq_time_utc ?? m?.acq_time_utc ?? null;
+  const total = (n.valid_segments ?? 0) + (n.cloud_masked_segments ?? 0);
   return (
     <div className="tab-body">
       <header className="hero">
         <div className="hero-text">
-          <h2 className="hero-title">Romania heat overview</h2>
-          <div className="hero-sub">{m ? `Sentinel-3 day pass, ${shortDate(m.acq_time_utc)}` : "Sentinel-3 1 km"}</div>
+          <h2 className="hero-title">Romania rail heat overview</h2>
+          <div className="hero-sub">{when ? `Sentinel-3 day pass, ${shortDate(when)} · 1 km native` : "Sentinel-3 · 1 km native"}</div>
         </div>
         <Prov tag="OBSERVED" />
       </header>
@@ -587,24 +601,36 @@ function NationalOverview(p: InspectTabProps) {
         <div>
           <span className="big num">{p.networkKm ? `≈ ${Math.round(p.networkKm).toLocaleString("en-US")}` : "—"}</span>
           <span className="big-unit">km</span>
-          <p className="lead-label">of railway on the map{p.networkLines ? ` (${p.networkLines} OSM lines)` : ""}</p>
+          <p className="lead-label">of railway, every stretch coloured by its surface temperature</p>
         </div>
         <div>
-          <span className="big num">{m ? `${Math.round(m.lst_min_c)}–${Math.round(m.lst_max_c)}` : "—"}</span>
-          <span className="big-unit">°C</span>
-          <p className="lead-label">ground surface range, 1 km cells</p>
+          <span className="big num">
+            {total ? n.valid_segments!.toLocaleString("en-US") : "—"}
+            {total ? <small>/{total.toLocaleString("en-US")}</small> : null}
+          </span>
+          <p className="lead-label">
+            ~4 km stretches readable{n.cloud_masked_segments ? `, ${n.cloud_masked_segments} GRAY under cloud` : ""}
+          </p>
         </div>
       </div>
       <p className="takeaway">
-        {m ? (
+        {total ? (
           <>
-            Sentinel-3 sees all of Romania every day at 1 km. Use it to find the heatwave regions, then open a corridor for
-            100 m Landsat 9 detail.
+            Hover any railway in Romania for its 1 km reading; click it to inspect. Corridor surface, not rail steel
+            {n.national_rail_median_lst_c !== null ? (
+              <>
+                {" "}
+                · national rail median <span className="num">{n.national_rail_median_lst_c.toFixed(2)} °C</span>
+              </>
+            ) : null}
+            .
           </>
         ) : (
-          <>The 1 km heat map is not available ({p.backdropReason ?? "loading"}). Corridors still work.</>
+          <>The national rail heat layer is not available ({p.backdropReason ?? "loading"}). Corridors still work.</>
         )}
       </p>
+
+      <RailHeatTriage rows={p.hotspots} median={n.national_rail_median_lst_c} onPick={p.onPickNational} />
 
       <section className="section" aria-label="Deep corridors">
         <header className="section-head">

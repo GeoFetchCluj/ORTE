@@ -41,6 +41,14 @@ import {
   type LayerSignal,
 } from "./lib/hazards";
 import { ROMANIA_BOUNDS, S3_RAMP, corridorStatus, rampGradient, scalePill, type ScaleMode } from "./lib/multiscale";
+import {
+  DEFAULT_SHOW_BACKDROP,
+  featureBounds,
+  isMacroFeature,
+  networkMeta,
+  topHotspots,
+  type NationalFeature,
+} from "./lib/national";
 import { T_NEUTRAL_DEFAULT_C } from "./lib/physics";
 import { buildRows, computeLocalKpis } from "./lib/scoreboard";
 import { anchorRange, anchorSegments, formatUtc } from "./lib/schedule";
@@ -125,7 +133,9 @@ export function App() {
   const [serviceDate, setServiceDate] = useState(DEFAULT_SERVICE_DATE);
   const [selectedId, setSelectedId] = useState<string | null>(() => params.get("segment"));
   const [basemap, setBasemap] = useState(false); // airplane-mode safe default
-  const [showBackdrop, setShowBackdrop] = useState(true);
+  // D-56: rails-first. The full-country 1 km raster is an opt-in EO layer.
+  const [showBackdrop, setShowBackdrop] = useState(DEFAULT_SHOW_BACKDROP);
+  const [selectedMacroId, setSelectedMacroId] = useState<string | null>(null);
   const [mode, setMode] = useState<ScaleMode>(deepLinked ? "MICRO" : "MACRO");
   const [role, setRoleState] = useState<StaffRole>(getRole());
   const [story, setStory] = useState<StoryId | null>(() =>
@@ -232,7 +242,15 @@ export function App() {
     [backdropMeta],
   );
   const networkData = network.state === "ok" ? network.data : null;
-  const networkKm = (networkData as { approx_network_km?: number } | null)?.approx_network_km ?? null;
+  const natMeta = useMemo(() => networkMeta(networkData), [networkData]);
+  const networkKm = natMeta.approx_network_km;
+  const macroIndex = useMemo(() => {
+    const m = new Map<string, NationalFeature>();
+    for (const f of networkData?.features ?? []) if (isMacroFeature(f)) m.set(f.properties.macro_id, f);
+    return m;
+  }, [networkData]);
+  const hotspots = useMemo(() => topHotspots(networkData?.features ?? [], 5), [networkData]);
+  const selectedMacro = selectedMacroId ? (macroIndex.get(selectedMacroId)?.properties ?? null) : null;
 
   const selected = allSegments.find((s) => s.segment_id === selectedId) ?? null;
   const sharedNeighborIds = useMemo(
@@ -373,8 +391,30 @@ export function App() {
 
   const selectSegment = useCallback((id: string | null) => {
     setSelectedId(id);
+    setSelectedMacroId(null);
     if (id) setDrawerOpen(true);
   }, []);
+
+  /** Click on any national rail: open its macro card, dropping any stale 100 m selection. */
+  const selectNational = useCallback((macroId: string | null) => {
+    setSelectedMacroId(macroId);
+    if (!macroId) return;
+    setSelectedId(null);
+    setView("map");
+    setTab("inspect");
+    setDrawerOpen(true);
+  }, []);
+
+  /** Triage row: fly to the stretch (staying in the 1 km view) and open its card. */
+  const flyToNational = useCallback(
+    (macroId: string) => {
+      const f = macroIndex.get(macroId);
+      const b = f ? featureBounds(f) : null;
+      selectNational(macroId);
+      if (b) mapRef.current?.flyToBounds(b, { maxZoom: 8.2 });
+    },
+    [macroIndex, selectNational],
+  );
 
   const focusSegment = useCallback(
     (segId: string) => {
@@ -383,6 +423,36 @@ export function App() {
       mapRef.current?.flyToSegments(neighbourhood(segId, 2), { maxZoom: 13 });
     },
     [selectSegment],
+  );
+
+  /** From a macro card down to the 100 m corridor: nearest M300 segment, or Brazi–Buftea. */
+  const deepInspect = useCallback(
+    (macroId: string) => {
+      const f = macroIndex.get(macroId);
+      const b = f ? featureBounds(f) : null;
+      if (f?.properties.deep_corridor_id === ANALYSIS_CORRIDOR && b && segments.length) {
+        const [cx, cy] = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+        const k = Math.cos((cy * Math.PI) / 180);
+        let best: string | null = null;
+        let bestD = Infinity;
+        for (const sg of segments) {
+          const d = ((sg.center_lon - cx) * k) ** 2 + (sg.center_lat - cy) ** 2;
+          if (d < bestD) {
+            bestD = d;
+            best = sg.segment_id;
+          }
+        }
+        if (best) {
+          setStory(null);
+          focusSegment(best);
+          return;
+        }
+      }
+      setSelectedMacroId(null);
+      setStory(null);
+      mapRef.current?.flyToSegments(anchorList, { maxZoom: 12.5 });
+    },
+    [macroIndex, segments, focusSegment, anchorList],
   );
 
   const selectCorridor = useCallback(
@@ -410,12 +480,14 @@ export function App() {
       setDrawerOpen(true);
       setHazardFilter(null);
       const has = (segId: string) => segments.some((s) => s.segment_id === segId);
+      if (id !== 1) setSelectedMacroId(null);
       if (id === 1) {
-        setShowBackdrop(true);
+        // Rails-first: the 1 km raster stays as the user left it (off by default).
         setSelectedId(null);
+        setSelectedMacroId(null);
         setTab("inspect");
         mapRef.current?.flyToBounds(ROMANIA_BOUNDS, { maxZoom: 6.5 });
-        if (backdropMeta.state === "unavailable") flash(`1 km Sentinel-3 heat map unavailable: ${backdropMeta.reason}`);
+        if (network.state === "unavailable") flash(`National rail heat layer unavailable: ${network.reason}`);
       } else if (id === 2) {
         if (passType !== "DAY") setPassType("DAY");
         setSceneId(pickScene(scenes, CLEAR_SCENE_ID, "clearest"));
@@ -447,7 +519,7 @@ export function App() {
         }
       }
     },
-    [segments, scenes, observations, anchorList, passType, flash, backdropMeta],
+    [segments, scenes, observations, anchorList, passType, flash, network],
   );
 
   useEffect(() => {
@@ -463,6 +535,7 @@ export function App() {
           return;
         }
         setSelectedId(null);
+        setSelectedMacroId(null);
         setStory(null);
         setHazardFilter(null);
       }
@@ -499,9 +572,11 @@ export function App() {
   const macro = mode === "MACRO";
   const pill = scalePill(mode, ANALYSIS_CORRIDOR);
   const pillDate = macro
-    ? backdropMeta.state === "ok"
-      ? formatUtc(backdropMeta.data.acq_time_utc)
-      : null
+    ? natMeta.s3_acq_time_utc
+      ? formatUtc(natMeta.s3_acq_time_utc)
+      : backdropMeta.state === "ok"
+        ? formatUtc(backdropMeta.data.acq_time_utc)
+        : null
     : scene
       ? formatUtc(scene.acq_time_utc)
       : null;
@@ -606,6 +681,9 @@ export function App() {
               focusIds={focusIds}
               basemap={basemap}
               nationalNetwork={networkData}
+              nationalMedianC={natMeta.national_rail_median_lst_c}
+              selectedMacroId={selectedMacroId}
+              onSelectNational={selectNational}
               backdrop={backdrop}
               showBackdrop={showBackdrop}
               corridors={corridors}
@@ -665,7 +743,7 @@ export function App() {
                         disabled={!backdrop}
                         onChange={(e) => setShowBackdrop(e.target.checked)}
                       />
-                      1 km heat map
+                      1 km S3 satellite field
                     </label>
                     <span className="pill-sep" />
                     <button
@@ -734,7 +812,7 @@ export function App() {
 
               {macro ? (
                 <div className="pill legend-pill" aria-label="Map legend">
-                  <span className="lg-title">Land surface °C</span>
+                  <span className="lg-title">Railway surface °C · 1 km</span>
                   <span className="lg-ramp-wrap">
                     <span className="lg-ramp" style={{ background: rampGradient(S3_RAMP) }} />
                     <span className="lg-ticks num">
@@ -743,25 +821,20 @@ export function App() {
                       <span>≥{S3_RAMP[S3_RAMP.length - 1][0]}</span>
                     </span>
                   </span>
-                  {backdropMeta.state === "ok" ? (
-                    <span className="lg-item num">
-                      scene {Math.round(backdropMeta.data.lst_min_c)}–{Math.round(backdropMeta.data.lst_max_c)} °C
-                    </span>
-                  ) : (
-                    <span className="lg-item">1 km map not available</span>
+                  <span className="lg-item">
+                    <span className="lg-dash" style={{ color: INSUFFICIENT_GRAY }} aria-hidden="true" />
+                    {INSUFFICIENT_LABEL} (&lt; 50 % clear sky)
+                  </span>
+                  {natMeta.national_rail_median_lst_c !== null && (
+                    <span className="lg-item lg-opt num">median {natMeta.national_rail_median_lst_c.toFixed(1)} °C</span>
                   )}
-                  <span className="lg-item">
-                    <span className="lg-swatch lg-cloud" aria-hidden="true" />
-                    Cloud: left blank
-                  </span>
-                  <span className="lg-item">
-                    <span className="lg-line" aria-hidden="true" />
-                    Railways{networkKm ? <span className="num">&nbsp;≈ {Math.round(networkKm).toLocaleString("en-US")} km</span> : null}
-                  </span>
-                  <Info label="About the 1 km heat map">
-                    Sentinel-3 SLSTR land surface temperature, 1 km native cells, 9 July 2024 day pass. It is the
-                    ground surface, not rail steel. Cloud-covered cells are left transparent, never filled in. Zoom in
-                    past level 8.5 to switch to 100 m native Landsat 9 corridor segments.
+                  {networkKm ? <span className="lg-item lg-opt num">≈ {Math.round(networkKm).toLocaleString("en-US")} km</span> : null}
+                  <Info label="About the national rail heat layer">
+                    Every railway in Romania, cut into ~4 km stretches and coloured by the 1 km native Sentinel-3 SLSTR land
+                    surface temperature of its corridor (9 July 2024 day pass). It is the ground surface around the track, not
+                    measured steel rail temperature. Stretches under &lt; 50 % clear sky are GRAY and dashed: no value is
+                    shown or guessed. Hover any line for its reading; click it to inspect. Turn on the 1 km S3 satellite field
+                    to see the raw raster underneath (cloud cells stay transparent). Zoom past 8.5 for 100 m Landsat 9.
                   </Info>
                 </div>
               ) : (
@@ -838,6 +911,12 @@ export function App() {
                 corridors={corridors}
                 onSelectCorridor={selectCorridor}
                 onRunStory={runStory}
+                nationalSelected={selectedMacro}
+                natMeta={natMeta}
+                hotspots={hotspots}
+                onPickNational={flyToNational}
+                onClearNational={() => setSelectedMacroId(null)}
+                onDeepInspect={deepInspect}
               />
             )}
             {tab === "simulate" && (
