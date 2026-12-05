@@ -9,6 +9,9 @@ export const MACRO_ZOOM_MAX = 8.5;
 /** Romania overview camera (story 1). */
 export const ROMANIA_BOUNDS: BoundsWgs84 = [20.2, 43.6, 29.8, 48.3];
 export const ROMANIA_ZOOM = 6.3;
+/** Tight framing so Romania fills ~75–85 % of the map area (pills sit bottom-left). */
+export const ROMANIA_FIT_PADDING = { top: 56, bottom: 96, left: 32, right: 32 } as const;
+export const ROMANIA_FIT_MAX_ZOOM = 7.2;
 
 export type ScaleMode = "MACRO" | "MICRO";
 

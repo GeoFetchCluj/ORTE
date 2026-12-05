@@ -40,7 +40,22 @@ import {
   type LayerId,
   type LayerSignal,
 } from "./lib/hazards";
-import { ROMANIA_BOUNDS, S3_RAMP, corridorStatus, rampGradient, scalePill, type ScaleMode } from "./lib/multiscale";
+import { S3_RAMP, corridorStatus, rampGradient, scalePill, type ScaleMode } from "./lib/multiscale";
+import {
+  CORRIDOR_OPEN_MIN_ZOOM,
+  DEFAULT_CORRIDOR,
+  UNION_VIEW,
+  corridorFocus,
+  corridorScenes,
+  defaultView,
+  isCorridorId,
+  isValidView,
+  mapIndex,
+  summarizeView,
+  unionLabel,
+  viewIndex,
+  type CorridorId,
+} from "./lib/corridorView";
 import {
   DEFAULT_SHOW_BACKDROP,
   featureBounds,
@@ -69,10 +84,8 @@ import {
   INSUFFICIENT_GRAY,
   INSUFFICIENT_LABEL,
   LST_RAMP,
-  defaultSceneId,
   indexScene,
   sharedPixelNeighbors,
-  summarizeScenes,
   thermalStatus,
 } from "./lib/thermal";
 import type {
@@ -129,7 +142,9 @@ export function App() {
   const [tab, setTab] = useState<Tab>(() => (params.get("tab") as Tab) || "inspect");
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [passType, setPassType] = useState<PassType>("DAY");
+  /** Selected view of the ACTIVE corridor: one of its scene IDs, or UNION_VIEW. */
   const [sceneId, setSceneId] = useState<string | null>(null);
+  const [activeCorridorId, setActiveCorridorId] = useState<CorridorId>(DEFAULT_CORRIDOR);
   const [serviceDate, setServiceDate] = useState(DEFAULT_SERVICE_DATE);
   const [selectedId, setSelectedId] = useState<string | null>(() => params.get("segment"));
   const [basemap, setBasemap] = useState(false); // airplane-mode safe default
@@ -182,9 +197,10 @@ export function App() {
     fetchHeatmap(passType, ctl.signal)
       .then((r) => {
         setHeatLoad({ state: "ok", ...r });
-        const scenes = summarizeScenes(r.data);
+        // Default view per corridor is chosen by the reconcile effect below.
         const wanted = params.get("scene");
-        setSceneId(wanted && scenes.some((s) => s.scene_id === wanted) ? wanted : defaultSceneId(scenes));
+        const m300 = corridorScenes(r.data, DEFAULT_CORRIDOR);
+        setSceneId(wanted && isValidView(wanted, m300) ? wanted : defaultView(DEFAULT_CORRIDOR, m300));
       })
       .catch((e) => !ctl.signal.aborted && setHeatLoad({ state: "error", message: String(e) }));
     return () => ctl.abort();
@@ -215,9 +231,36 @@ export function App() {
   const detail = ok(trainLoad)?.data ?? null;
   const schedule = detail?.schedule ?? null;
 
-  const scenes = useMemo(() => summarizeScenes(observations), [observations]);
+  // D-58: every corridor has its own scenes; the selector only lists the active corridor's.
+  const scenes = useMemo(() => corridorScenes(observations, activeCorridorId), [observations, activeCorridorId]);
+  const m300Scenes = useMemo(() => corridorScenes(observations, DEFAULT_CORRIDOR), [observations]);
   const scene = scenes.find((s) => s.scene_id === sceneId) ?? null;
-  const sceneObs = useMemo(() => indexScene(observations, sceneId), [observations, sceneId]);
+  /** Map + inspector observations: active corridor's view, other corridors on their default. */
+  const sceneObs = useMemo(() => mapIndex(observations, activeCorridorId, sceneId), [observations, activeCorridorId, sceneId]);
+  const activeView = useMemo(
+    () => summarizeView(viewIndex(observations, activeCorridorId, sceneId)),
+    [observations, activeCorridorId, sceneId],
+  );
+  const activeSegments = useMemo(() => allSegments.filter((s) => s.corridor_id === activeCorridorId), [allSegments, activeCorridorId]);
+  const observationsRef = useRef(observations);
+  observationsRef.current = observations;
+
+  /** Switch the 100 m corridor; it opens on its own default view. */
+  const activateCorridor = useCallback((c: CorridorId) => {
+    setActiveCorridorId(c);
+    setSceneId(defaultView(c, corridorScenes(observationsRef.current, c)));
+  }, []);
+
+  // A view that does not belong to the active corridor (pass switch, corridor switch) resets.
+  useEffect(() => {
+    if (scenes.length && !isValidView(sceneId, scenes)) setSceneId(defaultView(activeCorridorId, scenes));
+  }, [scenes, sceneId, activeCorridorId]);
+
+  // Clicking a 100 m segment of another corridor makes that corridor active.
+  useEffect(() => {
+    const c = selectedId?.replace(/_SEG_.*$/, "");
+    if (isCorridorId(c) && c !== activeCorridorId) activateCorridor(c);
+  }, [selectedId, activeCorridorId, activateCorridor]);
 
   const anchor = useMemo(() => (schedule ? anchorRange(schedule) : null), [schedule]);
   const anchorIds = useMemo(
@@ -266,7 +309,7 @@ export function App() {
     let sceneValid = 0,
       anchorValid = 0,
       anchorGray = 0;
-    for (const s of segments) {
+    for (const s of activeSegments) {
       const st = thermalStatus(sceneObs.get(s.segment_id));
       if (st === "VALID") sceneValid += 1;
       if (anchorIds.has(s.segment_id)) {
@@ -274,8 +317,8 @@ export function App() {
         else anchorGray += 1;
       }
     }
-    return { sceneValid, sceneTotal: segments.length, anchorValid, anchorGray, anchorTotal: anchorIds.size };
-  }, [segments, sceneObs, anchorIds]);
+    return { sceneValid, sceneTotal: activeSegments.length, anchorValid, anchorGray, anchorTotal: anchorIds.size };
+  }, [activeSegments, sceneObs, anchorIds]);
 
   // Hazards: independent per-layer signals; filters only COUNT them (never average).
   // Live: P3's own per-segment signals (loaded lazily for the whole corridor the first
@@ -464,9 +507,15 @@ export function App() {
         flash(`${c.corridor_id}: 100 m Landsat 9 segments arrive with P2 Step 2B. Showing the 1 km national view meanwhile.`);
         return;
       }
-      mapRef.current?.flyToBounds(c.bounds_wgs84, { maxZoom: 10 });
+      if (isCorridorId(c.corridor_id)) activateCorridor(c.corridor_id);
+      setSelectedId(null);
+      setSelectedMacroId(null);
+      setTab("inspect");
+      setDrawerOpen(true);
+      // Land inside the 100 m view, on the line itself.
+      mapRef.current?.flyToPoint(corridorFocus(c.corridor_id, c.bounds_wgs84, allSegments), CORRIDOR_OPEN_MIN_ZOOM + 0.2);
     },
-    [flash],
+    [flash, activateCorridor, allSegments],
   );
 
   const runStory = useCallback(
@@ -479,6 +528,8 @@ export function App() {
       setView("map");
       setDrawerOpen(true);
       setHazardFilter(null);
+      // Stories 2-4 are M300 stories; the overview keeps whatever corridor is active.
+      if (id !== 1 && activeCorridorId !== DEFAULT_CORRIDOR) activateCorridor(DEFAULT_CORRIDOR);
       const has = (segId: string) => segments.some((s) => s.segment_id === segId);
       if (id !== 1) setSelectedMacroId(null);
       if (id === 1) {
@@ -486,18 +537,18 @@ export function App() {
         setSelectedId(null);
         setSelectedMacroId(null);
         setTab("inspect");
-        mapRef.current?.flyToBounds(ROMANIA_BOUNDS, { maxZoom: 6.5 });
+        mapRef.current?.fitRomania();
         if (network.state === "unavailable") flash(`National rail heat layer unavailable: ${network.reason}`);
       } else if (id === 2) {
         if (passType !== "DAY") setPassType("DAY");
-        setSceneId(pickScene(scenes, CLEAR_SCENE_ID, "clearest"));
+        setSceneId(pickScene(m300Scenes, CLEAR_SCENE_ID, "clearest"));
         const target = has(HEATWAVE_SEGMENT_ID) ? HEATWAVE_SEGMENT_ID : (anchorList[0] ?? null);
         setSelectedId(target);
         setTab("inspect");
         mapRef.current?.flyToSegments(anchorList.length ? anchorList : [], { maxZoom: 12.5 });
       } else if (id === 3) {
         if (passType !== "DAY") setPassType("DAY");
-        const cloudy = pickScene(scenes, CLOUDY_SCENE_ID, "cloudiest");
+        const cloudy = pickScene(m300Scenes, CLOUDY_SCENE_ID, "cloudiest");
         setSceneId(cloudy);
         const cloudyObs = indexScene(observations, cloudy);
         const gray = anchorList.find((sid) => thermalStatus(cloudyObs.get(sid)) === "INSUFFICIENT") ?? null;
@@ -507,7 +558,7 @@ export function App() {
         if (!gray) flash("No GRAY (< 50 %) segment on Brazi–Buftea in the loaded scenes.");
       } else {
         if (passType !== "DAY") setPassType("DAY");
-        setSceneId(pickScene(scenes, CLEAR_SCENE_ID, "clearest"));
+        setSceneId(pickScene(m300Scenes, CLEAR_SCENE_ID, "clearest"));
         setTab("hazards");
         if (has(LANDSLIDE_SEGMENT_ID)) {
           setSelectedId(LANDSLIDE_SEGMENT_ID);
@@ -519,7 +570,7 @@ export function App() {
         }
       }
     },
-    [segments, scenes, observations, anchorList, passType, flash, network],
+    [segments, m300Scenes, observations, anchorList, passType, flash, network, activeCorridorId, activateCorridor],
   );
 
   useEffect(() => {
@@ -570,7 +621,7 @@ export function App() {
 
   const loading = segmentsLoad.state === "loading" || heatLoad.state === "loading";
   const macro = mode === "MACRO";
-  const pill = scalePill(mode, ANALYSIS_CORRIDOR);
+  const pill = scalePill(mode, activeCorridorId);
   const pillDate = macro
     ? natMeta.s3_acq_time_utc
       ? formatUtc(natMeta.s3_acq_time_utc)
@@ -579,7 +630,9 @@ export function App() {
         : null
     : scene
       ? formatUtc(scene.acq_time_utc)
-      : null;
+      : sceneId === UNION_VIEW && activeView.dates.length
+        ? `${activeView.dates.join(" + ")} · ${activeView.sceneIds.length} scenes`
+        : null;
 
   return (
     <div className="app">
@@ -687,7 +740,7 @@ export function App() {
               backdrop={backdrop}
               showBackdrop={showBackdrop}
               corridors={corridors}
-              activeCorridorId={ANALYSIS_CORRIDOR}
+              activeCorridorId={activeCorridorId}
               onSelectCorridor={selectCorridor}
               onScaleMode={setMode}
               startNational={!deepLinked}
@@ -781,13 +834,18 @@ export function App() {
                         setStory(null);
                       }}
                       disabled={!scenes.length}
-                      aria-label="Landsat 9 scene"
-                      title={scene?.scene_id}
+                      aria-label={`Landsat 9 scene for ${activeCorridorId}`}
+                      title={sceneId === UNION_VIEW ? activeView.sceneIds.join("\n") : scene?.scene_id}
                     >
                       {!scenes.length && <option value="">No {passType.toLowerCase()} scenes</option>}
+                      {scenes.length > 1 && (
+                        <option value={UNION_VIEW}>
+                          {unionLabel(scenes, summarizeView(viewIndex(observations, activeCorridorId, UNION_VIEW)))}
+                        </option>
+                      )}
                       {scenes.map((s) => (
                         <option key={s.scene_id} value={s.scene_id}>
-                          {s.acq_time_utc.slice(0, 10)} · {s.valid}/{s.total} clear
+                          {s.acq_time_utc.slice(0, 10)} · {s.scene_id.slice(10, 16)} · {s.valid}/{s.total} clear
                         </option>
                       ))}
                     </select>
@@ -795,10 +853,14 @@ export function App() {
                     <button type="button" className="pill-btn" onClick={() => mapRef.current?.flyToSegments(anchorList, { maxZoom: 12.5 })}>
                       Brazi–Buftea
                     </button>
-                    <button type="button" className="pill-btn" onClick={() => mapRef.current?.flyToSegments(segmentIds)}>
-                      Whole M300
+                    <button
+                      type="button"
+                      className="pill-btn"
+                      onClick={() => mapRef.current?.flyToSegments(activeSegments.map((x) => x.segment_id))}
+                    >
+                      Whole {activeCorridorId}
                     </button>
-                    <button type="button" className="pill-btn" onClick={() => runStory(1)}>
+                    <button type="button" className="pill-btn" onClick={() => mapRef.current?.fitRomania()}>
                       Romania
                     </button>
                   </>
@@ -895,6 +957,9 @@ export function App() {
                 segment={selected}
                 obs={selected ? sceneObs.get(selected.segment_id) : undefined}
                 scene={scene}
+                activeCorridor={corridors.find((c) => c.corridor_id === activeCorridorId) ?? null}
+                viewSummary={activeView}
+                unionView={sceneId === UNION_VIEW}
                 schedule={schedule}
                 linkedStops={linkedStops}
                 sharedNeighborIds={sharedNeighborIds}
