@@ -9,8 +9,11 @@ import {
   type KpiRow,
   type LocalContext,
 } from "../lib/scoreboard";
+import type { SharpeningLoad } from "../lib/sharpening";
 import { CANONICAL_WHAT_IF, DES_DEFAULT_REQUEST, localDes, localWhatIf } from "../lib/simulators";
 import type { JuryScoreboardResponse } from "../types/contracts";
+import { IconClose } from "./icons";
+import { Benchmark } from "./InspectTab";
 import { Info, Prov, Skeleton, SourceChip, fmt } from "./ui";
 
 interface ScoreboardProps {
@@ -21,6 +24,7 @@ interface ScoreboardProps {
   fallbackReason?: string;
   ctx: LocalContext;
   scenarios?: JuryScoreboardResponse["scenario_breakdown"];
+  sharpening: SharpeningLoad;
   onClose: () => void;
 }
 
@@ -54,7 +58,7 @@ export function Scoreboard(p: ScoreboardProps) {
     <section className="scoreboard" aria-labelledby="sb-title">
       <header className="sb-head">
         <div>
-          <h2 id="sb-title">Jury Scoreboard</h2>
+          <h2 id="sb-title">Jury scoreboard</h2>
           <p className="muted">
             Corridor M300 · deterministic KPIs from committed artifacts
             {p.generatedAt && (
@@ -78,7 +82,7 @@ export function Scoreboard(p: ScoreboardProps) {
             {counts.PENDING > 0 && <span className="c-pending">{counts.PENDING} pending</span>}
           </span>
           <button type="button" className="icon-btn" onClick={p.onClose} aria-label="Back to map (Esc)" title="Back to map (Esc)">
-            ×
+            <IconClose />
           </button>
         </div>
       </header>
@@ -129,6 +133,21 @@ export function Scoreboard(p: ScoreboardProps) {
               )}
             </div>
           ))}
+
+          <div className="sb-group">
+            <h3 className="sb-group-title">
+              AI thermal sharpening · Sentinel-3 1 km → 100 m <Prov tag="MODELED" />
+            </h3>
+            {p.sharpening.state === "ok" ? (
+              <div className="sb-bench">
+                <Benchmark data={p.sharpening.data} />
+              </div>
+            ) : (
+              <p className="sb-context muted small">
+                {p.sharpening.state === "loading" ? "Loading…" : `Not available: ${p.sharpening.reason}. No offline substitute.`}
+              </p>
+            )}
+          </div>
 
           <ol className="sb-notes">
             {p.rows.map((r) => (

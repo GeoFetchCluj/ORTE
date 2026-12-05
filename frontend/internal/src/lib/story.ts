@@ -1,21 +1,24 @@
-/** Guided Demo Day story presets (keys 1 / 2 / 3). */
+/** Guided Demo Day story presets (keys 1–5). */
 import { segNum } from "./schedule";
 import type { SceneSummary } from "./thermal";
 
 export const CLEAR_SCENE_ID = "LC09_L2SP_183029_20240709_02_T1";
 export const CLOUDY_SCENE_ID = "LC09_L2SP_183029_20240725_02_T1";
-export const HEATWAVE_SEGMENT_ID = "M300_SEG_116"; // Brazi → Crivina, first Brazi–Buftea segment
+/** D-54 sub-pixel proof segment (Brazi): shares one 1 km S3 cell with M300_SEG_118. */
+export const HEATWAVE_SEGMENT_ID = "M300_SEG_117";
 export const LANDSLIDE_SEGMENT_ID = "M300_SEG_017"; // Timișu de Sus → Predeal
 /** Approximate Predeal–Timișu de Sus midpoint, used when that segment is not loaded (offline fixtures). */
 export const LANDSLIDE_POINT: [number, number] = [25.583, 45.53];
 
-export type StoryId = 1 | 2 | 3 | 4;
+export type StoryId = 1 | 2 | 3 | 4 | 5;
+export const SCOREBOARD_STORY: StoryId = 5;
 
-export const STORIES: { id: StoryId; label: string; hint: string }[] = [
-  { id: 1, label: "Brazi–Buftea Heatwave", hint: "Clear 9 July 2024 scene · Brazi → Crivina segment" },
-  { id: 2, label: "Cloud-Occluded Honesty", hint: "Cloudy 25 July 2024 scene · GRAY < 50 % segments" },
-  { id: 3, label: "Predeal–Timișu Landslide", hint: "Predeal–Timișu de Sus · independent hazard layers" },
-  { id: 4, label: "Jury Scoreboard", hint: "Deterministic KPIs with methodology footnotes" },
+export const STORIES: { id: StoryId; label: string; short: string; hint: string }[] = [
+  { id: 1, label: "Romania overview", short: "Romania", hint: "Whole rail network on the 1 km Sentinel-3 heat map (9 July 2024)" },
+  { id: 2, label: "Brazi–Buftea heatwave", short: "Heatwave", hint: "Clear 9 July 2024 Landsat 9 scene · 100 m corridor + neural sharpening" },
+  { id: 3, label: "Cloud honesty", short: "Clouds", hint: "Cloudy 25 July 2024 scene · < 50 % clear sky shows GRAY, never guessed" },
+  { id: 4, label: "Predeal hazards", short: "Hazards", hint: "Predeal–Timișu de Sus · independent hazard layers, counted not averaged" },
+  { id: 5, label: "Jury scoreboard", short: "Scoreboard", hint: "Deterministic KPIs with methodology notes" },
 ];
 
 /** The wanted scene if loaded, else the clearest / cloudiest available scene. */

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   AGIFER_BUCKLING_REFERENCE_C,
   CFR_HEAT_MEASURE_C,
@@ -6,24 +7,47 @@ import {
   idealAxialStressMpa,
 } from "../lib/physics";
 import { addDays, formatMeters, formatUtc, stopDayOffset } from "../lib/schedule";
+import { THERMAL_ANOMALY_ACTIVE_C } from "../lib/hazards";
 import {
+  BRAZI_PROOF_IDS,
+  benchmark,
+  errorVsLandsat,
+  modelLabel,
+  rowFor,
+  subPixelProof,
+  type SharpeningLoad,
+} from "../lib/sharpening";
+import type { StoryId } from "../lib/story";
+import {
+  CONFIDENCE_RANGE,
   INSUFFICIENT_LABEL,
   SENSOR_LABEL,
+  THERMAL_CONFIDENCE_BASIS,
   formatThermalResolution,
   segmentColor,
+  thermalConfidence,
   thermalStatus,
   type SceneSummary,
+  type ThermalConfidence,
 } from "../lib/thermal";
 import type {
+  CorridorCatalogEntry,
   RailSegment,
+  Sentinel3BackdropMeta,
   SegmentThermalObservation,
+  ThermalSharpeningResponse,
   TrainSchedule,
   TrainScheduleStop,
 } from "../types/contracts";
-import { Callout, Info, Kv, Prov, Section, Skeleton, Stat, fmt, signed } from "./ui";
+import { compactIds } from "../lib/thermal";
+import { IconArrowRight, IconClose } from "./icons";
+import { Callout, Info, Kv, Prov, Skeleton, Stat, fmt, signed } from "./ui";
+
+type CorridorRow = CorridorCatalogEntry & { loadedSegments: number };
 
 interface InspectTabProps {
   loading: boolean;
+  macro: boolean;
   segment: RailSegment | null;
   obs: SegmentThermalObservation | undefined;
   scene: SceneSummary | null;
@@ -33,43 +57,117 @@ interface InspectTabProps {
   tNeutral: number;
   onTNeutral: (v: number) => void;
   onSelectSegment: (id: string | null) => void;
+  onFocusSegment: (id: string) => void;
   overview: { sceneValid: number; sceneTotal: number; anchorValid: number; anchorGray: number; anchorTotal: number };
+  sharpening: SharpeningLoad;
+  backdropMeta: Sentinel3BackdropMeta | null;
+  backdropReason: string | null;
+  networkLines: number | null;
+  networkKm: number | null;
+  corridors: CorridorRow[];
+  onSelectCorridor: (c: CorridorRow) => void;
+  onRunStory: (id: StoryId) => void;
 }
 
 /** Linear 0–60 °C scale for the rail-temperature comparison bar. */
 const AXIS_MAX = 60;
 const pct = (t: number) => `${Math.max(0, Math.min(100, (t / AXIS_MAX) * 100))}%`;
+const shortDate = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
 export function InspectTab(p: InspectTabProps) {
   if (p.loading) return <Skeleton lines={6} />;
-  if (!p.segment) return <Overview {...p} />;
+  if (!p.segment) return p.macro ? <NationalOverview {...p} /> : <CorridorOverview {...p} />;
 
   const { segment, obs, schedule } = p;
   const status = thermalStatus(obs);
+  const conf = thermalConfidence(obs);
   const linked = p.linkedStops[0];
   const trainDate = schedule?.trip_key.service_date ?? null;
+  const anomaly = obs?.lst_anomaly_c ?? null;
+  const hot = status === "VALID" && anomaly !== null && anomaly >= THERMAL_ANOMALY_ACTIVE_C;
 
   return (
     <div className="tab-body">
       {/* Hero ------------------------------------------------------------------- */}
       <header className="hero">
-        <div>
-          <div className="hero-id num">{segment.segment_id}</div>
-          <div className="hero-route">
+        <div className="hero-text">
+          <h2 className="hero-title">
             {segment.from_station} → {segment.to_station}
-          </div>
+          </h2>
+          <div className="hero-id num">{segment.segment_id}</div>
         </div>
-        <div className="hero-aside">
-          <span className={`status-chip status-${status.toLowerCase()}`}>
-            {status === "VALID" ? "LST available" : status === "INSUFFICIENT" ? INSUFFICIENT_LABEL : "No observation"}
-          </span>
-          <button type="button" className="icon-btn" onClick={() => p.onSelectSegment(null)} aria-label="Clear selection (Esc)" title="Clear selection (Esc)">
-            ×
-          </button>
-        </div>
+        <button type="button" className="icon-btn" onClick={() => p.onSelectSegment(null)} aria-label="Clear selection (Esc)" title="Clear selection (Esc)">
+          <IconClose />
+        </button>
       </header>
 
-      {/* Dates & distances: always side by side, never merged -------------------------- */}
+      {!obs ? (
+        <Callout tone="gray">No Landsat 9 observation for this segment in the selected scene.</Callout>
+      ) : (
+        <>
+          {/* Lead: one number, one sentence --------------------------------------------- */}
+          <section className={`lead ${status === "VALID" ? "" : "lead-gray"}`} aria-label="Corridor surface temperature">
+            <div className="lead-row">
+              <div className="lead-value">
+                {status === "VALID" ? (
+                  <>
+                    <span className="swatch swatch-lg" style={{ background: segmentColor(obs) }} aria-hidden="true" />
+                    <span className="big num">{fmt(obs.lst_median_c as number)}</span>
+                    <span className="big-unit">°C</span>
+                  </>
+                ) : (
+                  <span className="big-gray">{INSUFFICIENT_LABEL}</span>
+                )}
+              </div>
+              <div className="lead-badges">
+                <Prov tag="OBSERVED" />
+                <ConfidencePill conf={conf} pct={obs.valid_coverage_pct} />
+              </div>
+            </div>
+            <p className="lead-label">Ground surface around the track · Landsat 9, {p.scene ? shortDate(p.scene.acq_time_utc) : "—"}</p>
+            <div className="takeaway">
+              {status !== "VALID" ? (
+                <>
+                  Too cloudy to read: only <span className="num">{fmt(obs.valid_coverage_pct, 0)} %</span> clear sky. No
+                  temperature is shown or guessed.
+                </>
+              ) : hot ? (
+                <>
+                  <b>Hot spot.</b> <span className="num">{signed(anomaly!)} °C</span> above the corridor median in this scene,
+                  which flags it for inspection priority.
+                </>
+              ) : (
+                <>
+                  <span className="num">{signed(anomaly ?? 0)} °C</span> versus the corridor median in this scene: below the
+                  +5 °C screening rule, not flagged.
+                </>
+              )}{" "}
+              <Info label="Why this is not rail temperature">
+                Satellite LST is the mixed surface temperature of the corridor (ballast, sleepers, vegetation, urban
+                fabric). Two 7 cm rail heads over 100 m fill about 0.14 % of a 100 m native pixel, so this is <b>not</b>{" "}
+                steel rail temperature. Landsat 9 thermal is {formatThermalResolution(obs.source_sensor, obs.native_resolution_m)}.
+              </Info>
+            </div>
+          </section>
+
+          {p.sharedNeighborIds.length > 0 && (
+            <Callout
+              tone="shared"
+              info={`Adjacent segments inside the same 100 m native thermal pixel group (${obs.shared_pixel_group}) draw on the same radiometric signal. Count them as one finding, not several.`}
+            >
+              {`Shares one 100 m pixel group with ${p.sharedNeighborIds.length} neighbouring segment${p.sharedNeighborIds.length > 1 ? "s" : ""} `}
+              (<span className="num">{compactIds(p.sharedNeighborIds)}</span>). One finding, not {p.sharedNeighborIds.length + 1}.
+            </Callout>
+          )}
+
+          <Sharpening segmentId={segment.segment_id} sceneId={p.scene?.scene_id ?? null} load={p.sharpening} onFocusSegment={p.onFocusSegment} />
+
+          <RailModel obs={obs} tNeutral={p.tNeutral} onTNeutral={p.onTNeutral} />
+        </>
+      )}
+
+      {/* Dates & distances: always side by side, never merged (Guardrail 2) ------------- */}
       <div className="ctx-grid">
         <div className="ctx">
           <span className="ctx-k">Train circulation date</span>
@@ -82,128 +180,277 @@ export function InspectTab(p: InspectTabProps) {
         </div>
         <div className="ctx">
           <span className="ctx-k">Archived scene date</span>
-          <span className="ctx-v num">{p.scene ? formatUtc(p.scene.acq_time_utc).replace(" UTC", "") : "—"}</span>
-          <span className="ctx-s">UTC · Landsat 9 {p.scene?.pass_type ?? ""}</span>
+          <span className="ctx-v num">{p.scene ? formatUtc(p.scene.acq_time_utc) : "—"}</span>
+          <span className="ctx-s">Landsat 9 {p.scene?.pass_type === "NIGHT" ? "night" : "day"} pass</span>
         </div>
         <div className="ctx">
           <span className="ctx-k">OSM geometric distance</span>
           <span className="ctx-v num">
             {formatMeters(segment.geom_dist_start_m)}–{formatMeters(segment.geom_dist_end_m).replace(" m", "")}
           </span>
-          <span className="ctx-s">{segment.crs} chainage</span>
+          <span className="ctx-s">along the OSM track line</span>
         </div>
         <div className="ctx">
-          <span className="ctx-k">CFR km</span>
+          <span className="ctx-k">Official CFR km</span>
           <span className="ctx-v num">
-            {segment.official_cfr_km ??
-              (linked?.official_cfr_km != null ? `Σ ${linked.official_cfr_km.toFixed(3)}` : "—")}
+            {segment.official_cfr_km ?? (linked?.official_cfr_km != null ? `Σ ${linked.official_cfr_km.toFixed(3)}` : "—")}
           </span>
           <span className="ctx-s">
             {segment.official_cfr_km
               ? "Official segment kilometrage"
               : linked?.official_cfr_km != null
-                ? `Timetable km at ${linked.station_name} (cumulative from origin)`
+                ? `Timetable km at ${linked.station_name}`
                 : "Not assigned for this segment"}
           </span>
         </div>
       </div>
 
-      {/* KPI tiles: OBSERVED vs MODELED ------------------------------------------------ */}
-      {!obs ? (
-        <Callout tone="gray">No observation for this segment in the selected scene.</Callout>
-      ) : (
-        <>
-          <div className="stat-grid">
-            {status === "VALID" ? (
-              <Stat
-                label="Corridor LST"
-                prov="OBSERVED"
-                value={fmt(obs.lst_median_c as number)}
-                unit="°C"
-                sub={
-                  <>
-                    <span className="swatch" style={{ background: segmentColor(obs) }} />
-                    anomaly <span className="num">{signed(obs.lst_anomaly_c ?? 0)} °C</span>
-                  </>
-                }
-              />
-            ) : (
-              <Stat
-                label="Corridor LST"
-                prov="OBSERVED"
-                tone="gray"
-                value={INSUFFICIENT_LABEL}
-                sub={<>valid coverage below 50 %, so no LST shown or interpolated</>}
-              />
-            )}
-            <Stat
-              label="Rail model · sun"
-              prov="MODELED"
-              value={fmt(obs.t_rail_est_sun_c)}
-              unit="°C"
-              sub={
-                <>
-                  shade <span className="num">{fmt(obs.t_rail_est_shade_c)} °C</span>
-                </>
-              }
-            />
-          </div>
-
-          <Callout
-            info={
-              <>
-                Satellite LST is the mixed radiometric surface temperature of the corridor (ballast, sleepers,
-                vegetation, urban fabric). Two 7 cm rail heads over 100 m fill about 0.14 % of a 100 m native
-                pixel, so this is <b>not</b> steel rail temperature. Landsat 9 thermal is{" "}
-                {formatThermalResolution(obs.source_sensor, obs.native_resolution_m)}.
-              </>
-            }
-          >
-            Corridor surface temperature, not rail temperature.
-          </Callout>
-
-          <Section title="Observation" prov="OBSERVED">
-            <Kv
-              rows={[
-                ["Sensor", SENSOR_LABEL[obs.source_sensor]],
-                ["Thermal resolution", formatThermalResolution(obs.source_sensor, obs.native_resolution_m)],
-                ["Valid coverage", <span className="num">{fmt(obs.valid_coverage_pct)} %</span>],
-                ["Native pixels", <span className="num">{obs.native_pixel_count}</span>],
-                ["Pass", obs.pass_type],
-                ["Scene ID", <code className="wrap">{obs.scene_id}</code>],
-              ]}
-            />
-          </Section>
-
-          {/* Shared native pixel ---------------------------------------------------------- */}
-          <Section title="Shared native pixel" aside={<code className="muted">{obs.shared_pixel_group}</code>}>
-            {p.sharedNeighborIds.length ? (
-              <>
-                <Callout
-                  tone="shared"
-                  info="Adjacent segments inside the same 100 m native thermal pixel group draw on the same radiometric signal. Treat them as one finding, not several."
-                >
-                  Shares its pixel with {p.sharedNeighborIds.length} segment{p.sharedNeighborIds.length > 1 ? "s" : ""}. Not independent findings.
-                </Callout>
-                <div className="chips">
-                  {p.sharedNeighborIds.map((id) => (
-                    <button key={id} type="button" className="chip chip-shared num" onClick={() => p.onSelectSegment(id)}>
-                      {id.replace("M300_SEG_", "#")}
-                    </button>
-                  ))}
-                </div>
-              </>
-            ) : (
-              <p className="muted small">No other segment shares this pixel group in this scene.</p>
-            )}
-          </Section>
-
-          <RailModel obs={obs} tNeutral={p.tNeutral} onTNeutral={p.onTNeutral} />
-        </>
+      {obs && (
+        <details className="disclose">
+          <summary>Observation details</summary>
+          <Kv
+            rows={[
+              ["Sensor", SENSOR_LABEL[obs.source_sensor]],
+              ["Thermal resolution", formatThermalResolution(obs.source_sensor, obs.native_resolution_m)],
+              ["Clear-sky coverage", <span className="num">{fmt(obs.valid_coverage_pct)} %</span>],
+              ["Native pixels", <span className="num">{obs.native_pixel_count}</span>],
+              ["Pixel group", <code>{obs.shared_pixel_group}</code>],
+              ["Scene ID", <code className="wrap">{obs.scene_id}</code>],
+              ["Geometry CRS", <code>{segment.crs}</code>],
+            ]}
+          />
+        </details>
       )}
     </div>
   );
 }
+
+// ------------------------------------------------------------------------------------------
+// D-48 confidence pill
+// ------------------------------------------------------------------------------------------
+
+export function ConfidencePill({ conf, pct, basis }: { conf: ThermalConfidence; pct?: number | null; basis?: string | null }) {
+  return (
+    <span className={`conf conf-${conf.toLowerCase()}`}>
+      <span className="conf-dots" aria-hidden="true">
+        {[0, 1, 2].map((i) => (
+          <i key={i} className={i < { HIGH: 3, MEDIUM: 2, LOW: 1, INSUFFICIENT: 0 }[conf] ? "on" : ""} />
+        ))}
+      </span>
+      {conf === "INSUFFICIENT" ? "GRAY" : conf}
+      {pct != null && <span className="conf-pct num">{fmt(pct, 0)} % clear</span>}
+      <Info label={`Thermal confidence ${conf}: ${CONFIDENCE_RANGE[conf]}`}>
+        <b>Observation confidence: {conf}</b> ({CONFIDENCE_RANGE[conf]}). {basis ?? THERMAL_CONFIDENCE_BASIS}
+      </Info>
+    </span>
+  );
+}
+
+// ------------------------------------------------------------------------------------------
+// D-52 AI thermal sharpening (MODELED)
+// ------------------------------------------------------------------------------------------
+
+function Sharpening({
+  segmentId,
+  sceneId,
+  load,
+  onFocusSegment,
+}: {
+  segmentId: string;
+  sceneId: string | null;
+  load: SharpeningLoad;
+  onFocusSegment: (id: string) => void;
+}) {
+  const [proof, setProof] = useState(false);
+  if (load.state === "loading") return null;
+
+  if (load.state === "unavailable") {
+    return (
+      <section className="card card-mod" aria-label="AI thermal sharpening">
+        <header className="card-head">
+          <h3>AI thermal sharpening · 1 km → 100 m</h3>
+          <Prov tag="MODELED" />
+        </header>
+        <p className="muted small">
+          Not available: {load.reason}. Nothing is substituted offline; the Landsat 9 value above is unaffected.
+        </p>
+      </section>
+    );
+  }
+
+  // The model was trained and checked on ONE clear day; never pair it with another scene.
+  if (sceneId && sceneId !== load.data.summary.scene_l9_id) {
+    return (
+      <section className="card card-mod" aria-label="AI thermal sharpening">
+        <header className="card-head">
+          <h3>AI thermal sharpening · 1 km → 100 m</h3>
+          <Prov tag="MODELED" />
+        </header>
+        <p className="muted small">
+          Computed for the clear {shortDate(load.data.summary.acq_time_l9_utc)} scene only. Select that scene (or press{" "}
+          <kbd>2</kbd>) to compare it with Landsat 9. Clouds are never filled by the model.
+        </p>
+      </section>
+    );
+  }
+  const row = rowFor(load.data, segmentId);
+  const err = row ? errorVsLandsat(row) : null;
+  const winner = load.data.summary.models.find((m) => m.model_name === load.data.summary.winning_model);
+
+  return (
+    <section className="card card-mod" aria-label="AI thermal sharpening">
+      <header className="card-head">
+        <h3>AI thermal sharpening · 1 km → 100 m</h3>
+        <Prov tag="MODELED" />
+      </header>
+      <p className="lede">
+        A neural network turns the coarse daily 1 km Sentinel-3 reading into a 100 m estimate, using only Sentinel-2
+        land cover and terrain. Landsat 9 checks how close it gets.
+      </p>
+
+      {row && row.s3_1km_lst_c !== null ? (
+        <div className="steps" role="group" aria-label="Sharpening steps for this segment">
+          <Step label="Sentinel-3" res="1 km cell" tag="OBSERVED" value={row.s3_1km_lst_c} />
+          <span className="step-arrow" aria-hidden="true">
+            <IconArrowRight />
+          </span>
+          <Step
+            label="Neural net"
+            res="100 m"
+            tag="MODELED"
+            value={row.sharpened_100m_lst_c}
+            emphasis
+            sub={err !== null ? `${signed(err, 2)} °C off` : undefined}
+          />
+          <span className="step-vs" aria-hidden="true">
+            vs
+          </span>
+          <Step label="Landsat 9" res="100 m" tag="OBSERVED" value={row.l9_100m_observed_lst_c} />
+        </div>
+      ) : (
+        <Callout tone="gray">
+          {row ? "This segment's 1 km cell is cloud-masked, so there is no sharpened value. Clouds are never filled." : "No sharpening row for this segment."}
+        </Callout>
+      )}
+
+      {proof ? (
+        <SubPixelProof data={load.data} onFocusSegment={onFocusSegment} onClose={() => setProof(false)} />
+      ) : (
+        <button type="button" className="btn-secondary" onClick={() => setProof(true)}>
+          See the Brazi sub-pixel proof ({BRAZI_PROOF_IDS.map((id) => id.replace("M300_SEG_", "#")).join(" vs ")})
+        </button>
+      )}
+
+      <details className="disclose">
+        <summary>
+          How good is the model?{" "}
+          {winner && (
+            <span className="num muted">
+              error {fmt(winner.rmse_c, 2)} °C, {fmt(load.data.summary.rmse_reduction_pct, 1)} % lower than raw 1 km
+            </span>
+          )}
+        </summary>
+        <Benchmark data={load.data} />
+      </details>
+    </section>
+  );
+}
+
+function Step({ label, res, tag, value, sub, emphasis }: { label: string; res: string; tag: "OBSERVED" | "MODELED"; value: number | null; sub?: string; emphasis?: boolean }) {
+  return (
+    <div className={`step ${emphasis ? "step-em" : ""}`}>
+      <span className="step-label">
+        {label} <span className="step-res">{res}</span>
+      </span>
+      <span className="step-value num">{value === null ? "—" : `${fmt(value, 2)}`}<small> °C</small></span>
+      <Prov tag={tag} />
+      {sub && <span className="step-sub num">{sub}</span>}
+    </div>
+  );
+}
+
+function SubPixelProof({ data, onFocusSegment, onClose }: { data: ThermalSharpeningResponse; onFocusSegment: (id: string) => void; onClose: () => void }) {
+  const proof = subPixelProof(data);
+  if (!proof) {
+    return <p className="muted small">The two Brazi proof segments are not in this payload.</p>;
+  }
+  return (
+    <div className="proof" role="group" aria-label="Sub-pixel proof">
+      <div className="proof-head">
+        <p>
+          Both segments sit in <b>one</b> 1 km Sentinel-3 cell reading <b className="num">{fmt(proof.s3, 2)} °C</b>. The
+          model splits them <b className="num">{fmt(proof.modeledSpread, 2)} °C</b> apart; Landsat 9 measures{" "}
+          <b className="num">{fmt(proof.observedSpread, 2)} °C</b>.
+        </p>
+        <button type="button" className="icon-btn icon-btn-sm" onClick={onClose} aria-label="Close sub-pixel proof">
+          <IconClose />
+        </button>
+      </div>
+      <table className="proof-table">
+        <thead>
+          <tr>
+            <th scope="col">Segment</th>
+            <th scope="col">S3 1 km</th>
+            <th scope="col">Model 100 m</th>
+            <th scope="col">Landsat 100 m</th>
+          </tr>
+        </thead>
+        <tbody>
+          {proof.rows.map((r) => (
+            <tr key={r.segment_id}>
+              <th scope="row">
+                <button type="button" className="link num" onClick={() => onFocusSegment(r.segment_id)}>
+                  {r.segment_id.replace("M300_SEG_", "#")}
+                </button>
+              </th>
+              <td className="num">{fmt(r.s3_1km_lst_c!, 2)}</td>
+              <td className="num cell-mod">{fmt(r.sharpened_100m_lst_c!, 2)}</td>
+              <td className="num">{fmt(r.l9_100m_observed_lst_c!, 2)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted small">°C · 9 July 2024 · Sentinel-3 and Landsat 9 OBSERVED, model MODELED.</p>
+    </div>
+  );
+}
+
+export function Benchmark({ data }: { data: ThermalSharpeningResponse }) {
+  const rows = benchmark(data);
+  const max = Math.max(...rows.map((r) => r.rmse_c));
+  const s = data.summary;
+  return (
+    <figure className="bench">
+      <figcaption className="bench-cap">
+        Typical error against Landsat 9 (RMSE, °C, lower is better)
+      </figcaption>
+      <ol className="bench-rows">
+        {rows.map((r) => (
+          <li
+            key={r.model_name}
+            className={`bench-row ${r.winner ? "is-winner" : ""}`}
+            title={`${modelLabel(r.model_name)}: RMSE ${fmt(r.rmse_c, 3)} °C · MAE ${fmt(r.mae_c, 3)} °C · R² ${fmt(r.r2, 3)}`}
+          >
+            <span className="bench-name">{modelLabel(r.model_name)}</span>
+            <span className="bench-track">
+              <span className="bench-bar" style={{ width: `${(r.rmse_c / max) * 100}%` }} />
+            </span>
+            <span className="bench-v num">{fmt(r.rmse_c, 3)}</span>
+          </li>
+        ))}
+      </ol>
+      <p className="bench-note">
+        <span className="num">{s.training_pixel_count.toLocaleString("en-US")}</span> open Copernicus/USGS pixels ·{" "}
+        <span className="num">{s.spatial_blocks}</span>-fold 10 km spatial-block cross-validation · zero AIM Space data ·
+        never fills clouds. Winner R² <span className="num">{fmt(rows.find((r) => r.winner)?.r2 ?? 0, 3)}</span>.
+      </p>
+    </figure>
+  );
+}
+
+// ------------------------------------------------------------------------------------------
+// Rail temperature model (MODELED)
+// ------------------------------------------------------------------------------------------
 
 function RailModel({
   obs,
@@ -220,7 +467,20 @@ function RailModel({
   const committedDiffers = Math.abs(idealAxialStressMpa(obs.t_rail_est_sun_c, obs.t_neutral_assumed_c) - obs.ideal_thermal_stress_mpa) > 0.5;
 
   return (
-    <Section title="Rail temperature model · UIC 60 railtemp" prov="MODELED">
+    <details className="card card-mod disclose-card">
+      <summary className="card-head">
+        <span className="summary-text">
+          <h3>Rail steel model</h3>
+          <span className="muted small num">
+            {fmt(obs.t_rail_est_shade_c)}–{fmt(obs.t_rail_est_sun_c)} °C shade to full sun
+          </span>
+        </span>
+        <Prov tag="MODELED" />
+      </summary>
+      <p className="lede">
+        Physics model (UIC 60 railtemp) of the steel rail from weather at the scene time. Compared with two published
+        heat references.
+      </p>
       <div className="tbar" role="img" aria-label={`Modeled rail temperature: shade ${fmt(obs.t_rail_est_shade_c)} °C, full sun ${fmt(obs.t_rail_est_sun_c)} °C`}>
         <div className="tbar-track">
           <span className="tbar-range" style={{ left: pct(obs.t_rail_est_shade_c), width: `calc(${pct(obs.t_rail_est_sun_c)} - ${pct(obs.t_rail_est_shade_c)})` }} />
@@ -284,21 +544,15 @@ function RailModel({
           unit="MPa"
           sub={stressSun < 0 ? "compression" : stressSun > 0 ? "tension" : "stress-free"}
         />
-        <Stat
-          label="At AGIFER 46 °C"
-          value={signed(stressAgifer)}
-          unit="MPa"
-          sub={<>shade case {signed(stressShade)} MPa</>}
-        />
+        <Stat label="At AGIFER 46 °C" value={signed(stressAgifer)} unit="MPa" sub={<>shade case {signed(stressShade)} MPa</>} />
       </div>
       <p className="muted small">
         Committed railtemp output at T<sub>n</sub> {fmt(obs.t_neutral_assumed_c, 0)} °C:{" "}
         <span className="num">{signed(obs.ideal_thermal_stress_mpa)} MPa</span>
         {committedDiffers && " (the fixture predates P2's −2.415 MPa/°C model)"}.
       </p>
-
       <details className="disclose">
-        <summary>Meteorological inputs</summary>
+        <summary>Weather inputs</summary>
         <Kv
           rows={[
             ["Air temperature", <span className="num">{fmt(obs.air_temp_c)} °C</span>],
@@ -309,35 +563,138 @@ function RailModel({
           ]}
         />
       </details>
-    </Section>
+    </details>
   );
 }
 
-function Overview(p: InspectTabProps) {
+// ------------------------------------------------------------------------------------------
+// Overviews (nothing selected)
+// ------------------------------------------------------------------------------------------
+
+function NationalOverview(p: InspectTabProps) {
+  const m = p.backdropMeta;
+  return (
+    <div className="tab-body">
+      <header className="hero">
+        <div className="hero-text">
+          <h2 className="hero-title">Romania heat overview</h2>
+          <div className="hero-sub">{m ? `Sentinel-3 day pass, ${shortDate(m.acq_time_utc)}` : "Sentinel-3 1 km"}</div>
+        </div>
+        <Prov tag="OBSERVED" />
+      </header>
+
+      <div className="lead-pair">
+        <div>
+          <span className="big num">{p.networkKm ? `≈ ${Math.round(p.networkKm).toLocaleString("en-US")}` : "—"}</span>
+          <span className="big-unit">km</span>
+          <p className="lead-label">of railway on the map{p.networkLines ? ` (${p.networkLines} OSM lines)` : ""}</p>
+        </div>
+        <div>
+          <span className="big num">{m ? `${Math.round(m.lst_min_c)}–${Math.round(m.lst_max_c)}` : "—"}</span>
+          <span className="big-unit">°C</span>
+          <p className="lead-label">ground surface range, 1 km cells</p>
+        </div>
+      </div>
+      <p className="takeaway">
+        {m ? (
+          <>
+            Sentinel-3 sees all of Romania every day at 1 km. Use it to find the heatwave regions, then open a corridor for
+            100 m Landsat 9 detail.
+          </>
+        ) : (
+          <>The 1 km heat map is not available ({p.backdropReason ?? "loading"}). Corridors still work.</>
+        )}
+      </p>
+
+      <section className="section" aria-label="Deep corridors">
+        <header className="section-head">
+          <h3>Corridors with 100 m detail</h3>
+        </header>
+        <ul className="corridor-list">
+          {p.corridors.map((c) => (
+            <li key={c.corridor_id}>
+              <button type="button" className="corridor-row" onClick={() => p.onSelectCorridor(c)}>
+                <span className="cr-id num">{c.corridor_id}</span>
+                <span className="cr-main">
+                  <span className="cr-name">{c.name.replace(/^Corridor \w+ \(|\)$/g, "")}</span>
+                  <span className="cr-sub">
+                    {c.loadedSegments ? (
+                      <>
+                        <span className="num">{c.loadedSegments}</span> segments · anchor {c.anchor_train}
+                      </>
+                    ) : (
+                      <>100 m segments pending (P2 Step 2B) · anchor {c.anchor_train}</>
+                    )}
+                  </span>
+                </span>
+                <span className={`cr-state ${c.loadedSegments ? "is-live" : ""}`}>{c.loadedSegments ? "Open" : "Pending"}</span>
+              </button>
+            </li>
+          ))}
+          {!p.corridors.length && <li className="muted small">Corridor catalog not loaded.</li>}
+        </ul>
+      </section>
+
+      {m && (
+        <details className="disclose">
+          <summary>Scene details</summary>
+          <Kv
+            rows={[
+              ["Sensor", "Sentinel-3 SLSTR L2 LST · 1 km native"],
+              ["Acquired", <span className="num">{formatUtc(m.acq_time_utc)}</span>],
+              ["Clear 1 km cells", <span className="num">{m.valid_cells.toLocaleString("en-US")}</span>],
+              ["Cloud-masked cells", <span className="num">{m.cloud_masked_cells.toLocaleString("en-US")} (left blank)</span>],
+              ["Scene ID", <code className="wrap">{m.scene_id}</code>],
+            ]}
+          />
+        </details>
+      )}
+
+      <NextSteps onRunStory={p.onRunStory} />
+    </div>
+  );
+}
+
+function CorridorOverview(p: InspectTabProps) {
   const o = p.overview;
   return (
     <div className="tab-body">
       <header className="hero">
-        <div>
-          <div className="hero-id">Corridor M300</div>
-          <div className="hero-route">Brașov → București Nord · {o.sceneTotal} segments</div>
+        <div className="hero-text">
+          <h2 className="hero-title">Corridor M300 · Brașov → București Nord</h2>
+          <div className="hero-sub">
+            Landsat 9, {p.scene ? shortDate(p.scene.acq_time_utc) : "—"} · {o.sceneTotal} segments of 1 km
+          </div>
         </div>
         <Prov tag="OBSERVED" />
       </header>
-      <div className="stat-grid">
-        <Stat label="Valid in this scene" value={`${o.sceneValid}/${o.sceneTotal}`} sub="segments with ≥ 50 % coverage" />
-        <Stat
-          label="Brazi–Buftea"
-          value={`${o.anchorValid}/${o.anchorTotal}`}
-          sub={`${o.anchorGray} GRAY · ${INSUFFICIENT_LABEL}`}
-          tone={o.anchorGray ? "gray" : undefined}
-        />
+      <div className="lead-pair">
+        <div>
+          <span className="big num">
+            {o.sceneValid}
+            <small>/{o.sceneTotal}</small>
+          </span>
+          <p className="lead-label">segments clear enough to read (≥ 50 % clear sky)</p>
+        </div>
+        <div>
+          <span className={`big num ${o.anchorGray ? "is-gray" : ""}`}>
+            {o.anchorValid}
+            <small>/{o.anchorTotal}</small>
+          </span>
+          <p className="lead-label">on Brazi–Buftea{o.anchorGray ? `, ${o.anchorGray} GRAY` : ""}</p>
+        </div>
       </div>
+      <p className="takeaway">
+        {o.sceneTotal - o.sceneValid > 0
+          ? `${o.sceneTotal - o.sceneValid} segments are too cloudy in this scene and show GRAY: no value is guessed.`
+          : "Every segment is readable in this scene."}{" "}
+        Click a segment on the map to inspect it.
+      </p>
       <div className="ctx-grid">
         <div className="ctx">
           <span className="ctx-k">Archived scene date</span>
-          <span className="ctx-v num">{p.scene ? formatUtc(p.scene.acq_time_utc).replace(" UTC", "") : "—"}</span>
-          <span className="ctx-s">UTC · Landsat 9 {p.scene?.pass_type ?? ""}</span>
+          <span className="ctx-v num">{p.scene ? formatUtc(p.scene.acq_time_utc) : "—"}</span>
+          <span className="ctx-s">Landsat 9 {p.scene?.pass_type === "NIGHT" ? "night" : "day"} pass</span>
         </div>
         <div className="ctx">
           <span className="ctx-k">Train circulation date</span>
@@ -345,12 +702,32 @@ function Overview(p: InspectTabProps) {
           <span className="ctx-s">IRN 473 origin date</span>
         </div>
       </div>
-      <div className="empty-hint">
-        <p>
-          <b>Click a segment</b> on the map, or press <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> for a guided story, <kbd>4</kbd> for the Jury Scoreboard.
-        </p>
-        <p className="muted small">Inspection priority screening. Nothing here is an operational order.</p>
-      </div>
+      <NextSteps onRunStory={p.onRunStory} />
     </div>
+  );
+}
+
+function NextSteps({ onRunStory }: { onRunStory: (id: StoryId) => void }) {
+  const steps: [StoryId, string][] = [
+    [2, "Brazi–Buftea heatwave and the neural-net proof"],
+    [3, "How clouds are handled honestly"],
+    [4, "Predeal landslide corridor and hazard layers"],
+    [5, "Jury scoreboard"],
+  ];
+  return (
+    <section className="next" aria-label="Guided stories">
+      <h3 className="next-title">Next</h3>
+      <ul>
+        {steps.map(([id, text]) => (
+          <li key={id}>
+            <button type="button" className="next-btn" onClick={() => onRunStory(id)}>
+              <kbd>{id}</kbd>
+              {text}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p className="muted small">Inspection priority screening. Nothing here is an operational order.</p>
+    </section>
   );
 }

@@ -234,3 +234,85 @@ export interface JuryScoreboardResponse extends JuryScoreboardMetrics {
     provenance: "HYPOTHETICAL";
   }[];
 }
+
+// --- D-46 multi-scale (contracts/schemas.py: Sentinel3BackdropMeta, CorridorCatalogEntry) ---
+
+/** [west_lon, south_lat, east_lon, north_lat] in WGS84. */
+export type BoundsWgs84 = [number, number, number, number];
+
+export interface Sentinel3BackdropMeta {
+  scene_id: string;
+  sensor: "SENTINEL3_SLSTR";
+  /** Always 1000: Sentinel-3 SLSTR LST is 1 km native. */
+  native_resolution_m: number;
+  pass_type: PassType;
+  acq_time_utc: string;
+  bounds_wgs84: BoundsWgs84;
+  lst_min_c: number;
+  lst_max_c: number;
+  valid_cells: number;
+  cloud_masked_cells: number;
+  image_url: string;
+  provenance: "OBSERVED";
+  disclaimer?: string;
+}
+
+export interface CorridorCatalogEntry {
+  corridor_id: string;
+  name: string;
+  tier: "DEEP_100M_LANDSAT" | "NATIONAL_1KM_OVERVIEW";
+  segment_count: number;
+  length_km: number;
+  anchor_train: string | null;
+  story_highlight: string;
+  bounds_wgs84: BoundsWgs84;
+  provenance: "OBSERVED";
+}
+
+// --- D-52 thermal sharpening (contracts/schemas.py: ThermalSharpening*) --------------------
+
+export interface ThermalSharpeningModelScore {
+  model_name: string;
+  model_family: "BASELINE" | "LINEAR_TSHARP" | "TREE_GBDT" | "NEURAL_MLP";
+  rmse_c: number;
+  mae_c: number;
+  r2: number;
+  bias_c: number;
+  rmse_improvement_vs_s3_pct: number;
+}
+
+export interface ThermalSharpeningSummary {
+  scene_s3_id: string;
+  scene_l9_id: string;
+  acq_time_s3_utc: string;
+  acq_time_l9_utc: string;
+  training_pixel_count: number;
+  cv_strategy: string;
+  spatial_blocks: number;
+  features: string[];
+  winning_model: string;
+  baseline_s3_rmse_c: number;
+  winning_model_rmse_c: number;
+  rmse_reduction_c: number;
+  rmse_reduction_pct: number;
+  models: ThermalSharpeningModelScore[];
+  aim_space_used: false;
+  provenance: "MODELED";
+  disclaimer?: string;
+}
+
+export interface ThermalSharpeningSegmentRow {
+  segment_id: string;
+  corridor_id: string;
+  s3_1km_lst_c: number | null;
+  sharpened_100m_lst_c: number | null;
+  l9_100m_observed_lst_c: number | null;
+  residual_c: number | null;
+  model_name: string;
+  provenance: "MODELED";
+}
+
+export interface ThermalSharpeningResponse {
+  summary: ThermalSharpeningSummary;
+  segments: ThermalSharpeningSegmentRow[];
+}

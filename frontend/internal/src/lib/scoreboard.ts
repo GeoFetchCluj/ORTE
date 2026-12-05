@@ -101,7 +101,7 @@ export const KPI_DEFS: KpiDef[] = [
     group: "coverage",
     label: "Buffer sensitivity 100 m vs 250 m",
     unit: "°C",
-    decimals: 2,
+    decimals: 3,
     prov: "OBSERVED",
     owner: "P2",
     method: "Mean absolute corridor LST difference between a 100 m and a 250 m track buffer: how much urban/vegetation mixing moves the signal.",
