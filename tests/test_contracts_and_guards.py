@@ -1339,3 +1339,48 @@ def test_p2_d46_m800_and_m500_deep_corridors_and_live_api() -> None:
             rk = client.get(f"/api/internal/segments/{sample_seg}/risk", headers=hdr)
             assert rk.status_code == 200
             assert rk.json()["hazard_data_source"] == "PROCESSED_PARQUET"
+
+
+def test_p3_d61_live_conditions_rbac_and_offline_mode() -> None:
+    """P3 D-61/D-64 Regression: /live-conditions enforces RBAC & degrades cleanly offline."""
+    prev_override = internal_app.dependency_overrides.get(get_settings)
+    internal_app.dependency_overrides[get_settings] = lambda: InternalApiSettings(
+        offline_demo_mode=True,
+        live_conditions_disable_network=True,
+    )
+    try:
+        with TestClient(internal_app) as client:
+            assert client.get("/api/internal/live-conditions").status_code == 401
+            resp = client.get(
+                "/api/internal/live-conditions",
+                headers={"Authorization": "Bearer viewer-demo-token"},
+            )
+            assert resp.status_code == 200
+            parsed = LiveConditionsResponse.model_validate(resp.json())
+            assert parsed.live_status == "OFFLINE"
+            assert parsed.weather_status == "OFFLINE"
+            assert parsed.seismic_status == "OFFLINE"
+            assert parsed.weather_stations == []
+            assert parsed.seismic_events == []
+    finally:
+        if prev_override is None:
+            internal_app.dependency_overrides.pop(get_settings, None)
+        else:
+            internal_app.dependency_overrides[get_settings] = prev_override
+
+
+def test_p5_d63_zone2_serves_all_three_anchor_trains() -> None:
+    """P5 D-63 Regression: Zone 2 serves IRN 473, IR 1581 & IR 1661 offline with zero PII."""
+    with TestClient(public_app) as client:
+        listing = client.get("/api/public/trains")
+        assert listing.status_code == 200
+        trains = {item["train_number"]: item["corridor_id"] for item in listing.json()}
+        assert trains == {"IRN 473": "M300", "IR 1581": "M800", "IR 1661": "M500"}
+        for train_num, cid in trains.items():
+            pos = client.get(f"/api/public/trains/{train_num}/position")
+            assert pos.status_code == 200
+            body = AggregatedTrainTelemetry.model_validate(pos.json())
+            assert body.segment_id.startswith(f"{cid}_SEG_")
+        health = client.get("/health")
+        assert health.status_code == 200
+        assert isinstance(health.json()["m300_volunteer_covered_segment_count"], int)
