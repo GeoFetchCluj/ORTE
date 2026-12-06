@@ -41,7 +41,7 @@ jobs:
         if: steps.check_script.outputs.exists == 'true'
         run: uv sync --frozen
 
-      - name: Pull newest clear Landsat 9 C2 L2SP scenes (zero-auth Planetary Computer STAC + Open-Meteo)
+      - name: Pull newest clear Sentinel-3 SLSTR (all Romania) & Landsat 9 C2 L2SP scenes (zero-auth Planetary Computer STAC + Open-Meteo)
         if: steps.check_script.outputs.exists == 'true'
         run: uv run python -m pipeline.daily_refresh
 
@@ -49,15 +49,26 @@ jobs:
         if: steps.check_script.outputs.exists == 'true'
         run: ./tests/smoke_test.sh
 
-      - name: Commit updated recent satellite snapshot if changed
+      - name: Commit updated recent satellite snapshots if changed
         if: steps.check_script.outputs.exists == 'true'
         run: |
-          if ! git diff --quiet -- data/processed/thermal_obs_recent.parquet data/processed/daily_refresh_meta.json; then
+          RECENT_FILES=(
+            data/processed/thermal_obs_recent.parquet
+            data/processed/daily_refresh_meta.json
+            data/processed/s3_romania_recent.png
+            data/processed/s3_romania_recent_meta.json
+            data/processed/romania_rail_network_recent.geojson
+          )
+          EXISTING=()
+          for f in "${RECENT_FILES[@]}"; do
+            [ -f "$f" ] && EXISTING+=("$f")
+          done
+          if [ ${#EXISTING[@]} -gt 0 ] && ! git diff --quiet -- "${EXISTING[@]}"; then
             git config user.name "github-actions[bot]"
             git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add data/processed/thermal_obs_recent.parquet data/processed/daily_refresh_meta.json
-            git commit -m "chore(eo): automated daily Landsat 9 recent snapshot refresh"
+            git add "${EXISTING[@]}"
+            git commit -m "chore(eo): automated daily Sentinel-3 + Landsat 9 recent snapshot refresh"
             git push
           else
-            echo "No newer Landsat 9 scenes available since last refresh."
+            echo "No newer Sentinel-3 / Landsat 9 scenes available since last refresh."
           fi
