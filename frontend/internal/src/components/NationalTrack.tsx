@@ -1,3 +1,4 @@
+import { S3_RAMP } from "../lib/multiscale";
 import {
   NATIONAL_GUARDRAIL_NOTE,
   formatVsMedian,
@@ -19,11 +20,13 @@ const DEEP_CORRIDOR = "M300";
 export function NationalTrackCard({
   p,
   meta,
+  ramp = S3_RAMP,
   onClose,
   onDeepInspect,
 }: {
   p: NationalRailProps;
   meta: NationalNetworkMeta;
+  ramp?: ReadonlyArray<readonly [number, string]>;
   onClose: () => void;
   onDeepInspect: (macroId: string) => void;
 }) {
@@ -52,7 +55,7 @@ export function NationalTrackCard({
           <div className="lead-value">
             {t !== null ? (
               <>
-                <span className="swatch swatch-lg" style={{ background: nationalColor(p) }} aria-hidden="true" />
+                <span className="swatch swatch-lg" style={{ background: nationalColor(p, ramp) }} aria-hidden="true" />
                 <span className="big num">{fmt(t)}</span>
                 <span className="big-unit">°C</span>
               </>
@@ -68,7 +71,7 @@ export function NationalTrackCard({
             </span>
           </div>
         </div>
-        <p className="lead-label">Corridor surface · Sentinel-3A SLSTR, 1 km native · {formatUtc(p.acq_time_utc)}</p>
+        <p className="lead-label">Corridor surface · Sentinel-3 SLSTR, 1 km native · {formatUtc(p.acq_time_utc)}</p>
         <div className="takeaway">
           {t === null ? (
             <>
@@ -130,7 +133,7 @@ export function NationalTrackCard({
         <Kv
           rows={[
             ["Segment", <code>{p.macro_id}</code>],
-            ["Sensor", "Sentinel-3A SLSTR L2 LST"],
+            ["Sensor", "Sentinel-3 SLSTR L2 LST"],
             ["Resolution", <span className="num">{p.native_resolution_m.toLocaleString("en-US")} m native</span>],
             ["Clear sky", <span className="num">{fmt(p.valid_coverage_pct, 1)} %</span>],
             ["Deep corridor", p.deep_corridor_id ?? "None yet (1 km only)"],
@@ -146,10 +149,12 @@ export function NationalTrackCard({
 export function RailHeatTriage({
   rows,
   median,
+  ramp = S3_RAMP,
   onPick,
 }: {
   rows: NationalRailProps[];
   median: number | null;
+  ramp?: ReadonlyArray<readonly [number, string]>;
   onPick: (macroId: string) => void;
 }) {
   return (
@@ -167,7 +172,7 @@ export function RailHeatTriage({
             <li key={r.macro_id}>
               <button type="button" className="triage-row" onClick={() => onPick(r.macro_id)}>
                 <span className="tr-rank num">{i + 1}</span>
-                <span className="swatch" style={{ background: nationalColor(r) }} aria-hidden="true" />
+                <span className="swatch" style={{ background: nationalColor(r, ramp) }} aria-hidden="true" />
                 <span className="tr-main">
                   <span className="tr-hub">{hubName(r.nearest_hub)}</span>
                   <span className="tr-sub num">
