@@ -62,12 +62,18 @@ import {
   type CorridorId,
 } from "./lib/corridorView";
 import {
+  DEFAULT_NATIONAL_SNAPSHOT,
   DEFAULT_SHOW_BACKDROP,
+  RECENT_S3_UNAVAILABLE_HINT,
+  RECENT_SNAPSHOT_CUTOFF_ISO,
+  buildNationalRamp,
   featureBounds,
   isMacroFeature,
+  isRecentNationalSnapshot,
   networkMeta,
   topHotspots,
   type NationalFeature,
+  type NationalSnapshot,
 } from "./lib/national";
 import { DEFAULT_SHOW_BASEMAP, type LiveLoad } from "./lib/live";
 import {
@@ -150,6 +156,9 @@ export function App() {
   const [corridorsLoad, setCorridorsLoad] = useState<Load<CorridorCatalogEntry[]>>({ state: "loading" });
   const [backdropMeta, setBackdropMeta] = useState<LiveOnly<Sentinel3BackdropMeta>>({ state: "loading" });
   const [network, setNetwork] = useState<LiveOnly<GeoJSON.FeatureCollection>>({ state: "loading" });
+  const [recentBackdropMeta, setRecentBackdropMeta] = useState<LiveOnly<Sentinel3BackdropMeta>>({ state: "loading" });
+  const [recentNetwork, setRecentNetwork] = useState<LiveOnly<GeoJSON.FeatureCollection>>({ state: "loading" });
+  const [nationalSnapshot, setNationalSnapshot] = useState<NationalSnapshot>(DEFAULT_NATIONAL_SNAPSHOT);
   const [sharpening, setSharpening] = useState<SharpeningLoad>({ state: "loading" });
   const [liveConditions, setLiveConditions] = useState<LiveLoad>({ state: "loading" });
   const [liveRail, setLiveRail] = useState<LiveRailLoad>({ state: "loading" });
@@ -202,11 +211,27 @@ export function App() {
     fetchCorridors(s)
       .then((r) => setCorridorsLoad({ state: "ok", ...r }))
       .catch((e) => !s.aborted && setCorridorsLoad({ state: "error", message: String(e) }));
-    fetchBackdropMeta(s)
+    fetchBackdropMeta(s, "archive")
       .then((r) => setBackdropMeta(r.ok ? { state: "ok", data: r.data } : { state: "unavailable", reason: r.reason }))
       .catch(() => undefined);
-    fetchNationalNetwork(s)
+    fetchNationalNetwork(s, "archive")
       .then((r) => setNetwork(r.ok ? { state: "ok", data: r.data } : { state: "unavailable", reason: r.reason }))
+      .catch(() => undefined);
+    fetchBackdropMeta(s, "recent")
+      .then((r) => {
+        if (!r.ok) setRecentBackdropMeta({ state: "unavailable", reason: r.reason });
+        else if (r.data.acq_time_utc < RECENT_SNAPSHOT_CUTOFF_ISO)
+          setRecentBackdropMeta({ state: "unavailable", reason: "backend does not serve ?snapshot=recent yet" });
+        else setRecentBackdropMeta({ state: "ok", data: r.data });
+      })
+      .catch(() => undefined);
+    fetchNationalNetwork(s, "recent")
+      .then((r) => {
+        if (!r.ok) setRecentNetwork({ state: "unavailable", reason: r.reason });
+        else if (!isRecentNationalSnapshot(r.data))
+          setRecentNetwork({ state: "unavailable", reason: "backend does not serve ?snapshot=recent yet" });
+        else setRecentNetwork({ state: "ok", data: r.data });
+      })
       .catch(() => undefined);
     fetchThermalSharpening(s)
       .then(setSharpening)
@@ -328,15 +353,37 @@ export function App() {
     () => corridorStatus(ok(corridorsLoad)?.data ?? [], allSegments),
     [corridorsLoad, allSegments],
   );
+  const recentNationalAvailable = recentNetwork.state === "ok";
+  useEffect(() => {
+    if (!recentNationalAvailable && nationalSnapshot === "recent") setNationalSnapshot("archive");
+  }, [recentNationalAvailable, nationalSnapshot]);
+  const activeSnapshot: NationalSnapshot = nationalSnapshot === "recent" && recentNationalAvailable ? "recent" : "archive";
+  const activeBackdropLoad = activeSnapshot === "recent" ? recentBackdropMeta : backdropMeta;
+  const activeNetworkLoad = activeSnapshot === "recent" ? recentNetwork : network;
   const backdrop = useMemo(
     () =>
-      backdropMeta.state === "ok"
-        ? { url: apiUrl(backdropMeta.data.image_url), bounds: backdropMeta.data.bounds_wgs84 }
+      activeBackdropLoad.state === "ok"
+        ? { url: apiUrl(activeBackdropLoad.data.image_url), bounds: activeBackdropLoad.data.bounds_wgs84 }
         : null,
-    [backdropMeta],
+    [activeBackdropLoad],
   );
-  const networkData = network.state === "ok" ? network.data : null;
+  const networkData = activeNetworkLoad.state === "ok" ? activeNetworkLoad.data : null;
   const natMeta = useMemo(() => networkMeta(networkData), [networkData]);
+  const nationalRamp = useMemo(
+    () =>
+      activeSnapshot === "recent"
+        ? buildNationalRamp(
+            activeBackdropLoad.state === "ok" ? activeBackdropLoad.data.lst_min_c : natMeta.lst_min_c,
+            activeBackdropLoad.state === "ok" ? activeBackdropLoad.data.lst_max_c : natMeta.lst_max_c,
+          )
+        : S3_RAMP,
+    [activeSnapshot, activeBackdropLoad, natMeta.lst_min_c, natMeta.lst_max_c],
+  );
+  const recentShortDate = useMemo(() => {
+    const iso = recentNetwork.state === "ok" ? networkMeta(recentNetwork.data).s3_acq_time_utc : null;
+    if (!iso) return null;
+    return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+  }, [recentNetwork]);
   const networkKm = natMeta.approx_network_km;
   const macroIndex = useMemo(() => {
     const m = new Map<string, NationalFeature>();
@@ -815,6 +862,7 @@ export function App() {
               basemap={basemap}
               nationalNetwork={networkData}
               nationalMedianC={natMeta.national_rail_median_lst_c}
+              nationalRamp={nationalRamp}
               selectedMacroId={selectedMacroId}
               onSelectNational={selectNational}
               backdrop={backdrop}
@@ -869,6 +917,38 @@ export function App() {
               <div className="pill controls-pill">
                 {macro ? (
                   <>
+                    <div className="seg seg-mode" role="radiogroup" aria-label="National Sentinel-3 snapshot">
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={activeSnapshot === "archive"}
+                        className={activeSnapshot === "archive" ? "on" : ""}
+                        onClick={() => setNationalSnapshot("archive")}
+                        title="Frozen 9 July 2024 summer heatwave Sentinel-3 1 km pass (OBSERVED)"
+                      >
+                        9 Jul 2024
+                      </button>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={activeSnapshot === "recent"}
+                        aria-disabled={!recentNationalAvailable}
+                        className={activeSnapshot === "recent" ? "on" : ""}
+                        onClick={() => {
+                          if (!recentNationalAvailable) return;
+                          setNationalSnapshot("recent");
+                          setStory(null);
+                        }}
+                        title={
+                          recentNationalAvailable
+                            ? `Daily-pulled latest Sentinel-3 1 km pass${recentShortDate ? ` (${recentShortDate})` : ""} (OBSERVED)`
+                            : RECENT_S3_UNAVAILABLE_HINT
+                        }
+                      >
+                        Latest S3{recentShortDate ? ` · ${recentShortDate}` : ""}
+                      </button>
+                    </div>
+                    <span className="pill-sep" />
                     <label className="pill-toggle">
                       <input
                         type="checkbox"
@@ -1013,11 +1093,11 @@ export function App() {
                 <div className="pill legend-pill" aria-label="Map legend">
                   <span className="lg-title">Railway surface °C · 1 km</span>
                   <span className="lg-ramp-wrap">
-                    <span className="lg-ramp" style={{ background: rampGradient(S3_RAMP) }} />
+                    <span className="lg-ramp" style={{ background: rampGradient(nationalRamp) }} />
                     <span className="lg-ticks num">
-                      <span>≤{S3_RAMP[0][0]}</span>
-                      <span>{S3_RAMP[2][0]}</span>
-                      <span>≥{S3_RAMP[S3_RAMP.length - 1][0]}</span>
+                      <span>≤{nationalRamp[0][0]}</span>
+                      <span>{Math.round(nationalRamp[2][0])}</span>
+                      <span>≥{nationalRamp[nationalRamp.length - 1][0]}</span>
                     </span>
                   </span>
                   <span className="lg-item">
@@ -1120,8 +1200,8 @@ export function App() {
                 onFocusSegment={focusSegment}
                 overview={overview}
                 sharpening={sharpening}
-                backdropMeta={backdropMeta.state === "ok" ? backdropMeta.data : null}
-                backdropReason={backdropMeta.state === "unavailable" ? backdropMeta.reason : null}
+                backdropMeta={activeBackdropLoad.state === "ok" ? activeBackdropLoad.data : null}
+                backdropReason={activeBackdropLoad.state === "unavailable" ? activeBackdropLoad.reason : null}
                 networkLines={networkData?.features.length ?? null}
                 networkKm={networkKm}
                 corridors={corridors}
@@ -1129,6 +1209,7 @@ export function App() {
                 onRunStory={runStory}
                 nationalSelected={selectedMacro}
                 natMeta={natMeta}
+                nationalRamp={nationalRamp}
                 hotspots={hotspots}
                 onPickNational={flyToNational}
                 onClearNational={() => setSelectedMacroId(null)}

@@ -12,6 +12,12 @@ import { INSUFFICIENT_GRAY } from "./thermal";
 
 /** The full-country 1 km raster is an optional EO layer: rails-first by default (D-56). */
 export const DEFAULT_SHOW_BACKDROP = false;
+/** D-68 national Sentinel-3 snapshot selector: frozen July 2024 heatwave archive vs daily-pulled recent pass. */
+export type NationalSnapshot = "archive" | "recent";
+export const DEFAULT_NATIONAL_SNAPSHOT: NationalSnapshot = "archive";
+/** Cutoff separating frozen Summer 2024 archive from daily-pulled recent Sentinel-3 passes. */
+export const RECENT_SNAPSHOT_CUTOFF_ISO = "2025-01-01T00:00:00Z";
+export const RECENT_S3_UNAVAILABLE_HINT = "Recent Sentinel-3 snapshot not served yet (waiting for P3 ?snapshot=recent)";
 /** Opacity of the 1 km raster under the rails when the user switches it on. */
 export const BACKDROP_UNDER_RAILS_OPACITY = 0.6;
 /** Coverage floor shared with the 100 m corridor rule. */
@@ -52,6 +58,7 @@ export interface NationalNetworkMeta {
   s3_scene_id: string | null;
   s3_acq_time_utc: string | null;
   s3_native_resolution_m: number | null;
+  recent_snapshot: boolean;
 }
 
 export type NationalFeature = GeoJSON.Feature<GeoJSON.LineString | GeoJSON.MultiLineString, NationalRailProps>;
@@ -71,7 +78,33 @@ export function networkMeta(fc: GeoJSON.FeatureCollection | null): NationalNetwo
     s3_scene_id: str(r.s3_scene_id),
     s3_acq_time_utc: str(r.s3_acq_time_utc),
     s3_native_resolution_m: num(r.s3_native_resolution_m),
+    recent_snapshot: r.recent_snapshot === true,
   };
+}
+
+/** True only when a national FeatureCollection is genuinely a recent daily-pulled pass (never July 2024 archive). */
+export function isRecentNationalSnapshot(fc: GeoJSON.FeatureCollection | null): boolean {
+  if (!fc) return false;
+  const m = networkMeta(fc);
+  if (m.recent_snapshot) return true;
+  return m.s3_acq_time_utc !== null && m.s3_acq_time_utc >= RECENT_SNAPSHOT_CUTOFF_ISO;
+}
+
+/**
+ * Adaptive 6-stop colour ramp matching `pipeline/daily_refresh.py` `_colorize_lst_adaptive_rgba`
+ * pixel-for-pixel. Places the 6 perceptual S3_RAMP colours proportionally across `[minC, maxC]`.
+ */
+export function buildNationalRamp(
+  minC: number | null,
+  maxC: number | null,
+): ReadonlyArray<readonly [number, string]> {
+  if (minC === null || maxC === null || !Number.isFinite(minC) || !Number.isFinite(maxC) || maxC - minC < 1) {
+    return S3_RAMP;
+  }
+  const baseMin = S3_RAMP[0][0];
+  const baseSpan = S3_RAMP[S3_RAMP.length - 1][0] - baseMin;
+  const span = maxC - minC;
+  return S3_RAMP.map(([t, c]) => [Number((minC + ((t - baseMin) / baseSpan) * span).toFixed(2)), c] as const);
 }
 
 /** True only for D-56 macro segments (the older 519-line network has no macro_id). */
@@ -109,9 +142,12 @@ export function rampColor(t: number, ramp: ReadonlyArray<readonly [number, strin
   return ramp[ramp.length - 1][1];
 }
 
-export const nationalColor = (p: NationalRailProps): string => {
+export const nationalColor = (
+  p: NationalRailProps,
+  ramp: ReadonlyArray<readonly [number, string]> = S3_RAMP,
+): string => {
   const t = nationalLst(p);
-  return t === null ? INSUFFICIENT_GRAY : rampColor(t);
+  return t === null ? INSUFFICIENT_GRAY : rampColor(t, ramp);
 };
 
 // --- MapLibre expressions (kept here so the rules above and the map cannot drift) ---------------
@@ -127,8 +163,10 @@ export const NATIONAL_VALID_FILTER = [
 /** Filter: everything else is GRAY dashed. */
 export const NATIONAL_INSUFFICIENT_FILTER = ["!", NATIONAL_VALID_FILTER] as const;
 
-export function nationalColorExpression(): unknown[] {
-  return ["interpolate", ["linear"], ["to-number", ["get", "s3_lst_c"], 0], ...S3_RAMP.flatMap(([t, c]) => [t, c])];
+export function nationalColorExpression(
+  ramp: ReadonlyArray<readonly [number, string]> = S3_RAMP,
+): unknown[] {
+  return ["interpolate", ["linear"], ["to-number", ["get", "s3_lst_c"], 0], ...ramp.flatMap(([t, c]) => [t, c])];
 }
 
 /** Line width by zoom: mainlines 2.2–4.0 px, branches 1.2–2.2 px. `extra` widens casing/halo. */

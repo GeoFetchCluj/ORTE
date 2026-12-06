@@ -14,6 +14,7 @@
 import { FIXTURE_CORRIDORS, FIXTURE_HAZARDS, FIXTURE_SEGMENTS, FIXTURE_THERMAL, FIXTURE_TRAIN_DETAIL } from "../data/fixtures";
 import type { LiveLoad } from "../lib/live";
 import { rejectLiveRail, type LiveRailLoad } from "../lib/liveRail";
+import type { NationalSnapshot } from "../lib/national";
 import { rejectReason, type SharpeningLoad } from "../lib/sharpening";
 import { fromServerSignals, type LayerSignal, type ServerSignal } from "../lib/hazards";
 import { localDes, localWhatIf } from "../lib/simulators";
@@ -237,13 +238,15 @@ export function fetchCorridors(signal?: AbortSignal) {
 }
 
 /** 1 km Sentinel-3 backdrop metadata (bounds, LST range). No offline substitute: the PNG is live-only. */
-export function fetchBackdropMeta(signal?: AbortSignal) {
-  return optional<Sentinel3BackdropMeta>(() => request("/api/internal/backdrop/s3", {}, signal), signal);
+export function fetchBackdropMeta(signal?: AbortSignal, snapshot: NationalSnapshot = "archive") {
+  const qs = snapshot === "recent" ? "?snapshot=recent" : "";
+  return optional<Sentinel3BackdropMeta>(() => request(`/api/internal/backdrop/s3${qs}`, {}, signal), signal);
 }
 
-/** Romanian OSM railway network (ODbL) for the national overview. */
-export function fetchNationalNetwork(signal?: AbortSignal) {
-  return optional<GeoJSON.FeatureCollection>(() => request("/api/internal/national-network", {}, signal), signal);
+/** Romanian OSM railway network (ODbL) for the national overview (`archive` = 9 Jul 2024; `recent` = daily pull, D-68). */
+export function fetchNationalNetwork(signal?: AbortSignal, snapshot: NationalSnapshot = "archive") {
+  const qs = snapshot === "recent" ? "?snapshot=recent" : "";
+  return optional<GeoJSON.FeatureCollection>(() => request(`/api/internal/national-network${qs}`, {}, signal), signal);
 }
 
 // --- D-52 thermal sharpening (MODELED) ----------------------------------------------------

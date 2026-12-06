@@ -78,6 +78,7 @@ interface InspectTabProps {
   /** D-56 national macro rail selected on the map (takes precedence over the overview). */
   nationalSelected: NationalRailProps | null;
   natMeta: NationalNetworkMeta;
+  nationalRamp?: ReadonlyArray<readonly [number, string]>;
   hotspots: NationalRailProps[];
   onPickNational: (macroId: string) => void;
   onClearNational: () => void;
@@ -106,7 +107,15 @@ const shortDate = (iso: string) =>
 
 export function InspectTab(p: InspectTabProps) {
   if (p.nationalSelected)
-    return <NationalTrackCard p={p.nationalSelected} meta={p.natMeta} onClose={p.onClearNational} onDeepInspect={p.onDeepInspect} />;
+    return (
+      <NationalTrackCard
+        p={p.nationalSelected}
+        meta={p.natMeta}
+        ramp={p.nationalRamp}
+        onClose={p.onClearNational}
+        onDeepInspect={p.onDeepInspect}
+      />
+    );
   if (p.loading) return <Skeleton lines={6} />;
   if (!p.segment) return p.macro ? <NationalOverview {...p} /> : <CorridorOverview {...p} />;
 
@@ -699,7 +708,7 @@ function NationalOverview(p: InspectTabProps) {
         )}
       </p>
 
-      <RailHeatTriage rows={p.hotspots} median={n.national_rail_median_lst_c} onPick={p.onPickNational} />
+      <RailHeatTriage rows={p.hotspots} median={n.national_rail_median_lst_c} ramp={p.nationalRamp} onPick={p.onPickNational} />
 
       <section className="section" aria-label="Deep corridors">
         <header className="section-head">

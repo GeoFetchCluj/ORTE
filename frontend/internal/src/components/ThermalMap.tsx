@@ -12,6 +12,7 @@ import {
   ROMANIA_BOUNDS,
   ROMANIA_FIT_MAX_ZOOM,
   ROMANIA_FIT_PADDING,
+  S3_RAMP,
   backdropOpacityExpression,
   boundsCenter,
   imageCorners,
@@ -82,6 +83,8 @@ interface ThermalMapProps {
   nationalNetwork: GeoJSON.FeatureCollection | null;
   /** National rail median LST (°C) for the hover delta. */
   nationalMedianC: number | null;
+  /** D-68 adaptive S3 ramp matching the active national snapshot (`archive` or `recent`). */
+  nationalRamp?: ReadonlyArray<readonly [number, string]>;
   selectedMacroId: string | null;
   onSelectNational: (macroId: string) => void;
   backdrop: BackdropLayer | null;
@@ -189,6 +192,7 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     basemap,
     nationalNetwork,
     nationalMedianC,
+    nationalRamp = S3_RAMP,
     selectedMacroId,
     onSelectNational,
     backdrop,
@@ -661,12 +665,22 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     );
   }, [ready, nationalNetwork]);
 
+  // --- D-68 adaptive colour ramp for national rails (archive summer vs recent winter) --------
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !map.getLayer("national-rail")) return;
+    map.setPaintProperty("national-rail", "line-color", nationalColorExpression(nationalRamp) as maplibregl.ExpressionSpecification);
+  }, [ready, nationalRamp]);
+
   // --- 1 km Sentinel-3 backdrop (image source, faded out across zoom 8.5) -------------------
+  const backdropUrlRef = useRef<string | null>(null);
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready || !backdrop) return;
-    if (!map.getSource("s3")) {
-      map.addSource("s3", { type: "image", url: backdrop.url, coordinates: imageCorners(backdrop.bounds) });
+    const coords = imageCorners(backdrop.bounds);
+    const existing = map.getSource("s3") as maplibregl.ImageSource | undefined;
+    if (!existing) {
+      map.addSource("s3", { type: "image", url: backdrop.url, coordinates: coords });
       map.addLayer(
         {
           id: "s3-backdrop",
@@ -680,6 +694,10 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
         },
         "national-casing",
       );
+      backdropUrlRef.current = backdrop.url;
+    } else if (backdropUrlRef.current !== backdrop.url) {
+      existing.updateImage({ url: backdrop.url, coordinates: coords });
+      backdropUrlRef.current = backdrop.url;
     }
     map.setLayoutProperty("s3-backdrop", "visibility", showBackdrop ? "visible" : "none");
   }, [ready, backdrop, showBackdrop]);
