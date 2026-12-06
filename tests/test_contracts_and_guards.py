@@ -37,6 +37,7 @@ from contracts.schemas import (
     InternalTrainDetail,
     JuryScoreboardMetrics,
     LiveConditionsResponse,
+    LiveCorridorRailStressResponse,
     RailSegment,
     SegmentThermalObservation,
     Sentinel3BackdropMeta,
@@ -158,6 +159,26 @@ def test_fixtures_validate_against_frozen_pydantic_contracts() -> None:
         }
     )
     assert offline_live.live_status == "OFFLINE"
+
+    stress_raw = json.loads(
+        (FIXTURES_DIR / "live_rail_stress_demo.json").read_text(encoding="utf-8")
+    )
+    stress = LiveCorridorRailStressResponse.model_validate(stress_raw)
+    assert stress.live_status == "LIVE"
+    assert stress.provenance == "MODELED"
+    assert len(stress.segments) == 1
+    assert stress.segments[0].provenance == "MODELED"
+    offline_stress = LiveCorridorRailStressResponse.model_validate(
+        {
+            "fetched_at_utc": stress_raw["fetched_at_utc"],
+            "live_status": "OFFLINE",
+            "corridor_id": "ALL",
+            "sampled_anchor_count": 0,
+            "offline_note": "Airplane mode — live rail stress paused",
+        }
+    )
+    assert offline_stress.live_status == "OFFLINE"
+    assert offline_stress.segments == []
 
     fixture_manifest = json.loads((FIXTURES_DIR / "manifest.json").read_text(encoding="utf-8"))
     assert fixture_manifest["status"] == "DEMO_FIXTURE_ONLY"
