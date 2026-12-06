@@ -366,3 +366,34 @@ export interface LiveConditionsResponse {
   offline_note: string | null;
   disclaimer: string;
 }
+
+// --- D-67 hourly live MODELED rail stress map (contracts/schemas.py: LiveCorridorRailStressResponse)
+
+export interface LiveRailStressSegment {
+  segment_id: string;
+  corridor_id: string;
+  observed_at_utc: string;
+  air_temp_c: number;
+  wind_speed_ms: number;
+  solar_rad_wm2: number;
+  precip_mm: number;
+  t_rail_est_sun_c: number;
+  t_rail_est_shade_c: number;
+  t_neutral_assumed_c: number;
+  ideal_thermal_stress_mpa: number;
+  stress_regime: StressRegime;
+  provenance: "MODELED";
+}
+
+export interface LiveCorridorRailStressResponse {
+  fetched_at_utc: string;
+  live_status: "LIVE" | "OFFLINE";
+  corridor_id: string;
+  sampled_anchor_count: number;
+  segments: LiveRailStressSegment[];
+  cache_ttl_sec: number;
+  provenance: "MODELED";
+  source: string;
+  offline_note: string | null;
+  disclaimer: string;
+}
