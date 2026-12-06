@@ -108,7 +108,7 @@ import {
 import {
   INSUFFICIENT_GRAY,
   INSUFFICIENT_LABEL,
-  LST_RAMP,
+  corridorLstRamp,
   indexScene,
   sharedPixelNeighbors,
   thermalStatus,
@@ -307,6 +307,10 @@ export function App() {
   const sceneObs = useMemo(() => mapIndex(observations, activeCorridorId, sceneId), [observations, activeCorridorId, sceneId]);
   const activeView = useMemo(
     () => summarizeView(viewIndex(observations, activeCorridorId, sceneId)),
+    [observations, activeCorridorId, sceneId],
+  );
+  const corridorRamp = useMemo(
+    () => corridorLstRamp(viewIndex(observations, activeCorridorId, sceneId).values()),
     [observations, activeCorridorId, sceneId],
   );
   const activeSegments = useMemo(() => allSegments.filter((s) => s.corridor_id === activeCorridorId), [allSegments, activeCorridorId]);
@@ -863,6 +867,7 @@ export function App() {
               nationalNetwork={networkData}
               nationalMedianC={natMeta.national_rail_median_lst_c}
               nationalRamp={nationalRamp}
+              corridorRamp={corridorRamp}
               selectedMacroId={selectedMacroId}
               onSelectNational={selectNational}
               backdrop={backdrop}
@@ -1134,11 +1139,11 @@ export function App() {
                 <div className="pill legend-pill" aria-label="Map legend">
                   <span className="lg-title">Corridor surface °C</span>
                   <span className="lg-ramp-wrap">
-                    <span className="lg-ramp" style={{ background: rampGradient(LST_RAMP) }} />
+                    <span className="lg-ramp" style={{ background: rampGradient(corridorRamp) }} />
                     <span className="lg-ticks num">
-                      <span>≤{LST_RAMP[0][0]}</span>
-                      <span>{LST_RAMP[2][0]}</span>
-                      <span>≥{LST_RAMP[LST_RAMP.length - 1][0]}</span>
+                      <span>≤{Math.round(corridorRamp[0][0])}</span>
+                      <span>{Math.round(corridorRamp[2][0])}</span>
+                      <span>≥{Math.round(corridorRamp[corridorRamp.length - 1][0])}</span>
                     </span>
                   </span>
                   <span className="lg-item">
@@ -1210,6 +1215,7 @@ export function App() {
                 nationalSelected={selectedMacro}
                 natMeta={natMeta}
                 nationalRamp={nationalRamp}
+                corridorRamp={corridorRamp}
                 hotspots={hotspots}
                 onPickNational={flyToNational}
                 onClearNational={() => setSelectedMacroId(null)}

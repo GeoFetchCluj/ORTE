@@ -79,6 +79,7 @@ interface InspectTabProps {
   nationalSelected: NationalRailProps | null;
   natMeta: NationalNetworkMeta;
   nationalRamp?: ReadonlyArray<readonly [number, string]>;
+  corridorRamp?: ReadonlyArray<readonly [number, string]>;
   hotspots: NationalRailProps[];
   onPickNational: (macroId: string) => void;
   onClearNational: () => void;
@@ -164,7 +165,7 @@ export function InspectTab(p: InspectTabProps) {
               <div className="lead-value">
                 {status === "VALID" ? (
                   <>
-                    <span className="swatch swatch-lg" style={{ background: segmentColor(obs) }} aria-hidden="true" />
+                    <span className="swatch swatch-lg" style={{ background: segmentColor(obs, p.corridorRamp) }} aria-hidden="true" />
                     <span className="big num">{fmt(obs.lst_median_c as number)}</span>
                     <span className="big-unit">°C</span>
                   </>
