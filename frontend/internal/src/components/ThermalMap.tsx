@@ -1,7 +1,10 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
+import romaniaBorderRaw from "@processed/romania_border.geojson?raw";
 import { authorizeMapRequest } from "../api/client";
+
+const ROMANIA_BORDER = JSON.parse(romaniaBorderRaw) as GeoJSON.FeatureCollection;
 import { calloutSpot } from "../lib/corridorView";
 import {
   MACRO_ZOOM_MAX,
@@ -296,6 +299,7 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
         version: 8,
         sources: {
           osm: OSM_SOURCE,
+          border: { type: "geojson", data: ROMANIA_BORDER },
           segments: { type: "geojson", data: empty },
           stations: { type: "geojson", data: empty },
           national: { type: "geojson", data: empty },
@@ -306,8 +310,20 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
             id: "osm",
             type: "raster",
             source: "osm",
-            layout: { visibility: "none" },
+            layout: { visibility: basemap ? "visible" : "none" },
             paint: { "raster-opacity": 0.6, "raster-saturation": -0.85 },
+          },
+          // Offline-reproducible Romania ADM0 national outline (geoBoundaries CC-BY-3.0).
+          {
+            id: "romania-border",
+            type: "line",
+            source: "border",
+            layout: { "line-join": "round", "line-cap": "round" },
+            paint: {
+              "line-color": "#475569",
+              "line-width": ["interpolate", ["linear"], ["zoom"], 5, 1.4, 9, 2.0],
+              "line-opacity": ["interpolate", ["linear"], ["zoom"], 5, 0.72, 9, 0.45, 11, 0.25],
+            },
           },
           // D-56 national rails: dark casing + 1 km S3 heat colour; GRAY dashed under cloud.
           {
@@ -460,6 +476,8 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     };
     map.on("styledata", markReady);
     map.on("load", markReady);
+    // Gracefully absorb offline OSM tile fetch errors in airplane mode without console noise.
+    map.on("error", () => undefined);
     let lastMode: ScaleMode | null = null;
     const reportMode = () => {
       const m = scaleMode(map.getZoom());

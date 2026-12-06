@@ -1,4 +1,5 @@
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { clampPopoverPosition } from "../lib/live";
 import type { ProvenanceTag } from "../types/contracts";
 
 const PROVENANCE_HELP: Record<ProvenanceTag, string> = {
@@ -17,15 +18,76 @@ export function Prov({ tag }: { tag: ProvenanceTag }) {
 
 /**
  * Accessible "?" info popover built on <details>: the caveat text is always present in
- * the DOM (verifiable in tests / screen readers) but only expands on demand.
+ * the DOM (verifiable in tests / screen readers), and when opened it clamps itself inside
+ * the viewport (`position: fixed`, flipping upward near the bottom edge so it never clips).
  */
 export function Info({ label = "More information", children }: { label?: string; children: ReactNode }) {
+  const detailsRef = useRef<HTMLDetailsElement | null>(null);
+  const summaryRef = useRef<HTMLElement | null>(null);
+  const popRef = useRef<HTMLDivElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+
+  const reposition = useCallback(() => {
+    const trigger = summaryRef.current?.getBoundingClientRect();
+    const popEl = popRef.current;
+    if (!trigger || !popEl || typeof window === "undefined") return;
+    const popRect = popEl.getBoundingClientRect();
+    const width = popRect.width || Math.min(300, window.innerWidth * 0.78);
+    const height = popRect.height || 120;
+    const clamped = clampPopoverPosition(
+      trigger,
+      { width, height },
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+    setPos({ top: clamped.top, left: clamped.left });
+  }, []);
+
+  useEffect(() => {
+    if (!open) {
+      setPos(null);
+      return;
+    }
+    const raf = window.requestAnimationFrame(reposition);
+    const onOutside = (e: MouseEvent) => {
+      if (detailsRef.current && !detailsRef.current.contains(e.target as Node)) {
+        detailsRef.current.open = false;
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && detailsRef.current) {
+        detailsRef.current.open = false;
+        setOpen(false);
+      }
+    };
+    window.addEventListener("resize", reposition);
+    window.addEventListener("scroll", reposition, true);
+    document.addEventListener("mousedown", onOutside);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener("resize", reposition);
+      window.removeEventListener("scroll", reposition, true);
+      document.removeEventListener("mousedown", onOutside);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open, reposition]);
+
+  const popStyle: CSSProperties | undefined = pos
+    ? { position: "fixed", top: pos.top, left: pos.left, right: "auto" }
+    : undefined;
+
   return (
-    <details className="info">
-      <summary aria-label={label} title={label}>
+    <details
+      ref={detailsRef}
+      className="info"
+      onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}
+    >
+      <summary ref={summaryRef} aria-label={label} title={label}>
         ?
       </summary>
-      <div className="info-pop" role="note">
+      <div ref={popRef} className="info-pop" role="note" style={popStyle}>
         {children}
       </div>
     </details>

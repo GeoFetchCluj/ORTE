@@ -3,6 +3,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 const fixturesDir = path.resolve(__dirname, "../../contracts/fixtures");
+const processedDir = path.resolve(__dirname, "../../data/processed");
 
 // Zone 1 internal_api (FastAPI) has no CORS middleware (P3 lane), so the dashboard
 // talks to it same-origin through this dev/preview proxy instead (see DECISIONS.md).
@@ -17,6 +18,7 @@ export default defineConfig({
   resolve: {
     alias: {
       "@fixtures": fixturesDir,
+      "@processed": processedDir,
     },
   },
   server: {
@@ -24,7 +26,7 @@ export default defineConfig({
     port: 5173,
     proxy,
     fs: {
-      allow: [path.resolve(__dirname), fixturesDir],
+      allow: [path.resolve(__dirname), fixturesDir, processedDir],
     },
   },
   preview: {

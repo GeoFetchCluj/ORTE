@@ -9,6 +9,7 @@ import {
   fetchCorridors,
   fetchGroundMotion,
   fetchHeatmap,
+  fetchLiveConditions,
   fetchNationalNetwork,
   fetchRailSegments,
   fetchScoreboard,
@@ -64,6 +65,7 @@ import {
   topHotspots,
   type NationalFeature,
 } from "./lib/national";
+import { DEFAULT_SHOW_BASEMAP, type LiveLoad } from "./lib/live";
 import { T_NEUTRAL_DEFAULT_C } from "./lib/physics";
 import { buildRows, computeLocalKpis } from "./lib/scoreboard";
 import { anchorRange, anchorSegments, formatUtc } from "./lib/schedule";
@@ -132,6 +134,7 @@ export function App() {
   const [backdropMeta, setBackdropMeta] = useState<LiveOnly<Sentinel3BackdropMeta>>({ state: "loading" });
   const [network, setNetwork] = useState<LiveOnly<GeoJSON.FeatureCollection>>({ state: "loading" });
   const [sharpening, setSharpening] = useState<SharpeningLoad>({ state: "loading" });
+  const [liveConditions, setLiveConditions] = useState<LiveLoad>({ state: "loading" });
   const [risk, setRisk] = useState<
     | { state: "idle" | "loading" }
     | { state: "ok"; map: Map<string, LayerSignal[]>; origin: DataOrigin; dataSource: HazardDataSource; reason?: string }
@@ -147,7 +150,7 @@ export function App() {
   const [activeCorridorId, setActiveCorridorId] = useState<CorridorId>(DEFAULT_CORRIDOR);
   const [serviceDate, setServiceDate] = useState(DEFAULT_SERVICE_DATE);
   const [selectedId, setSelectedId] = useState<string | null>(() => params.get("segment"));
-  const [basemap, setBasemap] = useState(false); // airplane-mode safe default
+  const [basemap, setBasemap] = useState(DEFAULT_SHOW_BASEMAP); // online by default; offline tile errors ignored cleanly
   // D-56: rails-first. The full-country 1 km raster is an opt-in EO layer.
   const [showBackdrop, setShowBackdrop] = useState(DEFAULT_SHOW_BACKDROP);
   const [selectedMacroId, setSelectedMacroId] = useState<string | null>(null);
@@ -188,7 +191,17 @@ export function App() {
     fetchThermalSharpening(s)
       .then(setSharpening)
       .catch(() => undefined);
+    fetchLiveConditions(s)
+      .then((r) => !s.aborted && setLiveConditions(r))
+      .catch(() => undefined);
     return () => ctl.abort();
+  }, []);
+
+  const refreshLive = useCallback(() => {
+    setLiveConditions({ state: "loading" });
+    fetchLiveConditions()
+      .then(setLiveConditions)
+      .catch(() => setLiveConditions({ state: "offline", reason: "network unreachable" }));
   }, []);
 
   useEffect(() => {
@@ -691,6 +704,17 @@ export function App() {
                   {l.state === "unavailable" && <small>{l.reason} · no offline substitute</small>}
                 </div>
               ))}
+              <div className="menu-row">
+                <span>Live weather &amp; seismic</span>
+                <b className={liveConditions.state === "ok" && liveConditions.data.live_status !== "OFFLINE" ? "t-live" : "t-off"}>
+                  {liveConditions.state === "loading"
+                    ? "connecting…"
+                    : liveConditions.state === "ok"
+                      ? liveConditions.data.live_status
+                      : "Offline"}
+                </b>
+                {liveConditions.state === "offline" && <small>{liveConditions.reason} · archive unaffected</small>}
+              </div>
             </div>
           </details>
 
@@ -982,6 +1006,8 @@ export function App() {
                 onPickNational={flyToNational}
                 onClearNational={() => setSelectedMacroId(null)}
                 onDeepInspect={deepInspect}
+                liveConditions={liveConditions}
+                onRefreshLive={refreshLive}
               />
             )}
             {tab === "simulate" && (
