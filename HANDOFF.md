@@ -72,6 +72,13 @@
 - **P6 (P6_Maria)** records elapsed foreground minutes and OS battery percentage-point drop on at least two unplugged phones. Calculate each phone's hourly rate as `drop × 60 / minutes` and report the mean and phone count.
 - **P3 (P3_Radu)** records the measured `gps_volunteer_coverage_pct` and `pwa_battery_drain_pct_per_hr` in `scoreboard_inputs.json` when the aggregate results arrive. The handoff needs only aggregate counts, timing, and battery rates.
 
+### Gate 4 GPS Scoreboard Rehearsal (2026-12-06, P5 to P3)
+
+- **HYPOTHETICAL rehearsal.** With the volunteer-facing listeners stopped, an isolated FastAPI test process used three simulated consent sessions across the five canonical M300 replay segments. Infofer and the one-way bridge were disabled in that process.
+- **Simulated result.** The third agreeing session qualified each segment. The in-memory counter reached **5 of 166 segments (3.01%)**. Direct Demo Replay requests left the counter at zero, and simulated position reverted to `SCHEDULE` after 121 seconds while the process's cumulative count stayed at five.
+- **Earlier live attempt.** The operator reported three sessions on December 6. The original Zone 2 process returned **0 of 166 qualifying segments (0.00%)** at the end. Per-phone observation acceptance and session overlap were unverified. The second session used only the isolated simulation.
+- **Scoreboard handoff.** The rehearsal agrees with the existing synthetic coverage baseline. Keep it separate from `gps_volunteer_coverage_pct`. Battery drain remains unmeasured, and **P3 (P3_Radu)** owns any update to the measured scoreboard inputs.
+
 ### Gotchas & Quota Notes
 - Never commit anything inside `data/aim_space_private/` (except `.gitkeep`); mandatory local purge deadline is **31 January 2027**.
 - Never report Landsat 9 thermal resolution as `30 m` (`100 m native / 30 m grid` enforced by Pydantic + tests).
