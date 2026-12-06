@@ -127,6 +127,12 @@ paths:
             type: string
             enum: [DAY, NIGHT]
             default: DAY
+        - name: include_recent
+          in: query
+          description: When true, appends daily-pulled recent Landsat 9 scenes from thermal_obs_recent.parquet alongside the frozen July 2024 heatwave archive (D-67).
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: List of SegmentThermalObservation records (OBSERVED LST + MODELED railtemp)
@@ -235,6 +241,23 @@ paths:
       responses:
         "200":
           description: LiveConditionsResponse envelope (LIVE, PARTIAL, or OFFLINE — never 5xx in airplane mode)
+        "401":
+          description: Unauthorized
+  /api/internal/live-rail-stress:
+    get:
+      summary: Retrieve hourly live MODELED UIC 60 steel rail temperature & axial stress for all segments in a corridor (or ALL) from batched Open-Meteo current weather (D-67)
+      security:
+        - StaffBearerJWT: []
+      parameters:
+        - name: corridor_id
+          in: query
+          description: Corridor filter (M300, M800, M500, or ALL)
+          schema:
+            type: string
+            default: ALL
+      responses:
+        "200":
+          description: LiveCorridorRailStressResponse envelope (MODELED; LIVE or OFFLINE — never 5xx in airplane mode)
         "401":
           description: Unauthorized
   /api/internal/telemetry/aggregate:

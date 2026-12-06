@@ -551,3 +551,48 @@ class LiveConditionsResponse(BaseModel):
             "(EU Reg. 402/2013). Gracefully degrades to OFFLINE in airplane mode."
         )
     )
+
+
+class LiveRailStressSegment(BaseModel):
+    """Per-segment hourly MODELED UIC 60 rail temp & axial stress from live weather (D-67)."""
+
+    segment_id: str = Field(..., min_length=1)
+    corridor_id: str = Field(..., min_length=1)
+    observed_at_utc: datetime
+    air_temp_c: float
+    wind_speed_ms: float = Field(..., ge=0.0)
+    solar_rad_wm2: float = Field(..., ge=0.0)
+    precip_mm: float = Field(..., ge=0.0)
+    t_rail_est_sun_c: float
+    t_rail_est_shade_c: float
+    t_neutral_assumed_c: float = Field(default=25.0)
+    ideal_thermal_stress_mpa: float
+    stress_regime: Literal["COMPRESSIVE_SUMMER", "NEUTRAL", "TENSILE_WINTER"]
+    provenance: Literal["MODELED"] = "MODELED"
+
+
+class LiveCorridorRailStressResponse(BaseModel):
+    """Hourly live MODELED corridor rail heat & stress map payload (D-67).
+
+    Always labeled MODELED (never OBSERVED satellite LST). Gracefully returns
+    `live_status="OFFLINE"` with empty segments in airplane mode.
+    """
+
+    fetched_at_utc: datetime
+    live_status: Literal["LIVE", "OFFLINE"]
+    corridor_id: str = Field(..., min_length=1)
+    sampled_anchor_count: int = Field(..., ge=0)
+    segments: list[LiveRailStressSegment] = Field(default_factory=list)
+    cache_ttl_sec: int = Field(default=300, ge=30)
+    provenance: Literal["MODELED"] = "MODELED"
+    source: str = Field(
+        default="Open-Meteo Current Weather (CC BY 4.0) -> Piloto UIC 60 railtemp (interpolated)"
+    )
+    offline_note: str | None = Field(default=None)
+    disclaimer: str = Field(
+        default=(
+            "Hourly MODELED UIC 60 steel rail temperature & idealized axial stress driven by live "
+            "Open-Meteo weather — NOT satellite LST and NOT an automated speed restriction order "
+            "(AGIFER buckling reference 46 °C; EU Reg. 402/2013). Gracefully OFFLINE offline."
+        )
+    )
