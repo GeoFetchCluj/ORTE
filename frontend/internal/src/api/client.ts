@@ -12,6 +12,7 @@
  *    PREVIEW (labelled as such). 401/403 are shown as auth errors — never silently bypassed.
  */
 import { FIXTURE_CORRIDORS, FIXTURE_HAZARDS, FIXTURE_SEGMENTS, FIXTURE_THERMAL, FIXTURE_TRAIN_DETAIL } from "../data/fixtures";
+import type { LiveLoad } from "../lib/live";
 import { rejectReason, type SharpeningLoad } from "../lib/sharpening";
 import { fromServerSignals, type LayerSignal, type ServerSignal } from "../lib/hazards";
 import { localDes, localWhatIf } from "../lib/simulators";
@@ -22,6 +23,7 @@ import type {
   HazardObservation,
   InternalTrainDetail,
   JuryScoreboardResponse,
+  LiveConditionsResponse,
   PassType,
   RailSegment,
   SegmentThermalObservation,
@@ -111,8 +113,9 @@ async function requestWithHeaders<T>(
   path: string,
   init: RequestInit = {},
   signal?: AbortSignal,
+  timeoutMs = TIMEOUT_MS,
 ): Promise<{ body: T; headers: Headers }> {
-  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(timeoutMs);
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     headers: {
@@ -237,7 +240,7 @@ export function fetchNationalNetwork(signal?: AbortSignal) {
  * MODELED 1 km → 100 m neural sharpening. Live payload only: on 503 / unreachable / invalid
  * it resolves "unavailable" — the bundled contract fixture is never shown as live data.
  */
-export async function fetchThermalSharpening(signal?: AbortSignal, corridorId: CorridorQuery = "M300"): Promise<SharpeningLoad> {
+export async function fetchThermalSharpening(signal?: AbortSignal, corridorId: CorridorQuery = "ALL"): Promise<SharpeningLoad> {
   const r = await optional<unknown>(
     () => request(`/api/internal/thermal-sharpening?corridor_id=${encodeURIComponent(corridorId)}`, {}, signal),
     signal,
@@ -245,6 +248,25 @@ export async function fetchThermalSharpening(signal?: AbortSignal, corridorId: C
   if (!r.ok) return { state: "unavailable", reason: r.reason };
   const bad = rejectReason(r.data);
   return bad ? { state: "unavailable", reason: `rejected: ${bad}` } : { state: "ok", data: r.data as ThermalSharpeningResponse };
+}
+
+/**
+ * D-61 real-time weather + live UIC 60 rail stress + EMSC earthquakes.
+ * Live-only (no offline fixture substitute): gracefully returns `offline` in airplane mode.
+ */
+export async function fetchLiveConditions(signal?: AbortSignal): Promise<LiveLoad> {
+  try {
+    const { body } = await requestWithHeaders<LiveConditionsResponse>(
+      "/api/internal/live-conditions",
+      {},
+      signal,
+      6000,
+    );
+    return { state: "ok", data: body };
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return { state: "offline", reason: describe(err) };
+  }
 }
 
 /**

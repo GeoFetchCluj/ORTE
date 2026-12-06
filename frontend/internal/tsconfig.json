@@ -18,7 +18,8 @@
     "noFallthroughCasesInSwitch": true,
     "types": ["vite/client", "node", "geojson"],
     "paths": {
-      "@fixtures/*": ["../../contracts/fixtures/*"]
+      "@fixtures/*": ["../../contracts/fixtures/*"],
+      "@processed/*": ["../../data/processed/*"]
     }
   },
   "include": ["src", "vite.config.ts"]

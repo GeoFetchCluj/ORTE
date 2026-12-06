@@ -316,3 +316,53 @@ export interface ThermalSharpeningResponse {
   summary: ThermalSharpeningSummary;
   segments: ThermalSharpeningSegmentRow[];
 }
+
+// --- D-61 live conditions (contracts/schemas.py: LiveConditionsResponse) --------------------
+
+export type StressRegime = "COMPRESSIVE_SUMMER" | "NEUTRAL" | "TENSILE_WINTER";
+
+export interface LiveWeatherStation {
+  corridor_id: string;
+  station_name: string;
+  lat: number;
+  lon: number;
+  observed_at_utc: string;
+  air_temp_c: number;
+  wind_speed_ms: number;
+  solar_rad_wm2: number;
+  precip_mm: number;
+  meteo_provenance: "OBSERVED";
+  t_rail_est_sun_c: number;
+  t_rail_est_shade_c: number;
+  t_neutral_assumed_c: number;
+  ideal_thermal_stress_mpa: number;
+  stress_regime: StressRegime;
+  rail_model_provenance: "MODELED";
+  source: string;
+}
+
+export interface LiveSeismicEvent {
+  event_id: string;
+  time_utc: string;
+  magnitude_ml: number;
+  depth_km: number;
+  lat: number;
+  lon: number;
+  region: string;
+  nearest_corridor_id: string;
+  distance_km: number;
+  provenance: "OBSERVED";
+  source: string;
+}
+
+export interface LiveConditionsResponse {
+  fetched_at_utc: string;
+  live_status: "LIVE" | "PARTIAL" | "OFFLINE";
+  weather_status: "LIVE" | "OFFLINE";
+  seismic_status: "LIVE" | "OFFLINE";
+  weather_stations: LiveWeatherStation[];
+  seismic_events: LiveSeismicEvent[];
+  cache_ttl_sec: number;
+  offline_note: string | null;
+  disclaimer: string;
+}

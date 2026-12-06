@@ -129,6 +129,24 @@ export function RouteTab(p: RouteTabProps) {
       )}
       {loading && <Skeleton lines={8} />}
 
+      {schedule && detail?.latest_telemetry && (
+        <div className={`telem-banner ${detail.latest_telemetry.provenance === "HYPOTHETICAL" ? "is-hypo" : "is-live"}`} role="status">
+          <div className="telem-head">
+            <span className="telem-title">
+              <span className="dot" aria-hidden="true" />
+              {detail.latest_telemetry.source_type === "DEMO_REPLAY"
+                ? "Live Demo Replay (App 2 → App 1)"
+                : `Live Passenger Telemetry · ${detail.latest_telemetry.confidence_class}`}
+            </span>
+            <Prov tag={detail.latest_telemetry.provenance} />
+          </div>
+          <div className="telem-sub num">
+            Segment <b>{detail.latest_telemetry.segment_id}</b> · +{Math.round(detail.latest_telemetry.progress_m)} m · age{" "}
+            {detail.latest_telemetry.observation_age_sec}s / 120s GDPR TTL
+          </div>
+        </div>
+      )}
+
       {schedule && (
         <>
           <ol className="timeline" ref={listRef}>

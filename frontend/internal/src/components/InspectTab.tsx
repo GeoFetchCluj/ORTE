@@ -43,8 +43,10 @@ import { compactIds } from "../lib/thermal";
 import type { ViewSummary } from "../lib/corridorView";
 import type { NationalNetworkMeta, NationalRailProps } from "../lib/national";
 import { IconArrowRight, IconClose } from "./icons";
+import { LiveConditionsCard } from "./LiveConditionsCard";
 import { NationalTrackCard, RailHeatTriage } from "./NationalTrack";
 import { Callout, Info, Kv, Prov, Skeleton, Stat, fmt, signed } from "./ui";
+import type { LiveLoad } from "../lib/live";
 
 type CorridorRow = CorridorCatalogEntry & { loadedSegments: number };
 
@@ -81,10 +83,13 @@ interface InspectTabProps {
   activeCorridor: CorridorRow | null;
   viewSummary: ViewSummary;
   unionView: boolean;
+  /** D-61: live right now Open-Meteo weather + UIC 60 rail stress + EMSC earthquakes. */
+  liveConditions: LiveLoad;
+  onRefreshLive: () => void;
 }
 
-/** Neural sharpening (D-52) exists for M300 only. */
-const SHARPENING_CORRIDOR = "M300";
+/** Primary anchor corridor (IRN 473 timetable + Brazi–Buftea sub-pixel proof). */
+const PRIMARY_CORRIDOR = "M300";
 
 /** Linear 0–60 °C scale for the rail-temperature comparison bar. */
 const AXIS_MAX = 60;
@@ -103,7 +108,7 @@ export function InspectTab(p: InspectTabProps) {
   const conf = thermalConfidence(obs);
   const linked = p.linkedStops[0];
   // IRN 473 is M300's anchor train; other corridors' trains live in the Trains tab.
-  const onM300 = segment.corridor_id === SHARPENING_CORRIDOR;
+  const onM300 = segment.corridor_id === PRIMARY_CORRIDOR;
   const corridor = p.corridors.find((c) => c.corridor_id === segment.corridor_id) ?? null;
   const trainDate = onM300 ? (schedule?.trip_key.service_date ?? null) : null;
   const anomaly = obs?.lst_anomaly_c ?? null;
@@ -183,20 +188,13 @@ export function InspectTab(p: InspectTabProps) {
             </Callout>
           )}
 
-          {onM300 ? (
-            <Sharpening segmentId={segment.segment_id} sceneId={obs.scene_id} load={p.sharpening} onFocusSegment={p.onFocusSegment} />
-          ) : (
-            <section className="card card-mod" aria-label="AI thermal sharpening">
-              <header className="card-head">
-                <h3>Neural sharpening: trained on M300 only</h3>
-                <Prov tag="MODELED" />
-              </header>
-              <p className="muted small">
-                The 1 km → 100 m model (D-52) was trained and checked on the M300 corridor. It is not applied to{" "}
-                {segment.corridor_id}, so this segment shows only its observed Landsat 9 value.
-              </p>
-            </section>
-          )}
+          <Sharpening
+            segmentId={segment.segment_id}
+            corridorId={segment.corridor_id}
+            sceneId={obs.scene_id}
+            load={p.sharpening}
+            onFocusSegment={p.onFocusSegment}
+          />
 
           <RailModel obs={obs} tNeutral={p.tNeutral} onTNeutral={p.onTNeutral} />
         </>
@@ -291,11 +289,13 @@ export function ConfidencePill({ conf, pct, basis }: { conf: ThermalConfidence; 
 
 function Sharpening({
   segmentId,
+  corridorId,
   sceneId,
   load,
   onFocusSegment,
 }: {
   segmentId: string;
+  corridorId: string;
   sceneId: string | null;
   load: SharpeningLoad;
   onFocusSegment: (id: string) => void;
@@ -317,8 +317,9 @@ function Sharpening({
     );
   }
 
-  // The model was trained and checked on ONE clear day; never pair it with another scene.
-  if (sceneId && sceneId !== load.data.summary.scene_l9_id) {
+  // On M300, the model was checked on ONE clear day (9 Jul 2024); never pair it with the cloudy Jul 25 scene.
+  // On M800/M500 (D-62), no Landsat 9 overpass flew on 9 Jul 2024, so the model provides zero-shot gap-filling.
+  if (corridorId === PRIMARY_CORRIDOR && sceneId && sceneId !== load.data.summary.scene_l9_id) {
     return (
       <section className="card card-mod" aria-label="AI thermal sharpening">
         <header className="card-head">
@@ -334,51 +335,73 @@ function Sharpening({
   }
   const row = rowFor(load.data, segmentId);
   const err = row ? errorVsLandsat(row) : null;
+  const hasSameDayL9 = row !== null && row.l9_100m_observed_lst_c !== null;
   const winner = load.data.summary.models.find((m) => m.model_name === load.data.summary.winning_model);
 
   return (
     <section className="card card-mod" aria-label="AI thermal sharpening">
       <header className="card-head">
-        <h3>AI thermal sharpening · 1 km → 100 m</h3>
+        <h3>
+          AI thermal sharpening · 1 km → 100 m{!hasSameDayL9 && row ? " (gap-fill)" : ""}
+        </h3>
         <Prov tag="MODELED" />
       </header>
       <p className="lede">
-        A neural network turns the coarse daily 1 km Sentinel-3 reading into a 100 m estimate, using only Sentinel-2
-        land cover and terrain. Landsat 9 checks how close it gets.
+        {hasSameDayL9
+          ? "A neural network turns the coarse daily 1 km Sentinel-3 reading into a 100 m estimate, using only Sentinel-2 land cover and terrain. Landsat 9 checks how close it gets."
+          : `Zero-shot ${shortDate(load.data.summary.acq_time_s3_utc)} gap-filling on ${corridorId}: no Landsat 9 overpass flew that day, so the neural net sharpens the daily 1 km Sentinel-3 reading to 100 m using Sentinel-2 land cover and terrain.`}
       </p>
 
       {row && row.s3_1km_lst_c !== null ? (
-        <div className="steps" role="group" aria-label="Sharpening steps for this segment">
-          <Step label="Sentinel-3" res="1 km cell" tag="OBSERVED" value={row.s3_1km_lst_c} />
-          <span className="step-arrow" aria-hidden="true">
-            <IconArrowRight />
-          </span>
-          <Step
-            label="Neural net"
-            res="100 m"
-            tag="MODELED"
-            value={row.sharpened_100m_lst_c}
-            emphasis
-            sub={err !== null ? `${signed(err, 2)} °C off` : undefined}
-          />
-          <span className="step-vs" aria-hidden="true">
-            vs
-          </span>
-          <Step label="Landsat 9" res="100 m" tag="OBSERVED" value={row.l9_100m_observed_lst_c} />
-        </div>
+        hasSameDayL9 ? (
+          <div className="steps" role="group" aria-label="Sharpening steps for this segment">
+            <Step label="Sentinel-3" res="1 km cell" tag="OBSERVED" value={row.s3_1km_lst_c} />
+            <span className="step-arrow" aria-hidden="true">
+              <IconArrowRight />
+            </span>
+            <Step
+              label="Neural net"
+              res="100 m"
+              tag="MODELED"
+              value={row.sharpened_100m_lst_c}
+              emphasis
+              sub={err !== null ? `${signed(err, 2)} °C off` : undefined}
+            />
+            <span className="step-vs" aria-hidden="true">
+              vs
+            </span>
+            <Step label="Landsat 9" res="100 m" tag="OBSERVED" value={row.l9_100m_observed_lst_c} />
+          </div>
+        ) : (
+          <div className="steps steps-2" role="group" aria-label="Zero-shot sharpening steps for this segment">
+            <Step label="Sentinel-3" res="1 km cell" tag="OBSERVED" value={row.s3_1km_lst_c} />
+            <span className="step-arrow" aria-hidden="true">
+              <IconArrowRight />
+            </span>
+            <Step
+              label="Neural net"
+              res="100 m · 9 Jul"
+              tag="MODELED"
+              value={row.sharpened_100m_lst_c}
+              emphasis
+              sub={row.residual_c !== null ? `${signed(row.residual_c, 2)} °C sub-pixel shift` : undefined}
+            />
+          </div>
+        )
       ) : (
         <Callout tone="gray">
           {row ? "This segment's 1 km cell is cloud-masked, so there is no sharpened value. Clouds are never filled." : "No sharpening row for this segment."}
         </Callout>
       )}
 
-      {proof ? (
-        <SubPixelProof data={load.data} onFocusSegment={onFocusSegment} onClose={() => setProof(false)} />
-      ) : (
-        <button type="button" className="btn-secondary" onClick={() => setProof(true)}>
-          See the Brazi sub-pixel proof ({BRAZI_PROOF_IDS.map((id) => id.replace("M300_SEG_", "#")).join(" vs ")})
-        </button>
-      )}
+      {corridorId === PRIMARY_CORRIDOR &&
+        (proof ? (
+          <SubPixelProof data={load.data} onFocusSegment={onFocusSegment} onClose={() => setProof(false)} />
+        ) : (
+          <button type="button" className="btn-secondary" onClick={() => setProof(true)}>
+            See the Brazi sub-pixel proof ({BRAZI_PROOF_IDS.map((id) => id.replace("M300_SEG_", "#")).join(" vs ")})
+          </button>
+        ))}
 
       <details className="disclose">
         <summary>
@@ -660,6 +683,8 @@ function NationalOverview(p: InspectTabProps) {
 
       <RailHeatTriage rows={p.hotspots} median={n.national_rail_median_lst_c} onPick={p.onPickNational} />
 
+      <LiveConditionsCard load={p.liveConditions} onRefresh={p.onRefreshLive} />
+
       <section className="section" aria-label="Deep corridors">
         <header className="section-head">
           <h3>Corridors with 100 m detail</h3>
@@ -713,7 +738,7 @@ function CorridorOverview(p: InspectTabProps) {
   const o = p.overview;
   const c = p.activeCorridor;
   const id = c?.corridor_id ?? "M300";
-  const isM300 = id === SHARPENING_CORRIDOR;
+  const isM300 = id === PRIMARY_CORRIDOR;
   const v = p.viewSummary;
   const name = c ? c.name.replace(/^Corridor \w+ \(|\)$/g, "") : "Brașov → București Nord";
   return (
@@ -787,6 +812,7 @@ function CorridorOverview(p: InspectTabProps) {
           <Kv rows={v.sceneIds.map((sid) => [sid.slice(10, 25), <code className="wrap">{sid}</code>])} />
         </details>
       )}
+      <LiveConditionsCard load={p.liveConditions} corridorFilter={id} onRefresh={p.onRefreshLive} />
       <NextSteps onRunStory={p.onRunStory} />
     </div>
   );
