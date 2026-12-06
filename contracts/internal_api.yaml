@@ -44,31 +44,61 @@ paths:
       summary: Retrieve compact GeoJSON FeatureCollection of the full Romanian railway network (OSM ODbL-1.0)
       security:
         - StaffBearerJWT: []
+      parameters:
+        - name: snapshot
+          in: query
+          description: National Sentinel-3 snapshot selector — `archive` (default, frozen 9 Jul 2024 heatwave) or `recent` (daily-pulled latest Sentinel-3 SLSTR pass, D-68)
+          schema:
+            type: string
+            enum: [archive, recent]
+            default: archive
       responses:
         "200":
           description: GeoJSON FeatureCollection of Romanian mainline & regional railways for national overview zoom (< 8.5)
         "401":
           description: Missing or invalid authentication token
+        "503":
+          description: Requested recent snapshot artifact not yet delivered
   /api/internal/backdrop/s3:
     get:
       summary: Retrieve metadata and WGS84 bounds for the national 1 km Sentinel-3 SLSTR thermal PNG backdrop
       security:
         - StaffBearerJWT: []
+      parameters:
+        - name: snapshot
+          in: query
+          description: National Sentinel-3 snapshot selector (`archive` default, or `recent`, D-68)
+          schema:
+            type: string
+            enum: [archive, recent]
+            default: archive
       responses:
         "200":
           description: Sentinel3BackdropMeta record (OBSERVED, 1000 m native)
         "401":
           description: Missing or invalid authentication token
+        "503":
+          description: Requested recent snapshot artifact not yet delivered
   /api/internal/backdrop/s3.png:
     get:
       summary: Retrieve pre-rendered national 1 km Sentinel-3 SLSTR RGBA thermal overlay PNG (cloud-masked transparent)
       security:
         - StaffBearerJWT: []
+      parameters:
+        - name: snapshot
+          in: query
+          description: National Sentinel-3 snapshot selector (`archive` default, or `recent`, D-68)
+          schema:
+            type: string
+            enum: [archive, recent]
+            default: archive
       responses:
         "200":
           description: RGBA PNG raster image matching bounds_wgs84 from /api/internal/backdrop/s3
         "401":
           description: Missing or invalid authentication token
+        "503":
+          description: Requested recent snapshot artifact not yet delivered
   /api/internal/thermal-sharpening:
     get:
       summary: Retrieve MODELED Sentinel-3 1 km -> 100 m ML/Neural Network thermal sharpening benchmark & corridor predictions (D-52)
