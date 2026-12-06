@@ -43,6 +43,9 @@
 2. **`P6 (P6_Maria)` & `P5 (P5_Cici)` (Week 3 Gate 4):** Measure foreground PWA battery drain (`%/hr`) on 2+ volunteer phones and record volunteer GPS coverage % so `P3` can replace the last two `PENDING_INPUT` tiles in `scoreboard_inputs.json`.
 3. **`P4 (P4_Gurita)` & `P1 (P1_Vlad)` (Gate 4 Feature Freeze Dec 7 -> Gate 5 Dec 8–11):** `P4` applies optional DES space-time chart readability polish (plain-English takeaway banner, `Passing siding` dotted reference line, non-overlapping labels) + projector pass; `P1` runs optional Claude Opus 5.5 independent Zone 1/2 security/GDPR desk sign-off, **Dec 7 airplane-mode Gate 4 verification**, and **Gate 5 timed 5-min pitch rehearsals** (`<= 4 min 50 s`) for **Dec 11 submission / Dec 12 Demo Day**.
 
+### Cross-Lane Coordination Note (2026-12-06 — `P1` -> `P2` & `P4`, `D-73`)
+- Per explicit user request after visual review of the Nov 22 Sentinel-3 winter pass, **`P1 (P1_Vlad)`** replaced stretched heatwave-red coloring on cool/winter scenes with a single physical temperature-anchored palette (`PHYSICAL_LST_STOPS`, `-15..+52 °C`) shared 1:1 across `pipeline/daily_refresh.py` (`s3_romania_recent.png`), `frontend/internal/src/lib/national.ts` (`buildNationalRamp`), and `frontend/internal/src/lib/thermal.ts` (`corridorLstRamp`) on branch `feat/p1-physical-temp-palette` (re-rendering `s3_romania_recent.png` in frost-blue/cyan; zero changes to frozen July 2024 archive).
+
 ### Cross-Lane Coordination Note (2026-12-06 — `P1` -> `P4`, `D-68`/`D-71`)
 - Per `AGENTS.md` Section 3 & explicit user request, **`P1 (P1_Vlad)`** completed the small `D-68` National Sentinel-3 `9 Jul 2024 | Latest S3` snapshot switcher on `feat/p1-d68-national-s3-switcher` (`?snapshot=archive|recent`, adaptive `buildNationalRamp` matching `pipeline/daily_refresh.py`, live `ImageSource.updateImage`, `158/158` Vitest + `vite build` green). Ownership of `frontend/internal/` remains with **`P4 (P4_Gurita)`**.
 

@@ -85,6 +85,8 @@ interface ThermalMapProps {
   nationalMedianC: number | null;
   /** D-68 adaptive S3 ramp matching the active national snapshot (`archive` or `recent`). */
   nationalRamp?: ReadonlyArray<readonly [number, string]>;
+  /** D-73 dynamic physical temperature ramp for the active 100 m corridor scene. */
+  corridorRamp?: ReadonlyArray<readonly [number, string]>;
   selectedMacroId: string | null;
   onSelectNational: (macroId: string) => void;
   backdrop: BackdropLayer | null;
@@ -193,6 +195,7 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     nationalNetwork,
     nationalMedianC,
     nationalRamp = S3_RAMP,
+    corridorRamp,
     selectedMacroId,
     onSelectNational,
     backdrop,
@@ -276,14 +279,14 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
             segment_id: s.segment_id,
             // Today · Rail: a weather model is cloud-proof (no GRAY); a segment without a modeled row is "no value".
             status: liveRail ? (r ? "VALID" : "NO_OBSERVATION") : thermalStatus(o),
-            color: liveRail ? (r ? liveRailColor(r.t_rail_est_sun_c) : NO_OBSERVATION_COLOR) : segmentColor(o),
+            color: liveRail ? (r ? liveRailColor(r.t_rail_est_sun_c) : NO_OBSERVATION_COLOR) : segmentColor(o, corridorRamp),
             anchor: anchorSegmentIds.has(s.segment_id),
           },
           geometry: { type: "LineString", coordinates: segmentCoords(s) },
         };
       }),
     }),
-    [segments, sceneObs, liveRail, anchorSegmentIds],
+    [segments, sceneObs, liveRail, anchorSegmentIds, corridorRamp],
   );
 
   const stationFeatures = useMemo(() => {

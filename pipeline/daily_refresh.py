@@ -78,7 +78,6 @@ from pipeline.national_assets import (
     S3_CELL_HALF_M,
     S3_CELL_SIZE_M,
     SAMPLE_STEP_M,
-    THERMAL_COLOR_STOPS,
     VALID_PIXEL_ALPHA,
     WEB_MERCATOR_CRS,
     WGS84_CRS,
@@ -478,6 +477,26 @@ def select_clearest_s3_pass(
     return best_pair[0], best_pair[1], evaluated
 
 
+# Absolute physical temperature-anchored LST palette (meteorological / EO standard, D-73).
+# Every °C value maps to its true physical hue across all seasons so winter passes (-5..+13 °C)
+# render in crisp frost-navy / ice-blue / cool-cyan (NEVER heatwave red below 35 °C), spring
+# transitions through teal/emerald, and summer heatwaves (35..52 °C) glow yellow -> orange -> red.
+PHYSICAL_LST_STOPS: tuple[tuple[float, tuple[int, int, int]], ...] = (
+    (-15.0, (49, 46, 129)),    # #312E81 deep arctic freeze
+    (-5.0, (30, 64, 175)),     # #1E40AF frost navy blue
+    (0.0, (37, 99, 235)),      # #2563EB freezing blue
+    (6.0, (2, 132, 199)),      # #0284C7 cold sky blue
+    (12.0, (6, 182, 212)),     # #06B6D4 crisp cool cyan
+    (18.0, (20, 184, 166)),    # #14B8A6 mild cool teal
+    (24.0, (16, 185, 129)),    # #10B981 temperate spring emerald
+    (30.0, (132, 204, 22)),    # #84CC16 warm late-spring lime
+    (35.0, (250, 204, 21)),    # #FACC15 warm summer yellow
+    (41.0, (249, 115, 22)),    # #F97316 hot summer orange
+    (46.0, (220, 38, 38)),     # #DC2626 heatwave red (AGIFER 46 °C reference)
+    (52.0, (127, 29, 29)),     # #7F1D1D extreme crimson
+)
+
+
 def _colorize_lst_adaptive_rgba(
     lst_grid: np.ndarray,
     *,
@@ -485,25 +504,24 @@ def _colorize_lst_adaptive_rgba(
     ramp_max_c: float,
     alpha_valid: int = VALID_PIXEL_ALPHA,
 ) -> np.ndarray:
-    """Map float32 Celsius grid to (H, W, 4) uint8 RGBA using an adaptive 6-stop ramp.
+    """Map float32 Celsius grid to (H, W, 4) uint8 RGBA using physical temperature-anchored stops.
 
+    ``ramp_min_c`` / ``ramp_max_c`` define the active display window (recorded in metadata so the
+    UI legend zooms dynamically to the scene's actual temperature span), while colors remain
+    physically anchored to ``PHYSICAL_LST_STOPS`` so winter temperatures never appear red.
     Cloud-masked and out-of-border ``NaN`` cells stay strictly transparent (``alpha = 0``).
     """
+    del ramp_min_c, ramp_max_c  # window bounds are recorded in meta for UI legend slicing
     height, width = lst_grid.shape
     rgba = np.zeros((height, width, 4), dtype=np.uint8)
     valid_mask = np.isfinite(lst_grid)
     if not np.any(valid_mask):
         return rgba
 
-    span = max(1.0, ramp_max_c - ramp_min_c)
-    # Place the 6 perceptual THERMAL_COLOR_STOPS colors across [ramp_min_c, ramp_max_c]
-    base_ts = np.array([s[0] for s in THERMAL_COLOR_STOPS], dtype=np.float64)
-    norm_pos = (base_ts - base_ts[0]) / max(1e-9, base_ts[-1] - base_ts[0])
-    stop_t = ramp_min_c + norm_pos * span
-
-    stop_r = np.array([s[1][0] for s in THERMAL_COLOR_STOPS], dtype=np.float64)
-    stop_g = np.array([s[1][1] for s in THERMAL_COLOR_STOPS], dtype=np.float64)
-    stop_b = np.array([s[1][2] for s in THERMAL_COLOR_STOPS], dtype=np.float64)
+    stop_t = np.array([s[0] for s in PHYSICAL_LST_STOPS], dtype=np.float64)
+    stop_r = np.array([s[1][0] for s in PHYSICAL_LST_STOPS], dtype=np.float64)
+    stop_g = np.array([s[1][1] for s in PHYSICAL_LST_STOPS], dtype=np.float64)
+    stop_b = np.array([s[1][2] for s in PHYSICAL_LST_STOPS], dtype=np.float64)
 
     vals = lst_grid[valid_mask].astype(np.float64)
     rgba[valid_mask, 0] = np.clip(np.interp(vals, stop_t, stop_r), 0, 255).astype(np.uint8)

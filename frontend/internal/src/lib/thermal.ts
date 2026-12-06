@@ -10,9 +10,8 @@ export const INSUFFICIENT_LABEL = "Insufficient Data";
 export const NO_OBSERVATION_COLOR = "#E5E7EB";
 
 /**
- * Single-hue (orange) sequential ramp for corridor LST, light -> dark. No grays, so it
- * never collides with the GRAY Insufficient Data state (which is also dashed).
- * Fixed absolute stops so both scenes share one legend; scenes are still shown one at a time.
+ * Single-hue (orange) sequential ramp for summer heatwave corridor LST, light -> dark. No grays,
+ * so it never collides with the GRAY Insufficient Data state (which is also dashed).
  */
 export const LST_RAMP: ReadonlyArray<readonly [number, string]> = [
   [22, "#F8C79A"],
@@ -20,6 +19,22 @@ export const LST_RAMP: ReadonlyArray<readonly [number, string]> = [
   [36, "#EB6834"],
   [43, "#C2410C"],
   [50, "#7C2D12"],
+];
+
+/** Physical temperature-anchored stops for dynamic seasonal corridor LST (mirrors national.ts). */
+const CORRIDOR_PHYSICAL_STOPS: ReadonlyArray<readonly [number, string]> = [
+  [-15, "#312E81"],
+  [-5, "#1E40AF"],
+  [0, "#2563EB"],
+  [6, "#0284C7"],
+  [12, "#06B6D4"],
+  [18, "#14B8A6"],
+  [24, "#10B981"],
+  [30, "#84CC16"],
+  [35, "#FACC15"],
+  [41, "#F97316"],
+  [46, "#DC2626"],
+  [52, "#7F1D1D"],
 ];
 
 export type SegmentThermalStatus = "VALID" | "INSUFFICIENT" | "NO_OBSERVATION";
@@ -44,15 +59,15 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 /** Ramp color for a VALID LST value (clamped to the ramp ends). */
-export function lstColor(lstC: number): string {
-  const first = LST_RAMP[0];
-  const last = LST_RAMP[LST_RAMP.length - 1];
+export function lstColor(lstC: number, ramp: ReadonlyArray<readonly [number, string]> = LST_RAMP): string {
+  const first = ramp[0];
+  const last = ramp[ramp.length - 1];
   if (lstC <= first[0]) return first[1];
   if (lstC >= last[0]) return last[1];
-  for (let i = 1; i < LST_RAMP.length; i++) {
-    const [t1, c1] = LST_RAMP[i];
+  for (let i = 1; i < ramp.length; i++) {
+    const [t1, c1] = ramp[i];
     if (lstC <= t1) {
-      const [t0, c0] = LST_RAMP[i - 1];
+      const [t0, c0] = ramp[i - 1];
       const f = (lstC - t0) / (t1 - t0);
       const a = hexToRgb(c0);
       const b = hexToRgb(c1);
@@ -63,11 +78,42 @@ export function lstColor(lstC: number): string {
   return last[1];
 }
 
-export function segmentColor(obs: SegmentThermalObservation | undefined): string {
+/**
+ * Dynamic corridor LST ramp (D-73): keeps the frozen `LST_RAMP` (`22..50 °C` warm orange) for
+ * summer heatwave views, and slices `CORRIDOR_PHYSICAL_STOPS` across the scene's actual range
+ * whenever a cooler seasonal scene (e.g. Oct/Nov/Dec 2026) has values below 20 °C.
+ */
+export function corridorLstRamp(
+  obsList: Iterable<SegmentThermalObservation>,
+): ReadonlyArray<readonly [number, string]> {
+  let minT = Infinity;
+  let maxT = -Infinity;
+  for (const o of obsList) {
+    const v = displayLst(o);
+    if (v === null) continue;
+    if (v < minT) minT = v;
+    if (v > maxT) maxT = v;
+  }
+  if (!Number.isFinite(minT) || minT >= 20) return LST_RAMP;
+  const lo = Math.floor(minT);
+  const hi = Math.max(lo + 4, Math.ceil(maxT));
+  const steps = 5;
+  const out: [number, string][] = [];
+  for (let i = 0; i < steps; i++) {
+    const t = Number((lo + ((hi - lo) * i) / (steps - 1)).toFixed(1));
+    out.push([t, lstColor(t, CORRIDOR_PHYSICAL_STOPS)]);
+  }
+  return out;
+}
+
+export function segmentColor(
+  obs: SegmentThermalObservation | undefined,
+  ramp: ReadonlyArray<readonly [number, string]> = LST_RAMP,
+): string {
   const status = thermalStatus(obs);
   if (status === "NO_OBSERVATION") return NO_OBSERVATION_COLOR;
   if (status === "INSUFFICIENT") return INSUFFICIENT_GRAY;
-  return lstColor(obs!.lst_median_c as number);
+  return lstColor(obs!.lst_median_c as number, ramp);
 }
 
 /** Landsat 9 TIRS-2 is ALWAYS 100 m native (delivered on a 30 m grid) — never "30 m". */

@@ -91,8 +91,30 @@ export function isRecentNationalSnapshot(fc: GeoJSON.FeatureCollection | null): 
 }
 
 /**
- * Adaptive 6-stop colour ramp matching `pipeline/daily_refresh.py` `_colorize_lst_adaptive_rgba`
- * pixel-for-pixel. Places the 6 perceptual S3_RAMP colours proportionally across `[minC, maxC]`.
+ * Absolute physical temperature-anchored LST palette (D-73; mirrors `pipeline/daily_refresh.py`
+ * `PHYSICAL_LST_STOPS` 1:1). Every °C value maps to its true physical hue across all seasons:
+ * frost-indigo/blue/cyan in winter, teal/emerald in spring, yellow/orange/red/crimson in heatwaves.
+ */
+export const PHYSICAL_LST_STOPS: ReadonlyArray<readonly [number, string]> = [
+  [-15, "#312E81"],
+  [-5, "#1E40AF"],
+  [0, "#2563EB"],
+  [6, "#0284C7"],
+  [12, "#06B6D4"],
+  [18, "#14B8A6"],
+  [24, "#10B981"],
+  [30, "#84CC16"],
+  [35, "#FACC15"],
+  [41, "#F97316"],
+  [46, "#DC2626"],
+  [52, "#7F1D1D"],
+];
+
+/**
+ * Dynamic temperature-anchored colour ramp sliced to `[minC, maxC]` (D-73).
+ * Preserves the exact frozen `S3_RAMP` for the July 9, 2024 heatwave (`[22, 52]`), and samples
+ * `PHYSICAL_LST_STOPS` across `[minC, maxC]` for any winter/spring/autumn pass so winter never
+ * renders red and the legend matches the PNG + rail lines pixel-for-pixel.
  */
 export function buildNationalRamp(
   minC: number | null,
@@ -101,10 +123,16 @@ export function buildNationalRamp(
   if (minC === null || maxC === null || !Number.isFinite(minC) || !Number.isFinite(maxC) || maxC - minC < 1) {
     return S3_RAMP;
   }
-  const baseMin = S3_RAMP[0][0];
-  const baseSpan = S3_RAMP[S3_RAMP.length - 1][0] - baseMin;
-  const span = maxC - minC;
-  return S3_RAMP.map(([t, c]) => [Number((minC + ((t - baseMin) / baseSpan) * span).toFixed(2)), c] as const);
+  if (Math.abs(minC - S3_RAMP[0][0]) < 0.01 && Math.abs(maxC - S3_RAMP[S3_RAMP.length - 1][0]) < 0.01) {
+    return S3_RAMP;
+  }
+  const steps = 6;
+  const out: [number, string][] = [];
+  for (let i = 0; i < steps; i++) {
+    const t = Number((minC + ((maxC - minC) * i) / (steps - 1)).toFixed(2));
+    out.push([t, rampColor(t, PHYSICAL_LST_STOPS)]);
+  }
+  return out;
 }
 
 /** True only for D-56 macro segments (the older 519-line network has no macro_id). */
