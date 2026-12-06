@@ -1,0 +1,20 @@
+{
+  "scene_id": "S3B_SL_2_LST_20261122T083451_20261122T083751_0179_127_121_2160",
+  "sensor": "SENTINEL3_SLSTR",
+  "native_resolution_m": 1000,
+  "pass_type": "DAY",
+  "acq_time_utc": "2026-11-22T08:36:21.069992Z",
+  "bounds_wgs84": [
+    19.7822,
+    43.4943,
+    30.0265,
+    48.4016
+  ],
+  "lst_min_c": -4.5,
+  "lst_max_c": 13.0,
+  "valid_cells": 118303,
+  "cloud_masked_cells": 61218,
+  "image_url": "/api/internal/backdrop/s3.png?snapshot=recent",
+  "provenance": "OBSERVED",
+  "disclaimer": "1 km native Sentinel-3 SLSTR land surface temperature for national macro heatwave triage only — NOT measured rail steel temperature. Zoom into deep corridors (M300, M800, M500) for 100 m native Landsat 9 + UIC 60 railtemp screening."
+}
