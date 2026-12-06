@@ -10,6 +10,7 @@ import {
   fetchGroundMotion,
   fetchHeatmap,
   fetchLiveConditions,
+  fetchLiveRailStress,
   fetchNationalNetwork,
   fetchRailSegments,
   fetchScoreboard,
@@ -46,12 +47,15 @@ import {
   CORRIDOR_OPEN_MIN_ZOOM,
   DEFAULT_CORRIDOR,
   UNION_VIEW,
+  archiveObservations,
+  archiveScenes,
   corridorFocus,
   corridorScenes,
   defaultView,
   isCorridorId,
   isValidView,
   mapIndex,
+  recentScenes,
   summarizeView,
   unionLabel,
   viewIndex,
@@ -66,6 +70,19 @@ import {
   type NationalFeature,
 } from "./lib/national";
 import { DEFAULT_SHOW_BASEMAP, type LiveLoad } from "./lib/live";
+import {
+  DEFAULT_RAIL_MAP_MODE,
+  LIVE_RAIL_LEGEND,
+  LIVE_RAIL_LEGEND_TITLE,
+  LIVE_RAIL_NOTE,
+  RAIL_TODAY_OFFLINE_HINT,
+  liveRailAvailable,
+  liveRailIndex,
+  liveRailPill,
+  summarizeLiveRail,
+  type LiveRailLoad,
+  type RailMapMode,
+} from "./lib/liveRail";
 import { T_NEUTRAL_DEFAULT_C } from "./lib/physics";
 import { buildRows, computeLocalKpis } from "./lib/scoreboard";
 import { anchorRange, anchorSegments, formatUtc } from "./lib/schedule";
@@ -135,6 +152,7 @@ export function App() {
   const [network, setNetwork] = useState<LiveOnly<GeoJSON.FeatureCollection>>({ state: "loading" });
   const [sharpening, setSharpening] = useState<SharpeningLoad>({ state: "loading" });
   const [liveConditions, setLiveConditions] = useState<LiveLoad>({ state: "loading" });
+  const [liveRail, setLiveRail] = useState<LiveRailLoad>({ state: "loading" });
   const [risk, setRisk] = useState<
     | { state: "idle" | "loading" }
     | { state: "ok"; map: Map<string, LayerSignal[]>; origin: DataOrigin; dataSource: HazardDataSource; reason?: string }
@@ -155,6 +173,8 @@ export function App() {
   const [showBackdrop, setShowBackdrop] = useState(DEFAULT_SHOW_BACKDROP);
   const [selectedMacroId, setSelectedMacroId] = useState<string | null>(null);
   const [mode, setMode] = useState<ScaleMode>(deepLinked ? "MICRO" : "MACRO");
+  /** D-67: what colours the 100 m corridor segments — archived satellite LST or today's modeled rail. */
+  const [railMode, setRailMode] = useState<RailMapMode>(DEFAULT_RAIL_MAP_MODE);
   const [role, setRoleState] = useState<StaffRole>(getRole());
   const [story, setStory] = useState<StoryId | null>(() =>
     params.get("view") === "scoreboard" ? SCOREBOARD_STORY : deepLinked ? null : 1,
@@ -194,6 +214,9 @@ export function App() {
     fetchLiveConditions(s)
       .then((r) => !s.aborted && setLiveConditions(r))
       .catch(() => undefined);
+    fetchLiveRailStress(s)
+      .then((r) => !s.aborted && setLiveRail(r))
+      .catch(() => undefined);
     return () => ctl.abort();
   }, []);
 
@@ -202,6 +225,9 @@ export function App() {
     fetchLiveConditions()
       .then(setLiveConditions)
       .catch(() => setLiveConditions({ state: "offline", reason: "network unreachable" }));
+    fetchLiveRailStress()
+      .then(setLiveRail)
+      .catch(() => setLiveRail({ state: "offline", reason: "network unreachable" }));
   }, []);
 
   useEffect(() => {
@@ -240,7 +266,11 @@ export function App() {
   const segments = useMemo(() => allSegments.filter((s) => s.corridor_id === ANALYSIS_CORRIDOR), [allSegments]);
   const observations = ok(heatLoad)?.data ?? [];
   const analysisIds = useMemo(() => new Set(segments.map((s) => s.segment_id)), [segments]);
-  const analysisObs = useMemo(() => observations.filter((o) => analysisIds.has(o.segment_id)), [observations, analysisIds]);
+  // KPIs, hazards and the scoreboard stay on the frozen Summer 2024 archive (D-67: recent passes never move them).
+  const analysisObs = useMemo(
+    () => archiveObservations(observations).filter((o) => analysisIds.has(o.segment_id)),
+    [observations, analysisIds],
+  );
   const detail = ok(trainLoad)?.data ?? null;
   const schedule = detail?.schedule ?? null;
 
@@ -257,6 +287,14 @@ export function App() {
   const activeSegments = useMemo(() => allSegments.filter((s) => s.corridor_id === activeCorridorId), [allSegments, activeCorridorId]);
   const observationsRef = useRef(observations);
   observationsRef.current = observations;
+
+  // D-67 Today · Rail (MODELED). Live-only: when the model is offline the toggle is disabled and
+  // the map falls back to the archived satellite view.
+  const railAvailable = liveRailAvailable(liveRail);
+  const railIndex = useMemo(() => liveRailIndex(liveRail), [liveRail]);
+  useEffect(() => {
+    if (!railAvailable && railMode === "RAIL_TODAY") setRailMode("SATELLITE");
+  }, [railAvailable, railMode]);
 
   /** Switch the 100 m corridor; it opens on its own default view. */
   const activateCorridor = useCallback((c: CorridorId) => {
@@ -543,6 +581,8 @@ export function App() {
       setHazardFilter(null);
       // Stories 2-4 are M300 stories; the overview keeps whatever corridor is active.
       if (id !== 1 && activeCorridorId !== DEFAULT_CORRIDOR) activateCorridor(DEFAULT_CORRIDOR);
+      // Stories 2-4 tell the archived satellite heatwave: the map shows OBSERVED Landsat 9.
+      if (id !== 1) setRailMode("SATELLITE");
       const has = (segId: string) => segments.some((s) => s.segment_id === segId);
       if (id !== 1) setSelectedMacroId(null);
       if (id === 1) {
@@ -634,8 +674,15 @@ export function App() {
 
   const loading = segmentsLoad.state === "loading" || heatLoad.state === "loading";
   const macro = mode === "MACRO";
-  const pill = scalePill(mode, activeCorridorId);
-  const pillDate = macro
+  /** Today · Rail colours the 100 m view only; the Macro view is always the 1 km satellite layer. */
+  const railToday = railMode === "RAIL_TODAY" && railAvailable && !macro;
+  const pill = railToday ? liveRailPill(activeCorridorId) : { ...scalePill(mode, activeCorridorId), provenance: "OBSERVED" as const };
+  const archiveList = archiveScenes(scenes);
+  const recentList = recentScenes(scenes);
+  const sceneLabel = (s: (typeof scenes)[number]) => `${s.acq_time_utc.slice(0, 10)} · ${s.scene_id.slice(10, 16)} · ${s.valid}/${s.total} clear`;
+  const pillDate = railToday && liveRail.state === "ok"
+    ? `model run ${formatUtc(liveRail.data.fetched_at_utc)}`
+    : macro
     ? natMeta.s3_acq_time_utc
       ? formatUtc(natMeta.s3_acq_time_utc)
       : backdropMeta.state === "ok"
@@ -715,6 +762,14 @@ export function App() {
                 </b>
                 {liveConditions.state === "offline" && <small>{liveConditions.reason} · archive unaffected</small>}
               </div>
+              <div className="menu-row">
+                <span>Today · rail model</span>
+                <b className={railAvailable ? "t-live" : "t-off"}>
+                  {liveRail.state === "loading" ? "connecting…" : railAvailable ? "LIVE · MODELED" : "Offline"}
+                </b>
+                {liveRail.state === "offline" && <small>{liveRail.reason} · archive unaffected</small>}
+                {liveRail.state === "ok" && !railAvailable && <small>{liveRail.data.offline_note ?? "live model offline"} · archive unaffected</small>}
+              </div>
             </div>
           </details>
 
@@ -751,6 +806,7 @@ export function App() {
               ref={mapRef}
               segments={allSegments}
               sceneObs={sceneObs}
+              liveRail={railToday ? railIndex : null}
               stops={schedule?.stops ?? []}
               anchorSegmentIds={anchorIds}
               selectedSegmentId={selectedId}
@@ -777,11 +833,11 @@ export function App() {
 
           {/* Scale & provenance: what resolution and what kind of evidence you are looking at. */}
           {view === "map" && (
-            <div className={`scale-pill scale-${mode.toLowerCase()}`} role="status" aria-live="polite">
+            <div className={`scale-pill scale-${mode.toLowerCase()}${railToday ? " scale-modeled" : ""}`} role="status" aria-live="polite">
               <span className="sp-scale">{pill.scale}</span>
               <span className="sp-sensor">{pill.sensor}</span>
               <span className="sp-where">{pill.where}</span>
-              <Prov tag="OBSERVED" />
+              <Prov tag={pill.provenance} />
               {pillDate && <span className="sp-date num">{pillDate}</span>}
             </div>
           )}
@@ -836,43 +892,100 @@ export function App() {
                   </>
                 ) : (
                   <>
-                    <div className="seg" role="radiogroup" aria-label="Satellite pass">
-                      {(["DAY", "NIGHT"] as PassType[]).map((pt) => (
-                        <button
-                          key={pt}
-                          type="button"
-                          role="radio"
-                          aria-checked={passType === pt}
-                          className={passType === pt ? "on" : ""}
-                          onClick={() => setPassType(pt)}
-                        >
-                          {pt === "DAY" ? "Day" : "Night"}
-                        </button>
-                      ))}
+                    <div className="seg seg-mode" role="radiogroup" aria-label="What colours the corridor">
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={!railToday}
+                        className={!railToday ? "on" : ""}
+                        onClick={() => setRailMode("SATELLITE")}
+                        title="Archived Landsat 9 corridor surface temperature (OBSERVED)"
+                      >
+                        Satellite <span className="seg-prov prov-obs">OBSERVED</span>
+                      </button>
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={railToday}
+                        aria-disabled={!railAvailable}
+                        className={railToday ? "on" : ""}
+                        onClick={() => {
+                          if (!railAvailable) return;
+                          setRailMode("RAIL_TODAY");
+                          setStory(null);
+                        }}
+                        title={railAvailable ? "Today's modeled rail steel temperature from live weather (MODELED)" : RAIL_TODAY_OFFLINE_HINT}
+                      >
+                        Today · Rail <span className="seg-prov prov-mod">MODELED</span>
+                      </button>
                     </div>
-                    <select
-                      className="scene-select"
-                      value={sceneId ?? ""}
-                      onChange={(e) => {
-                        setSceneId(e.target.value || null);
-                        setStory(null);
-                      }}
-                      disabled={!scenes.length}
-                      aria-label={`Landsat 9 scene for ${activeCorridorId}`}
-                      title={sceneId === UNION_VIEW ? activeView.sceneIds.join("\n") : scene?.scene_id}
-                    >
-                      {!scenes.length && <option value="">No {passType.toLowerCase()} scenes</option>}
-                      {scenes.length > 1 && (
-                        <option value={UNION_VIEW}>
-                          {unionLabel(scenes, summarizeView(viewIndex(observations, activeCorridorId, UNION_VIEW)))}
-                        </option>
-                      )}
-                      {scenes.map((s) => (
-                        <option key={s.scene_id} value={s.scene_id}>
-                          {s.acq_time_utc.slice(0, 10)} · {s.scene_id.slice(10, 16)} · {s.valid}/{s.total} clear
-                        </option>
-                      ))}
-                    </select>
+                    {!railToday && (
+                      <>
+                        <div className="seg" role="radiogroup" aria-label="Satellite pass">
+                          {(["DAY", "NIGHT"] as PassType[]).map((pt) => (
+                            <button
+                              key={pt}
+                              type="button"
+                              role="radio"
+                              aria-checked={passType === pt}
+                              className={passType === pt ? "on" : ""}
+                              onClick={() => setPassType(pt)}
+                            >
+                              {pt === "DAY" ? "Day" : "Night"}
+                            </button>
+                          ))}
+                        </div>
+                        <select
+                          className="scene-select"
+                          value={sceneId ?? ""}
+                          onChange={(e) => {
+                            setSceneId(e.target.value || null);
+                            setStory(null);
+                          }}
+                          disabled={!scenes.length}
+                          aria-label={`Landsat 9 scene for ${activeCorridorId}`}
+                          title={sceneId === UNION_VIEW ? activeView.sceneIds.join("\n") : scene?.scene_id}
+                        >
+                          {!scenes.length && <option value="">No {passType.toLowerCase()} scenes</option>}
+                          {recentList.length ? (
+                            <>
+                              <optgroup label="Summer 2024 heatwave archive">
+                                {archiveList.length > 1 && (
+                                  <option value={UNION_VIEW}>
+                                    {unionLabel(scenes, summarizeView(viewIndex(observations, activeCorridorId, UNION_VIEW)))}
+                                  </option>
+                                )}
+                                {archiveList.map((s) => (
+                                  <option key={s.scene_id} value={s.scene_id}>
+                                    {sceneLabel(s)}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              <optgroup label="Recent · daily pull">
+                                {recentList.map((s) => (
+                                  <option key={s.scene_id} value={s.scene_id}>
+                                    {sceneLabel(s)}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            </>
+                          ) : (
+                            <>
+                              {archiveList.length > 1 && (
+                                <option value={UNION_VIEW}>
+                                  {unionLabel(scenes, summarizeView(viewIndex(observations, activeCorridorId, UNION_VIEW)))}
+                                </option>
+                              )}
+                              {scenes.map((s) => (
+                                <option key={s.scene_id} value={s.scene_id}>
+                                  {sceneLabel(s)}
+                                </option>
+                              ))}
+                            </>
+                          )}
+                        </select>
+                      </>
+                    )}
                     <span className="pill-sep" />
                     <button type="button" className="pill-btn" onClick={() => mapRef.current?.flyToSegments(anchorList, { maxZoom: 12.5 })}>
                       Brazi–Buftea
@@ -922,6 +1035,20 @@ export function App() {
                     shown or guessed. Hover any line for its reading; click it to inspect. Turn on the 1 km S3 satellite field
                     to see the raw raster underneath (cloud cells stay transparent). Zoom past 8.5 for 100 m Landsat 9.
                   </Info>
+                </div>
+              ) : railToday ? (
+                <div className="pill legend-pill" aria-label="Map legend">
+                  <span className="lg-title">
+                    {LIVE_RAIL_LEGEND_TITLE} <Prov tag="MODELED" />
+                  </span>
+                  {LIVE_RAIL_LEGEND.map((l) => (
+                    <span className="lg-item" key={l.key}>
+                      <span className="lg-swatch" style={{ background: l.background }} aria-hidden="true" />
+                      <span className="num">{l.label}</span>
+                    </span>
+                  ))}
+                  <span className="lg-item lg-opt">live Open-Meteo · never satellite LST</span>
+                  <Info label="About today's modeled rail map">{LIVE_RAIL_NOTE}</Info>
                 </div>
               ) : (
                 <div className="pill legend-pill" aria-label="Map legend">
@@ -1008,6 +1135,16 @@ export function App() {
                 onDeepInspect={deepInspect}
                 liveConditions={liveConditions}
                 onRefreshLive={refreshLive}
+                liveRail={
+                  railToday && selected
+                    ? { row: railIndex.get(selected.segment_id) ?? null, anchors: liveRail.state === "ok" ? liveRail.data.sampled_anchor_count : 0 }
+                    : null
+                }
+                liveRailSummary={
+                  railToday && liveRail.state === "ok"
+                    ? { s: summarizeLiveRail(railIndex, activeCorridorId), fetchedAt: liveRail.data.fetched_at_utc }
+                    : null
+                }
               />
             )}
             {tab === "simulate" && (

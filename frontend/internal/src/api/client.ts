@@ -13,6 +13,7 @@
  */
 import { FIXTURE_CORRIDORS, FIXTURE_HAZARDS, FIXTURE_SEGMENTS, FIXTURE_THERMAL, FIXTURE_TRAIN_DETAIL } from "../data/fixtures";
 import type { LiveLoad } from "../lib/live";
+import { rejectLiveRail, type LiveRailLoad } from "../lib/liveRail";
 import { rejectReason, type SharpeningLoad } from "../lib/sharpening";
 import { fromServerSignals, type LayerSignal, type ServerSignal } from "../lib/hazards";
 import { localDes, localWhatIf } from "../lib/simulators";
@@ -24,6 +25,7 @@ import type {
   InternalTrainDetail,
   JuryScoreboardResponse,
   LiveConditionsResponse,
+  LiveCorridorRailStressResponse,
   PassType,
   RailSegment,
   SegmentThermalObservation,
@@ -35,6 +37,8 @@ import type {
 
 const API_BASE = (import.meta.env.VITE_INTERNAL_API_BASE ?? "").replace(/\/$/, "");
 const TIMEOUT_MS = 4000;
+/** Live weather-driven routes wait for the server's own 4 s upstream deadline plus margin. */
+export const LIVE_TIMEOUT_MS = 6000;
 
 // --- staff role / bearer token ------------------------------------------------------
 
@@ -190,10 +194,18 @@ export function fetchRailSegments(signal?: AbortSignal, corridorId: CorridorQuer
   );
 }
 
-/** One pass type per request — DAY and NIGHT are never mixed (Guardrail 1). */
+/**
+ * One pass type per request — DAY and NIGHT are never mixed (Guardrail 1).
+ * D-67: `include_recent=true` appends the daily-pulled recent Landsat 9 passes next to the frozen
+ * Summer 2024 archive (an older internal_api ignores the flag and returns the archive only).
+ */
+export const HEATMAP_INCLUDE_RECENT = true;
+export const heatmapPath = (passType: PassType, corridorId: CorridorQuery = "ALL") =>
+  `/api/internal/heatmap?pass_type=${passType}&corridor_id=${encodeURIComponent(corridorId)}&include_recent=${HEATMAP_INCLUDE_RECENT}`;
+
 export function fetchHeatmap(passType: PassType, signal?: AbortSignal, corridorId: CorridorQuery = "ALL") {
   return withFallback<SegmentThermalObservation[]>(
-    () => request(`/api/internal/heatmap?pass_type=${passType}&corridor_id=${encodeURIComponent(corridorId)}`, {}, signal),
+    () => request(heatmapPath(passType, corridorId), {}, signal),
     () => FIXTURE_THERMAL.filter((o) => o.pass_type === passType),
     signal,
   );
@@ -260,12 +272,34 @@ export async function fetchLiveConditions(signal?: AbortSignal): Promise<LiveLoa
       "/api/internal/live-conditions",
       {},
       signal,
-      6000,
+      LIVE_TIMEOUT_MS,
     );
     return { state: "ok", data: body };
   } catch (err) {
     if (signal?.aborted) throw err;
     return { state: "offline", reason: describe(err) };
+  }
+}
+
+/**
+ * D-67 hourly MODELED UIC 60 rail temperature & stress for every 100 m segment, from live
+ * Open-Meteo weather. Live-only (6 s): offline, a missing route (404) or a payload that is not
+ * MODELED all resolve to `offline`. A fixture is never substituted for today's weather.
+ */
+export async function fetchLiveRailStress(signal?: AbortSignal, corridorId: CorridorQuery = "ALL"): Promise<LiveRailLoad> {
+  try {
+    const { body } = await requestWithHeaders<unknown>(
+      `/api/internal/live-rail-stress?corridor_id=${encodeURIComponent(corridorId)}`,
+      {},
+      signal,
+      LIVE_TIMEOUT_MS,
+    );
+    const bad = rejectLiveRail(body);
+    if (bad) return { state: "offline", reason: `rejected: ${bad}` };
+    return { state: "ok", data: body as LiveCorridorRailStressResponse };
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return { state: "offline", reason: err instanceof NotFoundError ? "live rail model route not on internal_api yet" : describe(err) };
   }
 }
 

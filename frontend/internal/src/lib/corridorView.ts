@@ -6,6 +6,9 @@
  *   scenes: each segment keeps the single observation (with its own scene ID and date) that
  *   has the most clear sky. Nothing is averaged, nothing is filled: a segment that is < 50 %
  *   clear in every scene stays GRAY with no value. DAY and NIGHT are never mixed.
+ * - D-67: daily-pulled RECENT passes (`include_recent=true`) are listed as their own scenes only.
+ *   They never enter a union, never become a default view and never feed the archive KPIs, so a
+ *   December pass is never mixed with the Summer 2024 heatwave archive.
  */
 import type { BoundsWgs84, RailSegment, SegmentThermalObservation } from "../types/contracts";
 import { summarizeScenes, thermalStatus, type SceneSummary } from "./thermal";
@@ -20,6 +23,14 @@ export const CORRIDOR_OPEN_MIN_ZOOM = 9;
 
 export const isCorridorId = (v: string | null | undefined): v is CorridorId =>
   !!v && (CORRIDOR_IDS as readonly string[]).includes(v);
+
+/** The frozen heatwave archive is Summer 2024; any pass acquired from here on is a recent daily pull. */
+export const RECENT_FROM_UTC = "2025-01-01T00:00:00Z";
+export const isRecentAcq = (acqTimeUtc: string) => new Date(acqTimeUtc).getTime() >= Date.parse(RECENT_FROM_UTC);
+export const isRecentObs = (o: { acq_time_utc: string }) => isRecentAcq(o.acq_time_utc);
+export const archiveObservations = (observations: SegmentThermalObservation[]) => observations.filter((o) => !isRecentObs(o));
+export const archiveScenes = (scenes: SceneSummary[]) => scenes.filter((s) => !isRecentObs(s));
+export const recentScenes = (scenes: SceneSummary[]) => scenes.filter(isRecentObs);
 
 const corridorOfSegment = (segmentId: string) => segmentId.replace(/_SEG_.*$/, "");
 
@@ -45,11 +56,12 @@ const better = (a: SegmentThermalObservation, b: SegmentThermalObservation) => {
 };
 
 /**
- * Per-segment union of one corridor's scenes of ONE pass type. Returns, for each segment,
- * one real observation, unchanged. Throws if asked to mix DAY and NIGHT.
+ * Per-segment union of one corridor's ARCHIVE scenes of ONE pass type. Returns, for each segment,
+ * one real observation, unchanged. Recent passes are left out (another season). Throws if asked
+ * to mix DAY and NIGHT.
  */
 export function unionIndex(observations: SegmentThermalObservation[], corridorId: string): Map<string, SegmentThermalObservation> {
-  const rows = corridorObservations(observations, corridorId);
+  const rows = archiveObservations(corridorObservations(observations, corridorId));
   const passes = new Set(rows.map((o) => o.pass_type));
   if (passes.size > 1) throw new Error(`Refusing to mix ${[...passes].join(" and ")} passes in one view`);
   const out = new Map<string, SegmentThermalObservation>();
@@ -81,18 +93,21 @@ export function viewIndex(
 }
 
 /**
- * Default view: M300 opens on its single clear scene (the stories depend on it); a corridor
- * split across several Landsat tiles opens on its union so the whole line is readable.
+ * Default view, always from the Summer 2024 archive when it has scenes: M300 opens on its clear
+ * scene (the stories depend on it); a corridor split across several Landsat tiles opens on its
+ * union so the whole line is readable. A recent pass is only the default when nothing else exists.
  */
 export function defaultView(corridorId: string, scenes: SceneSummary[]): string | null {
   if (!scenes.length) return null;
-  if (corridorId !== DEFAULT_CORRIDOR && scenes.length > 1) return UNION_VIEW;
-  return scenes.reduce((best, s) => (s.valid / Math.max(1, s.total) > best.valid / Math.max(1, best.total) ? s : best)).scene_id;
+  const archive = archiveScenes(scenes);
+  if (corridorId !== DEFAULT_CORRIDOR && archive.length > 1) return UNION_VIEW;
+  const pool = archive.length ? archive : scenes;
+  return pool.reduce((best, s) => (s.valid / Math.max(1, s.total) > best.valid / Math.max(1, best.total) ? s : best)).scene_id;
 }
 
-/** A view is valid for a corridor if it is one of its scenes, or the union of >1 scenes. */
+/** A view is valid for a corridor if it is one of its scenes, or the union of >1 archive scenes. */
 export const isValidView = (view: string | null, scenes: SceneSummary[]) =>
-  view !== null && (view === UNION_VIEW ? scenes.length > 1 : scenes.some((s) => s.scene_id === view));
+  view !== null && (view === UNION_VIEW ? archiveScenes(scenes).length > 1 : scenes.some((s) => s.scene_id === view));
 
 export interface ViewSummary {
   valid: number;
@@ -116,7 +131,7 @@ export function summarizeView(index: Map<string, SegmentThermalObservation>): Vi
 
 /** Selector label for the union option, e.g. "2024-08-19 same-pass mosaic · 198/200 clear". */
 export function unionLabel(scenes: SceneSummary[], v: ViewSummary): string {
-  const dates = [...new Set(scenes.map((s) => s.acq_time_utc.slice(0, 10)))].sort();
+  const dates = [...new Set(archiveScenes(scenes).map((s) => s.acq_time_utc.slice(0, 10)))].sort();
   const what = dates.length === 1 ? `${dates[0]} same-pass mosaic` : `Clearest per segment · ${dates.join(" + ")}`;
   return `${what} · ${v.valid}/${v.total} clear`;
 }

@@ -32,6 +32,7 @@ import {
 } from "../lib/thermal";
 import type {
   CorridorCatalogEntry,
+  LiveRailStressSegment,
   RailSegment,
   Sentinel3BackdropMeta,
   SegmentThermalObservation,
@@ -44,6 +45,8 @@ import type { ViewSummary } from "../lib/corridorView";
 import type { NationalNetworkMeta, NationalRailProps } from "../lib/national";
 import { IconArrowRight, IconClose } from "./icons";
 import { LiveConditionsCard } from "./LiveConditionsCard";
+import { LiveRailCard, LiveRailSummaryLine } from "./LiveRailCard";
+import type { LiveRailSummary } from "../lib/liveRail";
 import { NationalTrackCard, RailHeatTriage } from "./NationalTrack";
 import { Callout, Info, Kv, Prov, Skeleton, Stat, fmt, signed } from "./ui";
 import type { LiveLoad } from "../lib/live";
@@ -86,6 +89,10 @@ interface InspectTabProps {
   /** D-61: live right now Open-Meteo weather + UIC 60 rail stress + EMSC earthquakes. */
   liveConditions: LiveLoad;
   onRefreshLive: () => void;
+  /** D-67 Today · Rail mode is colouring the map: the selected segment's MODELED row (null = none). */
+  liveRail: { row: LiveRailStressSegment | null; anchors: number } | null;
+  /** D-67 corridor roll-up of today's modeled rail, while Today · Rail is on. */
+  liveRailSummary: { s: LiveRailSummary; fetchedAt: string } | null;
 }
 
 /** Primary anchor corridor (IRN 473 timetable + Brazi–Buftea sub-pixel proof). */
@@ -128,6 +135,15 @@ export function InspectTab(p: InspectTabProps) {
           <IconClose />
         </button>
       </header>
+
+      {p.liveRail && (
+        <>
+          <LiveRailCard row={p.liveRail.row} anchors={p.liveRail.anchors} />
+          <h3 className="evidence-k">
+            Archived satellite · Landsat 9 <Prov tag="OBSERVED" />
+          </h3>
+        </>
+      )}
 
       {!obs ? (
         <Callout tone="gray">No Landsat 9 observation for this segment in the selected scene.</Callout>
@@ -648,6 +664,8 @@ function NationalOverview(p: InspectTabProps) {
         <Prov tag="OBSERVED" />
       </header>
 
+      <LiveConditionsCard load={p.liveConditions} onRefresh={p.onRefreshLive} />
+
       <div className="lead-pair">
         <div>
           <span className="big num">{p.networkKm ? `≈ ${Math.round(p.networkKm).toLocaleString("en-US")}` : "—"}</span>
@@ -682,8 +700,6 @@ function NationalOverview(p: InspectTabProps) {
       </p>
 
       <RailHeatTriage rows={p.hotspots} median={n.national_rail_median_lst_c} onPick={p.onPickNational} />
-
-      <LiveConditionsCard load={p.liveConditions} onRefresh={p.onRefreshLive} />
 
       <section className="section" aria-label="Deep corridors">
         <header className="section-head">
@@ -760,6 +776,8 @@ function CorridorOverview(p: InspectTabProps) {
         </div>
         <Prov tag="OBSERVED" />
       </header>
+      {p.liveRailSummary && <LiveRailSummaryLine s={p.liveRailSummary.s} fetchedAt={p.liveRailSummary.fetchedAt} />}
+      <LiveConditionsCard load={p.liveConditions} corridorFilter={id} onRefresh={p.onRefreshLive} />
       <div className="lead-pair">
         <div>
           <span className="big num">
@@ -812,7 +830,6 @@ function CorridorOverview(p: InspectTabProps) {
           <Kv rows={v.sceneIds.map((sid) => [sid.slice(10, 25), <code className="wrap">{sid}</code>])} />
         </details>
       )}
-      <LiveConditionsCard load={p.liveConditions} corridorFilter={id} onRefresh={p.onRefreshLive} />
       <NextSteps onRunStory={p.onRunStory} />
     </div>
   );
