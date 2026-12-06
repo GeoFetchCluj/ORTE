@@ -1,6 +1,6 @@
 # DESIGN.md — ORTE Rail Ops Console (`frontend/internal/`)
 
-This file is derived from the shipped code (`src/styles.css` and the components) as of 2026-12-05 (D-55, D-57 national rail). The product context lives in `PRODUCT.md`.
+This file is derived from the shipped code (`src/styles.css` and the components) as of 2026-12-06 (D-55, D-57 national rail, D-69 Today · Rail). The product context lives in `PRODUCT.md`.
 
 ## Mode and posture
 
@@ -63,6 +63,14 @@ This file is derived from the shipped code (`src/styles.css` and the components)
 - The 1 km raster is opt-in at 0.6 opacity under the rails.
 - Past zoom 8.5 the rails recede to about 0.2 opacity under the 100 m segments.
 
+**Today · Rail (D-67/D-69, MODELED).** This colours the 100 m segments by modeled rail steel °C, never LST.
+
+- Below 15 °C (winter tensile): `#1D4ED8` → `#0284C7`.
+- 15–32 °C (near neutral): flat teal `#0F766E`.
+- 32–40 °C: teal → amber.
+- 40 °C to ≥ 50 °C (summer compressive): `#D97706` → `#DC2626`.
+- The legend gives each regime in words, never colour alone.
+
 **Two-series charts.** The two trains in the DES diagram are `#1d4ed8` and `#be185d`. Train identity is also carried by direct labels at the line ends.
 
 ## Type
@@ -91,7 +99,7 @@ This file is derived from the shipped code (`src/styles.css` and the components)
 
 **Reading and status.**
 
-- **Scale pill.** `Macro · Sentinel-3 1 km native · All Romania · OBSERVED` below zoom 8.5, and `Micro · Landsat 9 100 m native (30 m grid) · <corridor> · OBSERVED` above it, with the scene time in UTC.
+- **Scale pill.** `Macro · Sentinel-3 1 km native · All Romania · OBSERVED` below zoom 8.5, and `Micro · Landsat 9 100 m native (30 m grid) · <corridor> · OBSERVED` above it, with the scene time in UTC. In Today · Rail it reads `Micro · Live Weather → UIC 60 Rail Model · <corridor> · MODELED`, with an amber-brown scale chip and the model run time.
 - **Lead.** The big reading, provenance badge and D-48 confidence pill, followed by a one-sentence takeaway in plain language. Caveats go in an `Info` popover (`?`), not in the body text.
 - **Confidence pill.** Four-bar meter plus tier (HIGH / MEDIUM / LOW / GRAY) and the % clear sky. The basis text is the exact P3 `THERMAL_CONFIDENCE_BASIS`.
 
@@ -117,6 +125,9 @@ This file is derived from the shipped code (`src/styles.css` and the components)
 
 **Navigation and controls.**
 
+- **Corridor map mode** (Micro controls pill). A segmented `Satellite OBSERVED | Today · Rail MODELED` control, with the provenance spelled out in 10.5 px caps. When the live model is offline, Today · Rail is `aria-disabled` with the title "Offline — archive active". In Today · Rail the pass and scene pickers are hidden, because they apply only to the satellite view.
+- **Today · rail steel card.** A MODELED card at the top of a segment's Inspect view. It shows the big °C, the server's regime chip with MPa, the shade and neutral line, and a 4-cell input grid (air, wind, sun, rain). An "Archived satellite · Landsat 9 · OBSERVED" label then introduces the unchanged LST reading below it.
+- **Live right now.** Pinned directly under the hero in both overviews.
 - **Story preset.** A pill with a round `kbd` number; the active story is ink-filled.
 - **National Macro Track card.** "Near <hub>" title; the 1 km reading with OBSERVED and a CLEAR/GRAY % chip; the delta vs the national rail median; the Guardrail 1 note as a gray callout; one full-width action (primary "Inspect at 100 m" on M300, otherwise secondary "Jump to Deep Corridor"); a 2×2 context grid.
 - **Heat triage rows.** Rank, colour swatch, hub and ID, then °C with the median delta, right-aligned.

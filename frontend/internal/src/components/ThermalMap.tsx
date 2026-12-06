@@ -6,6 +6,7 @@ import { authorizeMapRequest } from "../api/client";
 
 const ROMANIA_BORDER = JSON.parse(romaniaBorderRaw) as GeoJSON.FeatureCollection;
 import { calloutSpot } from "../lib/corridorView";
+import { liveRailColor, liveRailTooltipHtml } from "../lib/liveRail";
 import {
   MACRO_ZOOM_MAX,
   ROMANIA_BOUNDS,
@@ -40,6 +41,7 @@ import {
 import type {
   BoundsWgs84,
   CorridorCatalogEntry,
+  LiveRailStressSegment,
   RailSegment,
   SegmentThermalObservation,
   TrainScheduleStop,
@@ -64,6 +66,11 @@ export interface BackdropLayer {
 interface ThermalMapProps {
   segments: RailSegment[];
   sceneObs: Map<string, SegmentThermalObservation>;
+  /**
+   * D-67 Today · Rail mode: when set, segments are coloured by today's MODELED UIC 60 steel rail
+   * temperature instead of the archived Landsat 9 LST. Null = Satellite (OBSERVED) mode.
+   */
+  liveRail: Map<string, LiveRailStressSegment> | null;
   stops: TrainScheduleStop[];
   anchorSegmentIds: Set<string>;
   selectedSegmentId: string | null;
@@ -173,6 +180,7 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
   {
     segments,
     sceneObs,
+    liveRail,
     stops,
     anchorSegmentIds,
     selectedSegmentId,
@@ -200,6 +208,7 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
   const tipsRef = useRef(new Map<string, string>());
+  const tipRef = useRef<maplibregl.Popup | null>(null);
   const onSelectRef = useRef(onSelectSegment);
   onSelectRef.current = onSelectSegment;
   const onScaleRef = useRef(onScaleMode);
@@ -256,19 +265,21 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
       type: "FeatureCollection",
       features: segments.map((s) => {
         const o = sceneObs.get(s.segment_id);
+        const r = liveRail?.get(s.segment_id);
         return {
           type: "Feature",
           properties: {
             segment_id: s.segment_id,
-            status: thermalStatus(o),
-            color: segmentColor(o),
+            // Today · Rail: a weather model is cloud-proof (no GRAY); a segment without a modeled row is "no value".
+            status: liveRail ? (r ? "VALID" : "NO_OBSERVATION") : thermalStatus(o),
+            color: liveRail ? (r ? liveRailColor(r.t_rail_est_sun_c) : NO_OBSERVATION_COLOR) : segmentColor(o),
             anchor: anchorSegmentIds.has(s.segment_id),
           },
           geometry: { type: "LineString", coordinates: segmentCoords(s) },
         };
       }),
     }),
-    [segments, sceneObs, anchorSegmentIds],
+    [segments, sceneObs, liveRail, anchorSegmentIds],
   );
 
   const stationFeatures = useMemo(() => {
@@ -496,6 +507,7 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
       className: "map-tip",
       maxWidth: "280px",
     });
+    tipRef.current = tip;
     const hitLayers = ["seg-valid", "seg-insufficient", "seg-no-obs"];
     const nationalLayers = ["national-rail", "national-insufficient"];
     const box = (p: maplibregl.Point, r = 7): [maplibregl.PointLike, maplibregl.PointLike] => [
@@ -565,6 +577,10 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
 
     const tips = new Map<string, string>();
     for (const s of segments) {
+      if (liveRail) {
+        tips.set(s.segment_id, liveRailTooltipHtml(s, liveRail.get(s.segment_id)));
+        continue;
+      }
       const o = sceneObs.get(s.segment_id);
       const status = thermalStatus(o);
       const lst = displayLst(o);
@@ -580,11 +596,18 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
             : `<div class="tip-gray">No observation in this scene</div>`;
       tips.set(
         s.segment_id,
-        `<div class="tip-head"><b class="num">${esc(s.segment_id)}</b><span>${esc(s.from_station)} → ${esc(s.to_station)}</span></div>${body}`,
+        `<div class="tip-head"><b class="num">${esc(s.segment_id)}</b><span>${esc(s.from_station)} → ${esc(s.to_station)}</span></div>${body}` +
+          `<div class="tip-foot">OBSERVED · Landsat 9 · 100 m native</div>`,
       );
     }
     tipsRef.current = tips;
-  }, [ready, segmentsGeoJson, stationFeatures, segments, sceneObs]);
+  }, [ready, segmentsGeoJson, stationFeatures, segments, sceneObs, liveRail]);
+
+  // A hover tooltip from the other evidence kind must never linger after a mode switch.
+  const railOn = liveRail !== null;
+  useEffect(() => {
+    tipRef.current?.remove();
+  }, [railOn]);
 
   // --- station labels -----------------------------------------------------------------------
   useEffect(() => {
