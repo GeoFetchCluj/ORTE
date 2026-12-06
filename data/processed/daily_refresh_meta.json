@@ -1,0 +1,205 @@
+{
+  "schema_version": "1.0.0",
+  "pipeline": "pipeline.daily_refresh",
+  "decisions": [
+    "D-67",
+    "D-68"
+  ],
+  "refreshed_at_utc": "2026-12-06T15:18:50.334505Z",
+  "lookback_days_s3": 14,
+  "lookback_days_l9": 120,
+  "frozen_archive_untouched": true,
+  "aim_space_used": false,
+  "sentinel3_recent": {
+    "scene_id": "S3B_SL_2_LST_20261122T083451_20261122T083751_0179_127_121_2160",
+    "sensor": "SENTINEL3_SLSTR",
+    "native_resolution_m": 1000,
+    "pass_type": "DAY",
+    "acq_time_utc": "2026-11-22T08:36:21.069992Z",
+    "stac_cloud_cover_pct": 38.77,
+    "bounds_wgs84": [
+      19.7822,
+      43.4943,
+      30.0265,
+      48.4016
+    ],
+    "lst_min_c": -4.5,
+    "lst_max_c": 13.0,
+    "romania_valid_cells": 118303,
+    "romania_cloud_masked_cells": 61218,
+    "romania_clear_sky_pct": 65.9,
+    "rail_segments_total": 3318,
+    "rail_segments_valid": 2384,
+    "rail_segments_gray": 934,
+    "national_rail_median_lst_c": 8.43,
+    "rail_lst_min_c": -4.73,
+    "rail_lst_max_c": 14.31,
+    "candidates_evaluated": [
+      {
+        "scene_id": "S3A_SL_2_LST_20261201T083952_20261201T084252_0180_147_007_2160",
+        "acq_time_utc": "2026-12-01T08:41:21.504980Z",
+        "stac_cloud_cover_pct": 37.95,
+        "bbox_overlap_frac": 1.0,
+        "romania_valid_cells": 57801,
+        "romania_cloud_masked_cells": 113416,
+        "romania_clear_sky_pct": 33.76
+      },
+      {
+        "scene_id": "S3B_SL_2_LST_20261203T084950_20261203T085250_0179_127_278_2160",
+        "acq_time_utc": "2026-12-03T08:51:20.397133Z",
+        "stac_cloud_cover_pct": 38.62,
+        "bbox_overlap_frac": 1.0,
+        "romania_valid_cells": 88688,
+        "romania_cloud_masked_cells": 98877,
+        "romania_clear_sky_pct": 47.28
+      },
+      {
+        "scene_id": "S3B_SL_2_LST_20261122T083451_20261122T083751_0179_127_121_2160",
+        "acq_time_utc": "2026-11-22T08:36:21.069992Z",
+        "stac_cloud_cover_pct": 38.77,
+        "bbox_overlap_frac": 1.0,
+        "romania_valid_cells": 118303,
+        "romania_cloud_masked_cells": 61218,
+        "romania_clear_sky_pct": 65.9
+      },
+      {
+        "scene_id": "S3A_SL_2_LST_20261202T081340_20261202T081640_0179_147_021_2160",
+        "acq_time_utc": "2026-12-02T08:15:10.423419Z",
+        "stac_cloud_cover_pct": 33.84,
+        "bbox_overlap_frac": 0.8525,
+        "romania_valid_cells": 49456,
+        "romania_cloud_masked_cells": 36212,
+        "romania_clear_sky_pct": 57.73
+      }
+    ],
+    "artifacts": [
+      "data/processed/s3_romania_recent.png",
+      "data/processed/s3_romania_recent_meta.json",
+      "data/processed/romania_rail_network_recent.geojson"
+    ],
+    "source": "Copernicus Sentinel-3 SLSTR Level-2 LST via zero-auth Microsoft Planetary Computer STAC (sentinel-3-slstr-lst-l2-netcdf) + OSM Romania Rail (ODbL-1.0)",
+    "license": "Copernicus Sentinel Data (Free & Open) / ODbL-1.0",
+    "provenance": "OBSERVED"
+  },
+  "landsat9_recent": {
+    "sensor": "LANDSAT9_TIRS2",
+    "native_resolution_m": 100,
+    "delivered_grid_m": 30,
+    "pass_type": "DAY",
+    "total_rows": 1178,
+    "valid_rows": 574,
+    "gray_rows": 604,
+    "corridors": {
+      "M300": [
+        {
+          "scene_id": "LC09_L2SP_183029_20261003_02_T1",
+          "wrs_path": "183",
+          "wrs_row": "029",
+          "acq_time_utc": "2026-10-03T09:03:15.023836Z",
+          "stac_cloud_cover_pct": 0.05,
+          "native_resolution_m": 100,
+          "pass_type": "DAY",
+          "segments_total": 166,
+          "segments_valid": 136,
+          "segments_gray": 30,
+          "lst_median_c": 25.83,
+          "lst_min_c": 14.76,
+          "lst_max_c": 35.07,
+          "meteo_source": "ERA5-Land / Open-Meteo Archive (CC BY 4.0)"
+        },
+        {
+          "scene_id": "LC09_L2SP_182029_20261113_02_T1",
+          "wrs_path": "182",
+          "wrs_row": "029",
+          "acq_time_utc": "2026-11-13T08:57:06.543829Z",
+          "stac_cloud_cover_pct": 9.49,
+          "native_resolution_m": 100,
+          "pass_type": "DAY",
+          "segments_total": 166,
+          "segments_valid": 29,
+          "segments_gray": 137,
+          "lst_median_c": 18.94,
+          "lst_min_c": 17.4,
+          "lst_max_c": 19.61,
+          "meteo_source": "ERA5-Land / Open-Meteo Archive (CC BY 4.0)"
+        }
+      ],
+      "M800": [
+        {
+          "scene_id": "LC09_L2SP_182029_20261113_02_T1",
+          "wrs_path": "182",
+          "wrs_row": "029",
+          "acq_time_utc": "2026-11-13T08:57:06.543829Z",
+          "stac_cloud_cover_pct": 9.49,
+          "native_resolution_m": 100,
+          "pass_type": "DAY",
+          "segments_total": 223,
+          "segments_valid": 153,
+          "segments_gray": 70,
+          "lst_median_c": 21.85,
+          "lst_min_c": 18.27,
+          "lst_max_c": 24.1,
+          "meteo_source": "ERA5-Land / Open-Meteo Archive (CC BY 4.0)"
+        },
+        {
+          "scene_id": "LC09_L2SP_181029_20261122_02_T1",
+          "wrs_path": "181",
+          "wrs_row": "029",
+          "acq_time_utc": "2026-11-22T08:50:53.805928Z",
+          "stac_cloud_cover_pct": 28.54,
+          "native_resolution_m": 100,
+          "pass_type": "DAY",
+          "segments_total": 223,
+          "segments_valid": 63,
+          "segments_gray": 160,
+          "lst_median_c": 12.39,
+          "lst_min_c": 10.19,
+          "lst_max_c": 13.05,
+          "meteo_source": "ERA5-Land / Open-Meteo Archive (CC BY 4.0)"
+        }
+      ],
+      "M500": [
+        {
+          "scene_id": "LC09_L2SP_182029_20261113_02_T1",
+          "wrs_path": "182",
+          "wrs_row": "029",
+          "acq_time_utc": "2026-11-13T08:57:06.543829Z",
+          "stac_cloud_cover_pct": 9.49,
+          "native_resolution_m": 100,
+          "pass_type": "DAY",
+          "segments_total": 200,
+          "segments_valid": 136,
+          "segments_gray": 64,
+          "lst_median_c": 19.48,
+          "lst_min_c": 17.4,
+          "lst_max_c": 21.34,
+          "meteo_source": "ERA5-Land / Open-Meteo Archive (CC BY 4.0)"
+        },
+        {
+          "scene_id": "LC09_L2SP_182028_20261113_02_T1",
+          "wrs_path": "182",
+          "wrs_row": "028",
+          "acq_time_utc": "2026-11-13T08:56:42.657048Z",
+          "stac_cloud_cover_pct": 29.04,
+          "native_resolution_m": 100,
+          "pass_type": "DAY",
+          "segments_total": 200,
+          "segments_valid": 57,
+          "segments_gray": 143,
+          "lst_median_c": 20.05,
+          "lst_min_c": 18.5,
+          "lst_max_c": 21.66,
+          "meteo_source": "ERA5-Land / Open-Meteo Archive (CC BY 4.0)"
+        }
+      ]
+    },
+    "artifacts": [
+      "data/processed/thermal_obs_recent.parquet",
+      "data/processed/daily_refresh_meta.json"
+    ],
+    "source": "USGS Landsat 9 Collection 2 Level-2 (L2SP) via zero-auth Microsoft Planetary Computer STAC (landsat-c2-l2) + Open-Meteo hourly weather (CC BY 4.0) + Piloto et al. UIC 60 railtemp",
+    "license": "USGS Public Domain + CC BY 4.0 (Open-Meteo)",
+    "provenance_obs": "OBSERVED",
+    "provenance_model": "MODELED"
+  }
+}
