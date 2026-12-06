@@ -10,6 +10,10 @@ Station Owner: P3 (P3_Radu)
   `s3_romania_backdrop.parquet`, then the frozen fixture.
 - `GET /api/internal/backdrop/s3.png` and `GET /api/internal/national-network` stream
   P2's pre-rendered artifacts and answer 503 until those files exist.
+- D-68 `?snapshot=archive|recent` on all three: `archive` (default) is the frozen 9 Jul 2024
+  heatwave path above, unchanged; `recent` serves only P2's daily-refresh files
+  (`s3_romania_recent*`, `romania_rail_network_recent.geojson`) and answers 503 PENDING when
+  one is missing, never substituting the archive (DECISIONS.md D-72).
 """
 
 from __future__ import annotations
@@ -38,11 +42,17 @@ S3_BACKDROP_META = PROCESSED_DIR / "s3_romania_backdrop_meta.json"
 S3_BACKDROP_PNG = PROCESSED_DIR / "s3_romania_backdrop.png"
 S3_BACKDROP_FIXTURE = FIXTURES_DIR / "backdrop_s3_demo.json"
 NATIONAL_NETWORK_GEOJSON = PROCESSED_DIR / "romania_rail_network.geojson"
+S3_RECENT_META = PROCESSED_DIR / "s3_romania_recent_meta.json"
+S3_RECENT_PNG = PROCESSED_DIR / "s3_romania_recent.png"
+NATIONAL_NETWORK_RECENT_GEOJSON = PROCESSED_DIR / "romania_rail_network_recent.geojson"
 S3_CELL_HALF_M = 500  # 1 km native cells, stored by EPSG:3844 centre
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 BOUNDS_DECIMALS = 4
 
-BackdropSource = Literal["P2_RENDER_META", "COMPUTED_FROM_PARQUET", "DEMO_FIXTURE"]
+BackdropSource = Literal[
+    "P2_RENDER_META", "COMPUTED_FROM_PARQUET", "DEMO_FIXTURE", "P2_DAILY_REFRESH_META"
+]
+Snapshot = Literal["archive", "recent"]
 
 
 class ArtifactPendingError(LookupError):
@@ -182,13 +192,36 @@ def load_backdrop_meta() -> tuple[Sentinel3BackdropMeta, BackdropSource]:
     return meta, "DEMO_FIXTURE"
 
 
-def backdrop_png_path() -> Path:
-    if not S3_BACKDROP_PNG.exists():
-        raise ArtifactPendingError("s3_romania_backdrop.png not yet delivered by P2 (D-46)")
-    with S3_BACKDROP_PNG.open("rb") as handle:
+@lru_cache(maxsize=4)
+def _recent_meta(path: Path, mtime_ns: int, size: int) -> Sentinel3BackdropMeta:
+    """Validate the daily-refresh meta once per file version (D-68)."""
+    meta = Sentinel3BackdropMeta.model_validate_json(path.read_text("utf-8"))
+    archive, _ = load_backdrop_meta()
+    if meta.scene_id == archive.scene_id:
+        raise ValueError("recent snapshot carries the archive scene; refusing to relabel it")
+    return meta
+
+
+def load_snapshot_meta(snapshot: Snapshot = "archive") -> tuple[Sentinel3BackdropMeta, str]:
+    """`archive` = unchanged D-46/D-47 behaviour; `recent` = P2's daily file or 503."""
+    if snapshot == "archive":
+        return load_backdrop_meta()
+    if not S3_RECENT_META.exists():
+        raise ArtifactPendingError(
+            "s3_romania_recent_meta.json not yet delivered by the daily refresh (D-68)"
+        )
+    stat = S3_RECENT_META.stat()
+    return _recent_meta(S3_RECENT_META, stat.st_mtime_ns, stat.st_size), "P2_DAILY_REFRESH_META"
+
+
+def backdrop_png_path(snapshot: Snapshot = "archive") -> Path:
+    path = S3_BACKDROP_PNG if snapshot == "archive" else S3_RECENT_PNG
+    if not path.exists():
+        raise ArtifactPendingError(f"{path.name} not yet delivered by P2 (D-46/D-68)")
+    with path.open("rb") as handle:
         if handle.read(len(PNG_SIGNATURE)) != PNG_SIGNATURE:
-            raise ValueError("s3_romania_backdrop.png is not a PNG file")
-    return S3_BACKDROP_PNG
+            raise ValueError(f"{path.name} is not a PNG file")
+    return path
 
 
 @lru_cache(maxsize=4)
@@ -203,10 +236,9 @@ def _validated_geojson(path: Path, mtime_ns: int, size: int) -> int:
     return len(features)
 
 
-def national_network_path() -> tuple[Path, int]:
-    if not NATIONAL_NETWORK_GEOJSON.exists():
-        raise ArtifactPendingError("romania_rail_network.geojson not yet delivered by P2 (D-46)")
-    stat = NATIONAL_NETWORK_GEOJSON.stat()
-    return NATIONAL_NETWORK_GEOJSON, _validated_geojson(
-        NATIONAL_NETWORK_GEOJSON, stat.st_mtime_ns, stat.st_size
-    )
+def national_network_path(snapshot: Snapshot = "archive") -> tuple[Path, int]:
+    path = NATIONAL_NETWORK_GEOJSON if snapshot == "archive" else NATIONAL_NETWORK_RECENT_GEOJSON
+    if not path.exists():
+        raise ArtifactPendingError(f"{path.name} not yet delivered by P2 (D-46/D-68)")
+    stat = path.stat()
+    return path, _validated_geojson(path, stat.st_mtime_ns, stat.st_size)

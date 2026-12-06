@@ -59,6 +59,7 @@ SEGMENTS_PARQUET = corridor_artifact("segments", "M300")
 SEGMENTS_FIXTURE = FIXTURES_DIR / "segments_demo.json"
 THERMAL_PARQUET = corridor_artifact("thermal_obs", "M300")
 THERMAL_FIXTURE = FIXTURES_DIR / "thermal_obs_demo.json"
+THERMAL_RECENT_PARQUET = PROCESSED_DIR / "thermal_obs_recent.parquet"  # D-67 daily refresh
 SCHEDULE_PARQUET = PROCESSED_DIR / "irn473_schedule.parquet"
 ANCHOR_TRAINS_PARQUET = PROCESSED_DIR / "anchor_trains_schedule.parquet"
 SCHEDULE_FIXTURE = FIXTURES_DIR / "irn473_schedule_demo.json"
@@ -184,17 +185,72 @@ def load_thermal_observations() -> tuple[SegmentThermalObservation, ...]:
     )
 
 
+@lru_cache(maxsize=2)
+def _recent_thermal(mtime_ns: int, size: int) -> tuple[SegmentThermalObservation, ...]:
+    """Daily-refresh Landsat 9 rows (D-67), validated once per file version.
+
+    Each row is re-validated against the frozen contract (GRAY < 50 %, 100 m native);
+    rows that fail, or that name a segment unknown to its corridor, are skipped and
+    logged, never patched.
+    """
+    known = {(s.corridor_id, s.segment_id) for s in load_rail_segments()}
+    rows: list[SegmentThermalObservation] = []
+    rejected = 0
+    for record in _parquet_records(THERMAL_RECENT_PARQUET, SegmentThermalObservation.model_fields):
+        try:
+            obs = SegmentThermalObservation.model_validate(record)
+        except ValidationError:
+            rejected += 1
+            continue
+        if (obs.corridor_id, obs.segment_id) not in known:
+            rejected += 1
+            continue
+        rows.append(obs)
+    if rejected:
+        logger.warning("skipped %d thermal_obs_recent rows (contract / unknown segment)", rejected)
+    return tuple(rows)
+
+
+def load_recent_thermal_observations() -> tuple[SegmentThermalObservation, ...]:
+    """Recent rows, or none when the daily refresh has not delivered its Parquet."""
+    if not THERMAL_RECENT_PARQUET.exists():
+        return ()
+    stat = THERMAL_RECENT_PARQUET.stat()
+    return _recent_thermal(stat.st_mtime_ns, stat.st_size)
+
+
 def list_thermal_observations(
     *,
     pass_type: Literal["DAY", "NIGHT"],
     scene_id: str | None = None,
     corridor_id: str = "ALL",
+    include_recent: bool = False,
 ) -> list[SegmentThermalObservation]:
     """Filter to ONE pass type (DAY and NIGHT are never mixed), one corridor or ALL,
-    optionally one scene. Scenes stay separate rows (per-scene IDs and UTC timestamps)."""
+    optionally one scene. Scenes stay separate rows (per-scene IDs and UTC timestamps).
+
+    `include_recent` appends the D-67 daily-refresh rows, deduped by
+    `(segment_id, scene_id)` with the frozen archive row winning; default off, so the
+    archive, Jury Scoreboard and risk signals are unchanged.
+    """
+    observations = load_thermal_observations()
+    if include_recent:
+        seen = {(o.segment_id, o.scene_id) for o in observations}
+        extra = []
+        for obs in load_recent_thermal_observations():
+            if (obs.segment_id, obs.scene_id) not in seen:
+                seen.add((obs.segment_id, obs.scene_id))
+                extra.append(obs)
+        order = {c: i for i, c in enumerate(CORRIDOR_IDS)}
+        observations = tuple(
+            sorted(
+                (*observations, *extra),
+                key=lambda o: (o.acq_time_utc, order.get(o.corridor_id, 99), o.geom_dist_start_m),
+            )
+        )
     return [
         obs
-        for obs in load_thermal_observations()
+        for obs in observations
         if obs.pass_type == pass_type
         and corridor_matches(corridor_id, obs.corridor_id)
         and (scene_id is None or obs.scene_id == scene_id)

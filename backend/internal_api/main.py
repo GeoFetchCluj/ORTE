@@ -28,6 +28,9 @@ Implemented:
 - `GET /api/internal/live-conditions` (viewer+): live Open-Meteo weather + MODELED UIC 60
   rail stress + EMSC earthquakes, 300 s cache, OFFLINE (never 5xx) without network
   (`live_conditions.py`, D-61 / D-64).
+- D-67/D-68 (D-72): `?snapshot=archive|recent` on the national backdrop/network routes,
+  `?include_recent=true` on `/heatmap`, and `GET /api/internal/live-rail-stress`
+  (hourly MODELED UIC 60 stress for all corridor segments, `live_rail_stress.py`).
 - `GET /api/internal/thermal-sharpening` (viewer+): MODELED S3 1 km -> 100 m ML benchmark
   (`thermal_sharpening.py`, D-52); 503 until P2's artifacts exist and pass validation.
 """
@@ -50,11 +53,13 @@ from backend.internal_api.auth import (
     require_role,
 )
 from backend.internal_api.live_conditions import live_conditions_service
+from backend.internal_api.live_rail_stress import live_rail_stress_service
 from backend.internal_api.multiscale import (
     ArtifactPendingError,
+    Snapshot,
     backdrop_png_path,
     list_corridors,
-    load_backdrop_meta,
+    load_snapshot_meta,
     national_network_path,
 )
 from backend.internal_api.risk import SegmentRiskDetail, build_segment_risk
@@ -95,6 +100,7 @@ from contracts.schemas import (
     HazardObservation,
     InternalTrainDetail,
     LiveConditionsResponse,
+    LiveCorridorRailStressResponse,
     RailSegment,
     SegmentThermalObservation,
     Sentinel3BackdropMeta,
@@ -158,6 +164,11 @@ def get_heatmap(
     corridor_id: CorridorFilter = Query(
         default="M300", description="Corridor filter (M300, M800, M500, or ALL)"
     ),
+    include_recent: bool = Query(
+        default=False,
+        description="Append the daily-pulled recent Landsat 9 scenes (D-67) to the frozen "
+        "July 2024 archive, deduped by (segment_id, scene_id).",
+    ),
     _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
 ) -> list[SegmentThermalObservation]:
     """Return per-segment observations ordered by scene acquisition time, then chainage.
@@ -167,7 +178,10 @@ def get_heatmap(
     `shared_pixel_group` flags neighbours sharing one native pixel.
     """
     return list_thermal_observations(
-        pass_type=pass_type, scene_id=scene_id, corridor_id=corridor_id
+        pass_type=pass_type,
+        scene_id=scene_id,
+        corridor_id=corridor_id,
+        include_recent=include_recent,
     )
 
 
@@ -426,10 +440,32 @@ def get_scoreboard(
 # ------------------------------------------------------------------------------
 
 _ARTIFACT_CACHE = "private, max-age=3600"
+_RECENT_CACHE = "private, max-age=300"  # daily-refresh files change every day (D-68)
+_SNAPSHOT_QUERY = Query(
+    default="archive",
+    description="National Sentinel-3 snapshot: `archive` (frozen 9 Jul 2024 heatwave, default) "
+    "or `recent` (daily-pulled latest pass, D-68). `recent` never falls back to the archive.",
+)
 
 
 def _pending(exc: ArtifactPendingError) -> HTTPException:
-    return HTTPException(503, detail=str(exc), headers={"Retry-After": "3600"})
+    return HTTPException(
+        503,
+        detail=str(exc),
+        headers={"Retry-After": "3600", "X-ORTE-Artifact-Status": "PENDING"},
+    )
+
+
+def _invalid(exc: ValueError) -> HTTPException:
+    return HTTPException(
+        503,
+        detail=f"artifact failed validation: {type(exc).__name__}",
+        headers={"Retry-After": "3600", "X-ORTE-Artifact-Status": "INVALID"},
+    )
+
+
+def _artifact_cache(snapshot: Snapshot) -> str:
+    return _ARTIFACT_CACHE if snapshot == "archive" else _RECENT_CACHE
 
 
 @app.get(
@@ -453,16 +489,24 @@ def get_corridors(
 )
 def get_backdrop_meta(
     response: Response,
+    snapshot: Snapshot = _SNAPSHOT_QUERY,
     _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
 ) -> Sentinel3BackdropMeta:
-    """`X-ORTE-Data-Source`: `P2_RENDER_META` | `COMPUTED_FROM_PARQUET` | `DEMO_FIXTURE`.
+    """`X-ORTE-Data-Source`: `P2_RENDER_META` | `COMPUTED_FROM_PARQUET` | `DEMO_FIXTURE`
+    (archive) or `P2_DAILY_REFRESH_META` (recent).
 
     `X-ORTE-Backdrop-PNG` says whether `image_url` is servable yet (`AVAILABLE` / `PENDING`).
     """
-    meta, source = load_backdrop_meta()
-    response.headers["X-ORTE-Data-Source"] = source
     try:
-        backdrop_png_path()
+        meta, source = load_snapshot_meta(snapshot)
+    except ArtifactPendingError as exc:
+        raise _pending(exc) from exc
+    except ValueError as exc:
+        raise _invalid(exc) from exc
+    response.headers["X-ORTE-Data-Source"] = source
+    response.headers["X-ORTE-Snapshot"] = snapshot
+    try:
+        backdrop_png_path(snapshot)
         response.headers["X-ORTE-Backdrop-PNG"] = "AVAILABLE"
     except (ArtifactPendingError, ValueError):
         response.headers["X-ORTE-Backdrop-PNG"] = "PENDING"
@@ -477,13 +521,20 @@ def get_backdrop_meta(
     responses={503: {"description": "PNG not yet delivered by P2"}},
 )
 def get_backdrop_png(
+    snapshot: Snapshot = _SNAPSHOT_QUERY,
     _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
 ) -> FileResponse:
     try:
-        path = backdrop_png_path()
+        path = backdrop_png_path(snapshot)
     except ArtifactPendingError as exc:
         raise _pending(exc) from exc
-    return FileResponse(path, media_type="image/png", headers={"Cache-Control": _ARTIFACT_CACHE})
+    except ValueError as exc:
+        raise _invalid(exc) from exc
+    return FileResponse(
+        path,
+        media_type="image/png",
+        headers={"Cache-Control": _artifact_cache(snapshot), "X-ORTE-Snapshot": snapshot},
+    )
 
 
 @app.get(
@@ -494,16 +545,23 @@ def get_backdrop_png(
     responses={503: {"description": "GeoJSON not yet delivered by P2"}},
 )
 def get_national_network(
+    snapshot: Snapshot = _SNAPSHOT_QUERY,
     _principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
 ) -> FileResponse:
     try:
-        path, feature_count = national_network_path()
+        path, feature_count = national_network_path(snapshot)
     except ArtifactPendingError as exc:
         raise _pending(exc) from exc
+    except ValueError as exc:
+        raise _invalid(exc) from exc
     return FileResponse(
         path,
         media_type="application/geo+json",
-        headers={"Cache-Control": _ARTIFACT_CACHE, "X-ORTE-Feature-Count": str(feature_count)},
+        headers={
+            "Cache-Control": _artifact_cache(snapshot),
+            "X-ORTE-Feature-Count": str(feature_count),
+            "X-ORTE-Snapshot": snapshot,
+        },
     )
 
 
@@ -562,5 +620,39 @@ async def get_live_conditions(
         seismic_status=result.seismic_status,
         weather_stations=len(result.weather_stations),
         seismic_events=len(result.seismic_events),
+    )
+    return result
+
+
+@app.get(
+    "/api/internal/live-rail-stress",
+    response_model=LiveCorridorRailStressResponse,
+    tags=["live"],
+    summary="Hourly live MODELED UIC 60 rail temperature & axial stress for corridor segments",
+)
+async def get_live_rail_stress(
+    request: Request,
+    corridor_id: CorridorFilter = Query(
+        default="ALL", description="Corridor filter (M300, M800, M500, or ALL)"
+    ),
+    principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
+    settings: InternalApiSettings = Depends(get_settings),
+) -> LiveCorridorRailStressResponse:
+    """Always 200: LIVE (interpolated from 12 batched anchors) or OFFLINE, never 5xx."""
+    result = await live_rail_stress_service.build_rail_stress(
+        corridor_id, network_disabled=settings.live_conditions_disable_network
+    )
+    audit_event(
+        "live_rail_stress.read",
+        outcome="ALLOW",
+        request=request,
+        status_code=200,
+        subject=principal.subject,
+        role=principal.role,
+        auth_method=principal.auth_method,
+        corridor_id=corridor_id,
+        live_status=result.live_status,
+        sampled_anchor_count=result.sampled_anchor_count,
+        segments=len(result.segments),
     )
     return result
