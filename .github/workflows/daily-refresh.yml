@@ -1,9 +1,9 @@
-name: Daily EO Refresh — Latest Landsat 9 Corridor Scenes (D-67)
+name: Daily EO Refresh — Sentinel-3 Romania + Landsat 9 Corridors (D-67/D-68)
 
 on:
   schedule:
-    # Run daily at 06:00 UTC (08:00 EET / 09:00 EEST) to pick up newly published Landsat 9 L2SP scenes.
-    - cron: "0 6 * * *"
+    # Run daily at 06:17 UTC (off crowded :00 slot) to pick up newly published S3 & L9 scenes.
+    - cron: "17 6 * * *"
   workflow_dispatch:
 
 permissions:

@@ -95,6 +95,7 @@ from pipeline.s3_backdrop import (
     S3_NATIVE_RESOLUTION_M,
     _read_nc_var,
     fetch_s3_slstr_scene,
+    request_with_retry,
     scale_s3_slstr_lst_to_celsius,
 )
 
@@ -235,8 +236,9 @@ def search_recent_s3_candidates(
         "limit": 100,
     }
     with httpx.Client(timeout=timeout_sec) as client:
-        resp = client.post(f"{PLANETARY_COMPUTER_STAC_URL}/search", json=payload)
-        resp.raise_for_status()
+        resp = request_with_retry(
+            client, "POST", f"{PLANETARY_COMPUTER_STAC_URL}/search", json=payload
+        )
         features = resp.json().get("features", [])
 
     candidates: list[S3Candidate] = []
@@ -870,8 +872,9 @@ def search_recent_l9_tile(
         "limit": 50,
     }
     with httpx.Client(timeout=timeout_sec) as client:
-        resp = client.post(f"{PLANETARY_COMPUTER_STAC_URL}/search", json=payload)
-        resp.raise_for_status()
+        resp = request_with_retry(
+            client, "POST", f"{PLANETARY_COMPUTER_STAC_URL}/search", json=payload
+        )
         features = resp.json().get("features", [])
 
     candidates: list[L9Candidate] = []
@@ -987,8 +990,8 @@ def fetch_open_meteo_hourly_resilient(
         "wind_speed_unit": "ms",
         "timezone": "UTC",
     }
-    resp = httpx.get(OPEN_METEO_FORECAST_URL, params=params, timeout=timeout_sec)
-    resp.raise_for_status()
+    with httpx.Client(timeout=timeout_sec) as client:
+        resp = request_with_retry(client, "GET", OPEN_METEO_FORECAST_URL, params=params)
     hourly = resp.json()["hourly"]
     hour_iso = target_hour.strftime("%Y-%m-%dT%H:00")
     idx = hourly["time"].index(hour_iso)

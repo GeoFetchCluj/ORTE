@@ -23,6 +23,7 @@ Scientific Guardrails (AGENTS.md):
 from __future__ import annotations
 
 import json
+import time
 import warnings
 from datetime import UTC, datetime
 from pathlib import Path
@@ -123,6 +124,41 @@ def scale_s3_slstr_lst_to_celsius(
     return celsius, (is_land & is_cloud)
 
 
+RETRYABLE_HTTP_STATUS: frozenset[int] = frozenset({429, 500, 502, 503, 504})
+
+
+def request_with_retry(
+    client: httpx.Client,
+    method: str,
+    url: str,
+    *,
+    max_attempts: int = 5,
+    base_delay_sec: float = 1.0,
+    **kwargs: object,
+) -> httpx.Response:
+    """Execute an HTTP request with exponential backoff on transient 429/5xx/network errors."""
+    last_exc: Exception | None = None
+    for attempt in range(max_attempts):
+        try:
+            resp = client.request(method, url, **kwargs)
+            if resp.status_code in RETRYABLE_HTTP_STATUS and attempt + 1 < max_attempts:
+                time.sleep(base_delay_sec * (2**attempt))
+                continue
+            resp.raise_for_status()
+            return resp
+        except (httpx.RequestError, httpx.HTTPStatusError) as exc:
+            last_exc = exc
+            is_retryable = isinstance(exc, httpx.RequestError) or (
+                isinstance(exc, httpx.HTTPStatusError)
+                and exc.response.status_code in RETRYABLE_HTTP_STATUS
+            )
+            if not is_retryable or attempt + 1 >= max_attempts:
+                raise
+            time.sleep(base_delay_sec * (2**attempt))
+    assert last_exc is not None
+    raise last_exc
+
+
 def fetch_s3_slstr_scene(
     scene_id: str,
     output_root_dir: Path,
@@ -146,15 +182,15 @@ def fetch_s3_slstr_scene(
 
     scene_dir.mkdir(parents=True, exist_ok=True)
     with httpx.Client(timeout=timeout_sec) as client:
-        item_resp = client.get(
+        item_resp = request_with_retry(
+            client,
+            "GET",
             f"{PLANETARY_COMPUTER_STAC_URL}/collections/"
-            f"{PLANETARY_COMPUTER_S3_COLLECTION}/items/{scene_id}"
+            f"{PLANETARY_COMPUTER_S3_COLLECTION}/items/{scene_id}",
         )
-        item_resp.raise_for_status()
         item = item_resp.json()
 
-        tok_resp = client.get(PLANETARY_COMPUTER_S3_SAS_URL)
-        tok_resp.raise_for_status()
+        tok_resp = request_with_retry(client, "GET", PLANETARY_COMPUTER_S3_SAS_URL)
         sas_token = str(tok_resp.json()["token"])
 
         asset_map = (
@@ -165,8 +201,7 @@ def fetch_s3_slstr_scene(
         for asset_key, dest_path in asset_map:
             if not dest_path.exists():
                 href = f"{item['assets'][asset_key]['href']}?{sas_token}"
-                resp = client.get(href)
-                resp.raise_for_status()
+                resp = request_with_retry(client, "GET", href)
                 dest_path.write_bytes(resp.content)
 
     props = item["properties"]
