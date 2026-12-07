@@ -49,15 +49,19 @@ import {
   UNION_VIEW,
   archiveObservations,
   archiveScenes,
+  belongsToOtherEpoch,
   corridorFocus,
   corridorScenes,
-  defaultView,
+  defaultViewForEpoch,
+  epochForScenePick,
   isCorridorId,
   isValidView,
+  isValidViewForEpoch,
   mapIndex,
   recentScenes,
   summarizeView,
   unionLabel,
+  viewEpoch,
   viewIndex,
   type CorridorId,
 } from "./lib/corridorView";
@@ -159,6 +163,8 @@ export function App() {
   const [recentBackdropMeta, setRecentBackdropMeta] = useState<LiveOnly<Sentinel3BackdropMeta>>({ state: "loading" });
   const [recentNetwork, setRecentNetwork] = useState<LiveOnly<GeoJSON.FeatureCollection>>({ state: "loading" });
   const [nationalSnapshot, setNationalSnapshot] = useState<NationalSnapshot>(DEFAULT_NATIONAL_SNAPSHOT);
+  /** D-74: the active national snapshot is also the epoch of the 100 m corridor view. */
+  const epochRef = useRef<NationalSnapshot>(DEFAULT_NATIONAL_SNAPSHOT);
   const [sharpening, setSharpening] = useState<SharpeningLoad>({ state: "loading" });
   const [liveConditions, setLiveConditions] = useState<LiveLoad>({ state: "loading" });
   const [liveRail, setLiveRail] = useState<LiveRailLoad>({ state: "loading" });
@@ -264,7 +270,7 @@ export function App() {
         // Default view per corridor is chosen by the reconcile effect below.
         const wanted = params.get("scene");
         const m300 = corridorScenes(r.data, DEFAULT_CORRIDOR);
-        setSceneId(wanted && isValidView(wanted, m300) ? wanted : defaultView(DEFAULT_CORRIDOR, m300));
+        setSceneId(wanted && isValidView(wanted, m300) ? wanted : defaultViewForEpoch(DEFAULT_CORRIDOR, m300, epochRef.current));
       })
       .catch((e) => !ctl.signal.aborted && setHeatLoad({ state: "error", message: String(e) }));
     return () => ctl.abort();
@@ -299,19 +305,36 @@ export function App() {
   const detail = ok(trainLoad)?.data ?? null;
   const schedule = detail?.schedule ?? null;
 
+  const recentNationalAvailable = recentNetwork.state === "ok";
+  useEffect(() => {
+    if (!recentNationalAvailable && nationalSnapshot === "recent") setNationalSnapshot("archive");
+  }, [recentNationalAvailable, nationalSnapshot]);
+  const activeSnapshot: NationalSnapshot = nationalSnapshot === "recent" && recentNationalAvailable ? "recent" : "archive";
+  epochRef.current = activeSnapshot;
+
   // D-58: every corridor has its own scenes; the selector only lists the active corridor's.
   const scenes = useMemo(() => corridorScenes(observations, activeCorridorId), [observations, activeCorridorId]);
   const m300Scenes = useMemo(() => corridorScenes(observations, DEFAULT_CORRIDOR), [observations]);
   const scene = scenes.find((s) => s.scene_id === sceneId) ?? null;
-  /** Map + inspector observations: active corridor's view, other corridors on their default. */
-  const sceneObs = useMemo(() => mapIndex(observations, activeCorridorId, sceneId), [observations, activeCorridorId, sceneId]);
+  /**
+   * D-74: the epoch of the 100 m map follows the selected view (a recent pass picked while the recent
+   * national snapshot is unavailable still paints the other corridors with recent passes), else the
+   * national snapshot. A recent map never carries a July 2024 corridor.
+   */
+  const mapEpoch: NationalSnapshot = viewEpoch(sceneId, scenes) ?? activeSnapshot;
+  /** Map + inspector observations: active corridor's view, other corridors on their epoch default. */
+  const sceneObs = useMemo(
+    () => mapIndex(observations, activeCorridorId, sceneId, mapEpoch),
+    [observations, activeCorridorId, sceneId, mapEpoch],
+  );
   const activeView = useMemo(
     () => summarizeView(viewIndex(observations, activeCorridorId, sceneId)),
     [observations, activeCorridorId, sceneId],
   );
+  // Archive: unchanged (active corridor's view). Recent: one cool D-73 ramp over all three corridors.
   const corridorRamp = useMemo(
-    () => corridorLstRamp(viewIndex(observations, activeCorridorId, sceneId).values()),
-    [observations, activeCorridorId, sceneId],
+    () => corridorLstRamp((mapEpoch === "recent" ? sceneObs : viewIndex(observations, activeCorridorId, sceneId)).values()),
+    [mapEpoch, sceneObs, observations, activeCorridorId, sceneId],
   );
   const activeSegments = useMemo(() => allSegments.filter((s) => s.corridor_id === activeCorridorId), [allSegments, activeCorridorId]);
   const observationsRef = useRef(observations);
@@ -325,16 +348,17 @@ export function App() {
     if (!railAvailable && railMode === "RAIL_TODAY") setRailMode("SATELLITE");
   }, [railAvailable, railMode]);
 
-  /** Switch the 100 m corridor; it opens on its own default view. */
+  /** Switch the 100 m corridor; it opens on its own default view for the active epoch. */
   const activateCorridor = useCallback((c: CorridorId) => {
     setActiveCorridorId(c);
-    setSceneId(defaultView(c, corridorScenes(observationsRef.current, c)));
+    setSceneId(defaultViewForEpoch(c, corridorScenes(observationsRef.current, c), epochRef.current));
   }, []);
 
-  // A view that does not belong to the active corridor (pass switch, corridor switch) resets.
+  // A view that does not belong to the active corridor or epoch (pass, corridor or snapshot switch) resets.
   useEffect(() => {
-    if (scenes.length && !isValidView(sceneId, scenes)) setSceneId(defaultView(activeCorridorId, scenes));
-  }, [scenes, sceneId, activeCorridorId]);
+    if (scenes.length && !isValidViewForEpoch(sceneId, scenes, activeSnapshot))
+      setSceneId(defaultViewForEpoch(activeCorridorId, scenes, activeSnapshot));
+  }, [scenes, sceneId, activeCorridorId, activeSnapshot]);
 
   // Clicking a 100 m segment of another corridor makes that corridor active.
   useEffect(() => {
@@ -357,11 +381,6 @@ export function App() {
     () => corridorStatus(ok(corridorsLoad)?.data ?? [], allSegments),
     [corridorsLoad, allSegments],
   );
-  const recentNationalAvailable = recentNetwork.state === "ok";
-  useEffect(() => {
-    if (!recentNationalAvailable && nationalSnapshot === "recent") setNationalSnapshot("archive");
-  }, [recentNationalAvailable, nationalSnapshot]);
-  const activeSnapshot: NationalSnapshot = nationalSnapshot === "recent" && recentNationalAvailable ? "recent" : "archive";
   const activeBackdropLoad = activeSnapshot === "recent" ? recentBackdropMeta : backdropMeta;
   const activeNetworkLoad = activeSnapshot === "recent" ? recentNetwork : network;
   const backdrop = useMemo(
@@ -550,6 +569,37 @@ export function App() {
     setDrawerOpen(true);
   }, []);
 
+  /**
+   * D-74: `9 Jul 2024 ↔ Latest S3` switches the epoch of BOTH views: the active corridor moves to
+   * its default view for that epoch, and a card selected in the other epoch closes, so a 44.7 °C
+   * July 2024 card never sits next to a November map.
+   */
+  const switchEpoch = useCallback(
+    (next: NationalSnapshot) => {
+      if (next === "recent" && !recentNationalAvailable) return;
+      setNationalSnapshot(next);
+      if (next === "recent") setStory(null);
+      if (next === activeSnapshot) return;
+      setSceneId(defaultViewForEpoch(activeCorridorId, scenes, next));
+      if (belongsToOtherEpoch(selectedId ? sceneObs.get(selectedId) : null, next)) setSelectedId(null);
+      if (belongsToOtherEpoch(selectedMacro, next)) setSelectedMacroId(null);
+    },
+    [recentNationalAvailable, activeSnapshot, activeCorridorId, scenes, selectedId, sceneObs, selectedMacro],
+  );
+
+  /** Micro scene pick: a recent pass moves the national map to Latest S3, an archive scene back. */
+  const selectScene = useCallback(
+    (v: string | null) => {
+      setSceneId(v);
+      setStory(null);
+      const next = epochForScenePick(v, scenes, activeSnapshot, recentNationalAvailable);
+      if (next === activeSnapshot) return;
+      setNationalSnapshot(next);
+      if (belongsToOtherEpoch(selectedMacro, next)) setSelectedMacroId(null);
+    },
+    [scenes, activeSnapshot, recentNationalAvailable, selectedMacro],
+  );
+
   /** Triage row: fly to the stretch (staying in the 1 km view) and open its card. */
   const flyToNational = useCallback(
     (macroId: string) => {
@@ -634,6 +684,8 @@ export function App() {
       if (id !== 1 && activeCorridorId !== DEFAULT_CORRIDOR) activateCorridor(DEFAULT_CORRIDOR);
       // Stories 2-4 tell the archived satellite heatwave: the map shows OBSERVED Landsat 9.
       if (id !== 1) setRailMode("SATELLITE");
+      // D-74: stories 2–4 are the Summer 2024 heatwave, cloud and landslide demos: archive epoch.
+      if (id !== 1) setNationalSnapshot("archive");
       const has = (segId: string) => segments.some((s) => s.segment_id === segId);
       if (id !== 1) setSelectedMacroId(null);
       if (id === 1) {
@@ -928,7 +980,7 @@ export function App() {
                         role="radio"
                         aria-checked={activeSnapshot === "archive"}
                         className={activeSnapshot === "archive" ? "on" : ""}
-                        onClick={() => setNationalSnapshot("archive")}
+                        onClick={() => switchEpoch("archive")}
                         title="Frozen 9 July 2024 summer heatwave Sentinel-3 1 km pass (OBSERVED)"
                       >
                         9 Jul 2024
@@ -939,11 +991,7 @@ export function App() {
                         aria-checked={activeSnapshot === "recent"}
                         aria-disabled={!recentNationalAvailable}
                         className={activeSnapshot === "recent" ? "on" : ""}
-                        onClick={() => {
-                          if (!recentNationalAvailable) return;
-                          setNationalSnapshot("recent");
-                          setStory(null);
-                        }}
+                        onClick={() => switchEpoch("recent")}
                         title={
                           recentNationalAvailable
                             ? `Daily-pulled latest Sentinel-3 1 km pass${recentShortDate ? ` (${recentShortDate})` : ""} (OBSERVED)`
@@ -1023,10 +1071,7 @@ export function App() {
                         <select
                           className="scene-select"
                           value={sceneId ?? ""}
-                          onChange={(e) => {
-                            setSceneId(e.target.value || null);
-                            setStory(null);
-                          }}
+                          onChange={(e) => selectScene(e.target.value || null)}
                           disabled={!scenes.length}
                           aria-label={`Landsat 9 scene for ${activeCorridorId}`}
                           title={sceneId === UNION_VIEW ? activeView.sceneIds.join("\n") : scene?.scene_id}

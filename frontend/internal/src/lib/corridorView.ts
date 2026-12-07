@@ -9,6 +9,9 @@
  * - D-67: daily-pulled RECENT passes (`include_recent=true`) are listed as their own scenes only.
  *   They never enter a union, never become a default view and never feed the archive KPIs, so a
  *   December pass is never mixed with the Summer 2024 heatwave archive.
+ * - D-74: the national snapshot (`9 Jul 2024 | Latest S3`) sets the EPOCH of the Micro view too.
+ *   In the "archive" epoch nothing changes. In the "recent" epoch every corridor is coloured with
+ *   its own recent pass only, so a July 2024 orange corridor never crosses a winter national map.
  */
 import type { BoundsWgs84, RailSegment, SegmentThermalObservation } from "../types/contracts";
 import { summarizeScenes, thermalStatus, type SceneSummary } from "./thermal";
@@ -109,6 +112,62 @@ export function defaultView(corridorId: string, scenes: SceneSummary[]): string 
 export const isValidView = (view: string | null, scenes: SceneSummary[]) =>
   view !== null && (view === UNION_VIEW ? archiveScenes(scenes).length > 1 : scenes.some((s) => s.scene_id === view));
 
+// --- D-74 epochs ---------------------------------------------------------------------------------
+
+/** Which season the map shows: the frozen Summer 2024 archive or the daily-pulled recent passes. */
+export type ViewEpoch = "archive" | "recent";
+export const epochOfAcq = (acqTimeUtc: string): ViewEpoch => (isRecentAcq(acqTimeUtc) ? "recent" : "archive");
+
+const clearShare = (s: SceneSummary) => s.valid / Math.max(1, s.total);
+const newer = (a: SceneSummary, b: SceneSummary) => Date.parse(a.acq_time_utc) > Date.parse(b.acq_time_utc);
+
+/**
+ * Default view of a corridor in an epoch. "archive" is exactly `defaultView`. "recent" opens on the
+ * newest recent pass that is at least half clear, else the clearest recent pass (newest on a tie),
+ * and is `null` when the corridor has no recent pass: no value is honest, July 2024 is not.
+ */
+export function defaultViewForEpoch(corridorId: string, scenes: SceneSummary[], epoch: ViewEpoch = "archive"): string | null {
+  if (epoch === "archive") return defaultView(corridorId, scenes);
+  const recent = recentScenes(scenes);
+  if (!recent.length) return null;
+  const halfClear = recent.filter((s) => clearShare(s) >= 0.5);
+  if (halfClear.length) return halfClear.reduce((best, s) => (newer(s, best) ? s : best)).scene_id;
+  return recent.reduce((best, s) =>
+    clearShare(s) > clearShare(best) || (clearShare(s) === clearShare(best) && newer(s, best)) ? s : best,
+  ).scene_id;
+}
+
+/** In the recent epoch only a recent pass is a valid view; the archive epoch keeps `isValidView`. */
+export const isValidViewForEpoch = (view: string | null, scenes: SceneSummary[], epoch: ViewEpoch) =>
+  epoch === "archive" ? isValidView(view, scenes) : view !== null && recentScenes(scenes).some((s) => s.scene_id === view);
+
+/** Epoch of a selector value: the union is archive-only; `null` for no view or an unknown scene. */
+export function viewEpoch(view: string | null, scenes: SceneSummary[]): ViewEpoch | null {
+  if (view === null) return null;
+  if (view === UNION_VIEW) return "archive";
+  const s = scenes.find((x) => x.scene_id === view);
+  return s ? epochOfAcq(s.acq_time_utc) : null;
+}
+
+/**
+ * National snapshot after a manual Micro scene pick: a recent pass switches to "recent" (only when
+ * the recent national snapshot is available), an archive scene or the union back to "archive".
+ */
+export function epochForScenePick(
+  view: string | null,
+  scenes: SceneSummary[],
+  current: ViewEpoch,
+  recentAvailable: boolean,
+): ViewEpoch {
+  const ep = viewEpoch(view, scenes);
+  if (ep === null || (ep === "recent" && !recentAvailable)) return current;
+  return ep;
+}
+
+/** A selected card (segment observation or national stretch) from the other epoch is stale. */
+export const belongsToOtherEpoch = (o: { acq_time_utc?: string | null } | null | undefined, epoch: ViewEpoch) =>
+  !!o?.acq_time_utc && epochOfAcq(o.acq_time_utc) !== epoch;
+
 export interface ViewSummary {
   valid: number;
   total: number;
@@ -138,18 +197,21 @@ export function unionLabel(scenes: SceneSummary[], v: ViewSummary): string {
 
 /**
  * Map colouring: the active corridor uses the selected view; every other corridor uses its
- * own default view, so all 100 m lines are coloured with their own scenes.
+ * own default view for the epoch, so all 100 m lines are coloured with their own scenes.
+ * D-74: in the "recent" epoch only recent rows are drawn (a stale archive active view draws
+ * nothing), so the Summer 2024 heatwave never leaks onto a recent map.
  */
 export function mapIndex(
   observations: SegmentThermalObservation[],
   activeCorridor: string,
   activeView: string | null,
+  epoch: ViewEpoch = "archive",
 ): Map<string, SegmentThermalObservation> {
   const out = new Map<string, SegmentThermalObservation>();
   const ids = new Set(observations.map(obsCorridor));
   for (const c of ids) {
-    const view = c === activeCorridor ? activeView : defaultView(c, corridorScenes(observations, c));
-    for (const [k, o] of viewIndex(observations, c, view)) out.set(k, o);
+    const view = c === activeCorridor ? activeView : defaultViewForEpoch(c, corridorScenes(observations, c), epoch);
+    for (const [k, o] of viewIndex(observations, c, view)) if (epoch === "archive" || isRecentObs(o)) out.set(k, o);
   }
   return out;
 }
