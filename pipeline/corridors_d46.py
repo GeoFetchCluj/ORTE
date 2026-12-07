@@ -74,6 +74,7 @@ from pipeline.rail_network import (
     _compute_segment_baseline_speed,
     _parse_maxspeed_kmh,
 )
+from pipeline.s3_backdrop import request_with_retry
 
 # ---------------------------------------------------------------------------
 # Canonical OSM Station Lists (aligned with CFR IR 1581 on M800 & IR 1661 on M500)
@@ -524,15 +525,15 @@ def _fetch_l9_scene_resilient(
         if full_meta.exists():
             item = json.loads(full_meta.read_text(encoding="utf-8"))
         else:
-            r_item = client.get(
-                f"{PLANETARY_COMPUTER_STAC_URL}/collections/landsat-c2-l2/items/{scene_id}"
+            r_item = request_with_retry(
+                client,
+                "GET",
+                f"{PLANETARY_COMPUTER_STAC_URL}/collections/landsat-c2-l2/items/{scene_id}",
             )
-            r_item.raise_for_status()
             item = r_item.json()
             full_meta.write_text(json.dumps(item), encoding="utf-8")
 
-        tok_resp = client.get(PLANETARY_COMPUTER_SAS_TOKEN_URL)
-        tok_resp.raise_for_status()
+        tok_resp = request_with_retry(client, "GET", PLANETARY_COMPUTER_SAS_TOKEN_URL)
         sas = str(tok_resp.json()["token"])
 
         for asset_key, dst in (("lwir11", full_st), ("qa_pixel", full_qa)):
