@@ -33,10 +33,14 @@ Implemented:
   (hourly MODELED UIC 60 stress for all corridor segments, `live_rail_stress.py`).
 - `GET /api/internal/thermal-sharpening` (viewer+): MODELED S3 1 km -> 100 m ML benchmark
   (`thermal_sharpening.py`, D-52); 503 until P2's artifacts exist and pass validation.
+- D-76: `GET /api/internal/national-trains` (viewer+, audit-logged): every active CFR train
+  at a local time (MODELED timetable interpolation) with live Zone 2 -> 1 bridge overrides
+  (OBSERVED GPS / HYPOTHETICAL Demo Replay, 120 s TTL) (`national_trains.py`).
 """
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
@@ -62,6 +66,7 @@ from backend.internal_api.multiscale import (
     load_snapshot_meta,
     national_network_path,
 )
+from backend.internal_api.national_trains import CORRIDOR_FILTERS, build_national_trains
 from backend.internal_api.risk import SegmentRiskDetail, build_segment_risk
 from backend.internal_api.scoreboard import (
     AimSpaceFirewallViolationError,
@@ -101,6 +106,7 @@ from contracts.schemas import (
     InternalTrainDetail,
     LiveConditionsResponse,
     LiveCorridorRailStressResponse,
+    NationalTrainsResponse,
     RailSegment,
     SegmentThermalObservation,
     Sentinel3BackdropMeta,
@@ -212,6 +218,82 @@ def get_train(
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     latest = telemetry_store.latest(schedule.trip_key.train_number, circulation_date)
     return InternalTrainDetail(schedule=schedule, latest_telemetry=latest)
+
+
+_AT_LOCAL = re.compile(r"([01]\d|2[0-3]):([0-5]\d)")
+
+
+@app.get(
+    "/api/internal/national-trains",
+    response_model=NationalTrainsResponse,
+    tags=["trains"],
+    summary="Active Romanian CFR trains at a local time + live Zone 2->1 bridge overlays (D-76)",
+    responses={422: {"description": "Invalid at_local format or unknown corridor_id"}},
+)
+def get_national_trains(
+    request: Request,
+    at_local: str | None = Query(
+        default=None,
+        max_length=16,
+        description="Local Romania time HH:MM (default: current Europe/Bucharest clock)",
+        examples=["10:15"],
+    ),
+    service_date: date | None = Query(
+        default=None,
+        description="Evaluated calendar date (default: today in Europe/Bucharest). Overnight "
+        "trains that left on an earlier day keep their own origin `service_date`.",
+    ),
+    corridor_id: str = Query(
+        default="ALL", max_length=16, description="Corridor filter (ALL, M300, M800, or M500)"
+    ),
+    principal: Principal = Depends(require_role(*VIEWER_OR_ABOVE)),
+) -> NationalTrainsResponse:
+    """MODELED timetable pins + OBSERVED GPS / HYPOTHETICAL Demo Replay bridge overrides."""
+    identity = {
+        "subject": principal.subject,
+        "role": principal.role,
+        "auth_method": principal.auth_method,
+    }
+
+    def reject(reason: str, detail: str) -> HTTPException:
+        audit_event(
+            "national_trains.read",
+            outcome="DENY",
+            request=request,
+            status_code=422,
+            reason=reason,
+            **identity,
+        )
+        return HTTPException(422, detail=detail)
+
+    if corridor_id not in CORRIDOR_FILTERS:
+        raise reject("unknown_corridor_id", f"corridor_id must be one of {list(CORRIDOR_FILTERS)}")
+    now_local = datetime.now(LOCAL_TZ)
+    if at_local is None:
+        at_seconds = now_local.hour * 3600 + now_local.minute * 60 + now_local.second
+    elif match := _AT_LOCAL.fullmatch(at_local):
+        at_seconds = int(match[1]) * 3600 + int(match[2]) * 60
+    else:
+        raise reject("invalid_at_local", "at_local must be HH:MM (00:00-23:59)")
+
+    result = build_national_trains(
+        service_date=service_date or now_local.date(),
+        at_seconds=at_seconds,
+        telemetry=telemetry_store,
+        corridor_filter=corridor_id,
+    )
+    audit_event(
+        "national_trains.read",
+        outcome="ALLOW",
+        request=request,
+        status_code=200,
+        **identity,
+        corridor_id=corridor_id,
+        fleet_scope=result.fleet_scope,
+        active_train_count=result.active_train_count,
+        live_bridge_count=result.live_bridge_count,
+    )
+    return result
 
 
 @app.post(

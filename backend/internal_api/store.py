@@ -287,13 +287,31 @@ class StoredTimetable:
         """`CalendarTren` check: date in [DeLa, PinaLa] and weekday bit set (Mon = bit 0)."""
         if not self.calendars:  # demo fixture: no calendar information
             return True
-        for calendar in self.calendars:
-            start = datetime.strptime(calendar["DeLa"], "%Y%m%d").date()
-            end = datetime.strptime(calendar["PinaLa"], "%Y%m%d").date()
-            weekday_bit = (int(calendar["Zile"]) >> service_date.weekday()) & 1
-            if calendar.get("Tip") == "Da" and start <= service_date <= end and weekday_bit:
-                return True
-        return False
+        return calendar_runs_on(parse_calendars(self.calendars), service_date)
+
+
+ParsedCalendar = tuple[date, date, int]
+
+
+def parse_calendars(calendars: Iterable[dict[str, str]]) -> tuple[ParsedCalendar, ...]:
+    """Keep the `Tip == "Da"` (runs) calendars as `(DeLa, PinaLa, Zile)` tuples."""
+    return tuple(
+        (
+            datetime.strptime(calendar["DeLa"], "%Y%m%d").date(),
+            datetime.strptime(calendar["PinaLa"], "%Y%m%d").date(),
+            int(calendar["Zile"]),
+        )
+        for calendar in calendars
+        if calendar.get("Tip") == "Da"
+    )
+
+
+def calendar_runs_on(calendars: Iterable[ParsedCalendar], service_date: date) -> bool:
+    """True if `service_date` is in some `[DeLa, PinaLa]` with its weekday bit set."""
+    weekday = service_date.weekday()
+    return any(
+        start <= service_date <= end and (days >> weekday) & 1 for start, end, days in calendars
+    )
 
 
 def _timetables_from_parquet(parquet: Path) -> list[StoredTimetable]:
