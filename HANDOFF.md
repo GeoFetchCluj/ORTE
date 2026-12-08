@@ -7,6 +7,12 @@
 
 ## Latest Shift Handoff
 
+### Zone 2 All-Romania Passenger Train Search — `D-81` Split (2026-12-08, `P1` → `P5` & `P6`)
+- **Contract Frozen on `main` (`D-81`, `PR #57`):** Added optional `lat`/`lon` on `TrainScheduleStop`, `PublicTrainSearchItem` & `PublicTrainSearchResponse` (`contracts/schemas.py`, `extra="forbid"`), `GET /api/public/trains/search` (`contracts/public_api.yaml`), fixture `contracts/fixtures/public_trains_search_demo.json`, and CI guard (`100/100` Python CI).
+- **Zero-Overlap Parallel Assignments:**
+  1. **`P5 (P5_Cici)` (`feat/p5-d81-public-train-search`):** Implement `GET /api/public/trains/search?q=&category=&limit=` and expand `/api/public/trains/{train_number}` + `/position` in `backend/public_api/` to read all 1,230 official CFR trains directly from read-only public `data/processed/romania_trains_fleet.parquet` (ZERO `backend.internal_api` imports; keep `GET /api/public/trains` default 3-train output unchanged!).
+  2. **`P6 (P6_Maria)` (`feat/p6-d81-universal-train-search-ux`):** Redesign App 2 (`frontend/passenger/`) top selector with a sleek SBB/DB-style pill search bar + rank chips (`All|IC|IRN|IR|R`) + pinned flagship chips (`IRN 473`, `IR 1581`, `IR 1661`), draw full-Romania route polylines & stop pins for any of the 1,230 trains (using stop `lat`/`lon`), keep GPS crowdsourcing/Demo Replay cleanly scoped to `M300`/`M800`/`M500` (zero `422`s), keep recent searches strictly in React RAM (zero `localStorage`), and fix overlapping `Brașov`/`Predeal`/`Buftea` map labels.
+
 ### Cross-Lane Coordination Note (2026-12-08 — `P1` → `P3`, `D-79`)
 - Per explicit user approval (`use 4%`), **`P1 (P1_Vlad)`** recorded the 2026-12-08 15-minute 3-phone foreground PWA battery drain measurement (`pwa_battery_drain_pct_per_hr = 4.0`, non-hotspot 2-phone mean across iPhone 17 Pro `0%` & iPhone 15 `2%`, with Samsung Galaxy A54 hotspot-ON `5%` = `20.00 %/hr` disclosed transparently in `source`) in `backend/internal_api/scoreboard_inputs.json` alongside the paired `pending_inputs` assertion update in P1-owned `tests/test_contracts_and_guards.py` (advancing the Jury Scoreboard to **13/14 live KPIs**). Ongoing ownership of `scoreboard_inputs.json` remains with **`P3 (P3_Radu)`**.
 
