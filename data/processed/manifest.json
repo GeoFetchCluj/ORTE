@@ -2,10 +2,15 @@
   "schema_version": "1.0.0",
   "project": "GeoFetchCluj/ORTE",
   "event": "ROSPIN Satellite Data Processing Masterclass 2026",
-  "status": "PARTIAL_REAL_ARTIFACTS",
-  "generated_at_utc": "2026-12-04T09:30:00Z",
-  "corridor": "M300 (Brașov - Predeal - Ploiești - Brazi - Buftea - București Nord)",
+  "status": "COMPLETE_OFFLINE_BUNDLE",
+  "generated_at_utc": "2026-12-08T13:00:00Z",
+  "corridor": "National Romania (12,126 km, 1 km S3) + 3 Deep 100 m Corridors: M300, M800, M500 (592.2 km / 589 segments)",
   "anchor_train": "IRN 473",
+  "anchor_trains": [
+    "IRN 473",
+    "IR 1581",
+    "IR 1661"
+  ],
   "offline_demo_ready": true,
   "aim_space_included": false,
   "artifacts": [
