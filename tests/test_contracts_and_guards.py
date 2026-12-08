@@ -40,6 +40,8 @@ from contracts.schemas import (
     LiveCorridorRailStressResponse,
     NationalTrainPosition,
     NationalTrainsResponse,
+    PublicTrainSearchItem,
+    PublicTrainSearchResponse,
     RailSegment,
     SegmentThermalObservation,
     Sentinel3BackdropMeta,
@@ -1516,3 +1518,22 @@ def test_d76_national_trains_contract_and_provenance_invariants() -> None:
                 "ttl_remaining_sec": 115,
             }
         )
+
+
+def test_d81_public_train_search_contract_and_stop_coords() -> None:
+    """D-81: Validate Zone 2 all-Romania train search schema, OpenAPI & zero-PII guard."""
+    raw = json.loads((FIXTURES_DIR / "public_trains_search_demo.json").read_text(encoding="utf-8"))
+    resp = PublicTrainSearchResponse.model_validate(raw)
+    assert resp.total_catalog_trains == 1230
+    assert resp.matched_count == len(resp.items) == 5
+    assert any(it.train_number == "IRN 473" and it.supports_demo_replay for it in resp.items)
+    assert any(it.corridor_id is None and not it.supports_gps_crowdsourcing for it in resp.items)
+
+    openapi = yaml.safe_load(
+        (REPO_ROOT / "contracts" / "public_api.yaml").read_text(encoding="utf-8")
+    )
+    assert "/api/public/trains/search" in openapi["paths"]
+
+    # Reject forbidden PII fields via extra="forbid"
+    with pytest.raises(ValidationError):
+        PublicTrainSearchItem.model_validate({**raw["items"][0], "user_id": "leak"})

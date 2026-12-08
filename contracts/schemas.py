@@ -105,6 +105,8 @@ class TrainScheduleStop(BaseModel):
     )
     official_cfr_km: float | None = Field(default=None, ge=0.0)
     segment_id: str | None = Field(default=None)
+    lat: float | None = Field(default=None, ge=-90.0, le=90.0)
+    lon: float | None = Field(default=None, ge=-180.0, le=180.0)
 
 
 class TrainSchedule(BaseModel):
@@ -701,3 +703,47 @@ class NationalTrainsResponse(BaseModel):
             "from RAM after 120 s (GDPR privacy-by-design)."
         )
     )
+
+
+class PublicTrainSearchItem(BaseModel):
+    """Single Romanian train search result for the Zone 2 Passenger PWA (D-81)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    train_number: str = Field(..., min_length=1, description="e.g., IRN 473, IC 531, IR 1691")
+    train_category: str = Field(..., min_length=1, description="CFR rank (IC, IRN, IR, R, RE)")
+    operator: str = Field(default="CFR Călători", min_length=1)
+    origin: str = Field(..., min_length=1)
+    destination: str = Field(..., min_length=1)
+    departure_local: str | None = Field(default=None, description="Origin departure HH:MM")
+    arrival_local: str | None = Field(default=None, description="Destination arrival HH:MM")
+    stop_count: int = Field(..., ge=2)
+    corridor_id: str | None = Field(
+        default=None, description="Deep corridor ID (M300/M800/M500) if linked, else None"
+    )
+    is_anchor_train: bool = Field(default=False)
+    supports_gps_crowdsourcing: bool = Field(
+        default=False,
+        description="True on deep corridors (M300/M800/M500) with 100 m segments",
+    )
+    supports_demo_replay: bool = Field(
+        default=False, description="True for IRN 473 (canonical Brazi-Buftea replay)"
+    )
+    source_license: str = Field(default="OGL-ROU-1.0")
+    provenance: Literal["OBSERVED"] = "OBSERVED"
+
+
+class PublicTrainSearchResponse(BaseModel):
+    """Envelope returned by `GET /api/public/trains/search` (Zone 2, D-81)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(default="")
+    category: str = Field(default="ALL")
+    total_catalog_trains: int = Field(..., ge=0)
+    matched_count: int = Field(..., ge=0)
+    items: list[PublicTrainSearchItem] = Field(default_factory=list)
+    source: str = Field(
+        default='data.gov.ro SNTFC "CFR Calatori" 2025-2026 XML (OGL-ROU-1.0)'
+    )
+    provenance: Literal["OBSERVED"] = "OBSERVED"
