@@ -11,14 +11,26 @@ import {
   validateWhatIf,
   type DesTrajectory,
 } from "../lib/simulators";
-import type { DesSimulationRequest, DesSimulationResult, WhatIfResult } from "../types/contracts";
+import { compactIds } from "../lib/thermal";
+import type { DesSimulationRequest, DesSimulationResult, WhatIfRequest, WhatIfResult } from "../types/contracts";
 import { Callout, Prov, SourceChip, fmt } from "./ui";
+
+/** D-76 lookahead pre-fill: the exact hot segments ahead of a corridor train (HYPOTHETICAL). */
+export interface WhatIfPreset {
+  req: WhatIfRequest;
+  /** e.g. "ahead of IRN 473 (towards București Nord)". */
+  context: string;
+  /** Bumped on every click so the same preset re-runs. */
+  nonce: number;
+}
 
 interface SimulateTabProps {
   role: StaffRole;
   selectedSegmentId: string | null;
   anchorKm: number | null;
   anchorFirstSegmentId: string | null;
+  preset?: WhatIfPreset | null;
+  onClearPreset?: () => void;
 }
 
 type Run<T> = { state: "idle" } | { state: "running" } | { state: "done"; out: SimSourced<T> } | { state: "error"; message: string };
@@ -39,8 +51,17 @@ export function SimulateTab(p: SimulateTabProps) {
           Viewer role: the simulators need <b>analyst</b> or <b>admin</b>. The API answers 403, shown as-is below.
         </Callout>
       )}
-      <DesCard role={p.role} />
-      <WhatIfCard {...p} />
+      {p.preset ? (
+        <>
+          <PresetWhatIfCard preset={p.preset} role={p.role} onClear={p.onClearPreset} />
+          <DesCard role={p.role} />
+        </>
+      ) : (
+        <>
+          <DesCard role={p.role} />
+          <WhatIfCard {...p} />
+        </>
+      )}
     </div>
   );
 }
@@ -431,6 +452,88 @@ function WhatIfCard({ selectedSegmentId, anchorKm, anchorFirstSegmentId, role }:
           {run.state === "running" ? "Running…" : "Run scenario"}
         </button>
       </details>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------------------------------
+// D-76 "Simulate 60 km/h Cap Ahead": the lookahead's hot segments, pre-selected
+// ------------------------------------------------------------------------------------------
+
+function PresetWhatIfCard({ preset, role, onClear }: { preset: WhatIfPreset; role: StaffRole; onClear?: () => void }) {
+  const [run, setRun] = useState<Run<WhatIfResult>>({ state: "idle" });
+  const { req } = preset;
+  const invalid = validateWhatIf(req);
+
+  useEffect(() => {
+    if (validateWhatIf(req)) return;
+    let live = true;
+    setRun({ state: "running" });
+    runWhatIf(req)
+      .then((out) => live && setRun({ state: "done", out }))
+      .catch((e) => live && setRun({ state: "error", message: refusal(e) }));
+    return () => {
+      live = false;
+    };
+    // Re-run on every click (nonce) and after a role change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preset.nonce, role]);
+
+  const km = req.restrictions.reduce((a, r) => a + r.length_km, 0);
+  const caps = [...new Set(req.restrictions.map((r) => r.capped_speed_kmh))].join(" / ");
+  const done = run.state === "done" ? run.out : null;
+  const r = done ? done.data : null;
+  const maxMin = r ? Math.max(r.baseline_travel_min, r.scenario_travel_min) : 1;
+
+  return (
+    <section className="card card-hypo" aria-label="Scenario cap ahead of the train">
+      <header className="card-head">
+        <h3>Scenario cap ahead of {req.train_number}</h3>
+        <Prov tag="HYPOTHETICAL" />
+      </header>
+      <p className="muted small">
+        <span className="num">{req.restrictions.length}</span> hot segment{req.restrictions.length === 1 ? "" : "s"} {preset.context}{" "}
+        (modeled rail ≥ 46 °C): <span className="num">{compactIds(req.restrictions.map((x) => x.segment_id))}</span>, {" "}
+        <span className="num">{fmt(km)} km</span> capped at <span className="num">{caps} km/h</span> from each segment's own line speed.
+      </p>
+      {invalid && <p className="field-error">{invalid}</p>}
+      {run.state === "running" && <p className="muted small">Running…</p>}
+      {run.state === "error" && <Callout tone="warn">Simulation refused: {run.message}</Callout>}
+      {done && r && (
+        <div className="result">
+          <div className="result-head">
+            <span className="delta num">+{fmt(r.added_delay_min)} min</span>
+            <span className="muted small">over {fmt(r.total_restricted_km)} km, constant speed (lower bound)</span>
+          </div>
+          <div className="bars">
+            <div className="bar-row">
+              <span className="bar-k">Normal</span>
+              <span className="bar-track">
+                <span className="bar bar-base" style={{ width: `${(r.baseline_travel_min / maxMin) * 100}%` }} />
+              </span>
+              <span className="bar-v num">{fmt(r.baseline_travel_min)} min</span>
+            </div>
+            <div className="bar-row">
+              <span className="bar-k">With cap</span>
+              <span className="bar-track">
+                <span className="bar bar-hypo" style={{ width: `${(r.scenario_travel_min / maxMin) * 100}%` }} />
+              </span>
+              <span className="bar-v num">{fmt(r.scenario_travel_min)} min</span>
+            </div>
+          </div>
+          <div className="row-between">
+            <SourceChip live={done.origin === "LIVE_API"} liveLabel="P3 simulator · live" fallbackLabel="Local preview" reason={done.fallbackReason} />
+          </div>
+          <Callout tone="hypo" info={r.disclaimer}>
+            Hypothetical scenario cap for delay sensitivity. Not an operational speed order.
+          </Callout>
+        </div>
+      )}
+      {onClear && (
+        <button type="button" className="link" onClick={onClear}>
+          Back to the manual What-If
+        </button>
+      )}
     </section>
   );
 }
