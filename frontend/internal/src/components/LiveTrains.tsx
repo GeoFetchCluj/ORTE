@@ -2,7 +2,7 @@
  * D-76 live train fleet UI: polling hook, map pill (toggle + time of day + legend), compact
  * Train Card (follow + 120 s GDPR TTL bar) and the Top-Bar Live Bridge HUD.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { fetchNationalTrains, type DataOrigin } from "../api/client";
 import {
   PEAK_TIME,
@@ -25,7 +25,20 @@ import {
   type TtlClock,
 } from "../lib/trains";
 import type { NationalTrainPosition, NationalTrainsResponse } from "../types/contracts";
+import { TRAIN_GLYPH_SVG } from "../lib/trainIcon";
 import { Info, Prov } from "./ui";
+
+/** Small static copy of the map's circular train badge (legend + train card). Markup is a constant. */
+function TrainBadge({ cls, color }: { cls: string; color: string }) {
+  return (
+    <span
+      className={`lg-train lg-train-${cls}`}
+      style={{ "--tp-color": color } as CSSProperties}
+      aria-hidden="true"
+      dangerouslySetInnerHTML={{ __html: TRAIN_GLYPH_SVG }}
+    />
+  );
+}
 
 export interface FleetState {
   fleet: NationalTrainsResponse | null;
@@ -165,7 +178,7 @@ export function TrainsPill({
           <span className="pill-sep" />
           {(Object.keys(TRAIN_STYLE) as (keyof typeof TRAIN_STYLE)[]).map((src) => (
             <span className="lg-item" key={src}>
-              <span className={`lg-train lg-train-${TRAIN_STYLE[src].cls}`} aria-hidden="true" />
+              <TrainBadge cls={TRAIN_STYLE[src].cls} color={TRAIN_STYLE[src].color} />
               {TRAIN_STYLE[src].legend} <Prov tag={TRAIN_STYLE[src].provenance} />
             </span>
           ))}
@@ -207,7 +220,7 @@ export function TrainCard({
   return (
     <section className={`train-card tc-${st.cls}`} aria-label={`Train ${train.train_number}`}>
       <header className="tc-head">
-        <span className="tc-swatch" style={{ background: st.color }} aria-hidden="true" />
+        <TrainBadge cls={st.cls} color={st.color} />
         <b className="tc-num num">{train.train_number}</b>
         <Prov tag={st.provenance} />
         <button type="button" className="tc-close" aria-label="Close train card" onClick={onClose}>

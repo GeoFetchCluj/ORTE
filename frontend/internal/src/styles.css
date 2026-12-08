@@ -884,36 +884,52 @@ button.stop-btn:hover { background: var(--surface-2); }
 .fh-count { font-weight: 800; color: var(--ink); font-size: 13px; }
 .fh-live {
   display: inline-flex; align-items: center; gap: 5px; margin-left: 2px; padding: 2px 8px 2px 6px; border-radius: 999px;
-  color: #fff; background: #15803d; font-size: var(--t-xs); font-weight: 750;
+  color: #fff; background: #059669; font-size: var(--t-xs); font-weight: 750;
 }
-.fh-live.fh-replay { background: #6d28d9; }
+.fh-live.fh-replay { background: #7c3aed; }
 .fh-dot { width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: tp-blink 1.4s ease-in-out infinite; }
 
-/* Map pins */
+/* Map pins: the <button> is MapLibre's marker root. Never set `position` (or `transform`) on
+   .train-pin: .maplibregl-marker is position:absolute at top/left 0 and is placed by MapLibre's
+   transform; a `position: relative` here stacks every pin in document flow, so pin N drifts N×size
+   down off the rails and jumps whenever --tp-size changes (same trap as .corridor-callout above). */
 .train-pin {
-  --tp-size: 18px; position: relative; display: block; width: var(--tp-size); height: var(--tp-size); padding: 0;
-  border: 0; background: none; cursor: pointer; color: var(--tp-color, #2563eb);
+  --tp-size: 26px; display: block; width: var(--tp-size); height: var(--tp-size); padding: 0;
+  border: 0; background: none; cursor: pointer; color: var(--tp-color, #1d4ed8); z-index: 1;
 }
-.train-pin.tp-anchor { --tp-size: 22px; z-index: 2; }
-.train-pin.tp-gps, .train-pin.tp-replay { --tp-size: 20px; z-index: 3; }
+.train-pin.tp-anchor { z-index: 2; }
+.train-pin.tp-gps, .train-pin.tp-replay { z-index: 3; }
 .train-pin.is-selected { z-index: 4; }
-.tp-body { position: absolute; inset: 0; display: grid; place-items: center; }
-.tp-body > * { grid-area: 1 / 1; }
-.tp-arrow {
-  width: 100%; height: 100%; transform: rotate(var(--tp-bearing, 0deg));
-  fill: currentColor; stroke: #fff; stroke-width: 1.6; stroke-linejoin: round;
-  filter: drop-shadow(0 1px 1.5px rgba(15, 23, 42, 0.45)); transition: transform 600ms ease;
+.train-pin:focus-visible { outline: none; }
+.tp-body { position: absolute; inset: 0; }
+.tp-body > * { position: absolute; inset: 0; }
+/* Heading nose: a box 1.8× the disc centred on it (inset −40 %), so rotating it never moves the
+   anchor point. Absolutely placed: as a grid/flow child its overflow would push the disc off-centre. */
+.tp-body > .tp-heading {
+  inset: -40%; width: 180%; height: 180%; overflow: visible; transform: rotate(var(--tp-bearing, 0deg));
+  fill: currentColor; stroke: #fff; stroke-width: 1.3; stroke-linejoin: round; paint-order: stroke;
+  filter: drop-shadow(0 1px 1px rgba(15, 23, 42, 0.35)); transition: transform 600ms ease;
 }
-.tp-dot { width: 58%; height: 58%; border-radius: 50%; background: currentColor; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.45); }
+.tp-disc {
+  box-sizing: border-box; width: 100%; height: 100%; border-radius: 50%;
+  display: grid; place-items: center; border: 2px solid #fff; color: var(--tp-color, #1d4ed8);
+  background: linear-gradient(160deg, color-mix(in srgb, var(--tp-color, #1d4ed8) 82%, #fff) 0%, var(--tp-color, #1d4ed8) 55%);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.35);
+}
+.tp-glyph { width: 66%; height: 66%; display: block; }
 .tp-ring { width: 100%; height: 100%; border-radius: 50%; background: currentColor; opacity: 0; }
-.tp-tt .tp-dot, .tp-tt .tp-ring { display: none; }
-.tp-gps .tp-arrow, .tp-replay .tp-arrow { display: none; }
-.tp-gps .tp-ring, .tp-replay .tp-ring { animation: tp-pulse 1.8s cubic-bezier(0.2, 0, 0, 1) infinite; }
-.train-pin.is-selected .tp-body::after {
-  content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--ink); box-shadow: 0 0 0 2px #fff;
+/* OBSERVED / HYPOTHETICAL bridged pins glow and send a soft radar pulse; timetable pins stay still. */
+.tp-gps .tp-disc, .tp-replay .tp-disc {
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.35), 0 0 0 3px color-mix(in srgb, var(--tp-color) 26%, transparent),
+    0 0 14px 2px color-mix(in srgb, var(--tp-color) 45%, transparent);
 }
+.tp-gps .tp-ring, .tp-replay .tp-ring { animation: tp-pulse 2s cubic-bezier(0.2, 0, 0, 1) infinite; }
+.train-pin.is-selected .tp-disc {
+  box-shadow: 0 0 0 2.5px var(--ink), 0 0 0 4.5px #fff, 0 3px 8px rgba(15, 23, 42, 0.4);
+}
+.train-pin:hover .tp-disc, .train-pin:focus-visible .tp-disc { outline: 2px solid var(--ink); outline-offset: 2px; }
 .tp-label {
-  position: absolute; left: calc(100% + 4px); top: 50%; transform: translateY(-50%); display: none; align-items: center; gap: 4px;
+  position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); display: none; align-items: center; gap: 4px;
   padding: 1px 6px; border-radius: 999px; background: var(--surface); border: 1px solid var(--tp-color);
   font-size: var(--t-xs); white-space: nowrap; color: var(--ink); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
 }
@@ -922,29 +938,31 @@ button.stop-btn:hover { background: var(--surface-2); }
 .tp-ttl:empty { display: none; }
 .tp-ttl { font-weight: 750; color: var(--tp-color); }
 .train-pin:hover .tp-label, .train-pin:focus-visible .tp-label { display: inline-flex; }
-/* Macro (all Romania): compact pins, labels only for bridged trains and on hover. */
-.trains-macro .train-pin { --tp-size: 13px; }
-.trains-macro .train-pin.tp-anchor { --tp-size: 16px; }
-.trains-macro .train-pin.tp-gps, .trains-macro .train-pin.tp-replay { --tp-size: 16px; }
+/* Macro (all Romania): 20 px discs (anchor and bridged stay 26 px); labels only for bridged trains and on hover. */
+.trains-macro .train-pin { --tp-size: 20px; }
+.trains-macro .train-pin.tp-anchor, .trains-macro .train-pin.tp-gps, .trains-macro .train-pin.tp-replay { --tp-size: 26px; }
 .trains-macro .tp-tt .tp-label { display: none; }
 .trains-macro .tp-tt.tp-anchor .tp-label, .trains-macro .train-pin:hover .tp-label { display: inline-flex; }
 
 /* Hover tips always sit above raised train pins and their labels. */
 .maplibregl-popup.map-tip { z-index: 10; }
 .tip-prov { font-weight: 750; }
-.tip-prov-tt { color: #2563eb; }
-.tip-prov-gps { color: #15803d; }
-.tip-prov-replay { color: #6d28d9; }
+.tip-prov-tt { color: #1d4ed8; }
+.tip-prov-gps { color: #059669; }
+.tip-prov-replay { color: #7c3aed; }
 
 /* Bottom-left trains pill */
 .tp-time {
   height: 26px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--surface);
   font-size: var(--t-sm); color: var(--ink);
 }
-.lg-train { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; }
-.lg-train-tt { border-radius: 0; background: #2563eb; clip-path: polygon(50% 0, 100% 100%, 50% 78%, 0 100%); }
-.lg-train-gps { background: #15803d; box-shadow: 0 0 0 3px rgba(21, 128, 61, 0.22); }
-.lg-train-replay { background: #6d28d9; box-shadow: 0 0 0 3px rgba(109, 40, 217, 0.22); }
+/* Legend / card swatch: a small static copy of the map badge. */
+.lg-train {
+  display: inline-grid; place-items: center; box-sizing: border-box; width: 16px; height: 16px; flex: none; border-radius: 50%;
+  color: var(--tp-color); background: var(--tp-color); border: 1.5px solid #fff; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.35);
+}
+.lg-train .tp-glyph { width: 70%; height: 70%; }
+.lg-train-gps, .lg-train-replay { box-shadow: 0 1px 3px rgba(15, 23, 42, 0.35), 0 0 0 2.5px color-mix(in srgb, var(--tp-color) 28%, transparent); }
 .tp-src { font-weight: 650; font-size: var(--t-xs); }
 
 /* Train card (top-left, under the scale pill) */
@@ -953,11 +971,10 @@ button.stop-btn:hover { background: var(--surface-2); }
   background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-2);
   padding: 10px 12px 10px; font-size: var(--t-sm); animation: fadein var(--ease-out);
 }
-.tc-gps { border-top: 3px solid #15803d; }
-.tc-replay { border-top: 3px solid #6d28d9; }
-.tc-tt { border-top: 3px solid #2563eb; }
+.tc-gps { border-top: 3px solid #059669; }
+.tc-replay { border-top: 3px solid #7c3aed; }
+.tc-tt { border-top: 3px solid #1d4ed8; }
 .tc-head { display: flex; align-items: center; gap: 8px; }
-.tc-swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .tc-num { font-size: 15px; font-weight: 800; }
 .tc-close {
   margin-left: auto; border: 0; background: none; font-size: 18px; line-height: 1; color: var(--muted); padding: 2px 6px; border-radius: var(--r-sm);
@@ -974,12 +991,12 @@ button.stop-btn:hover { background: var(--surface-2); }
 .tc-note { margin: 8px 0 6px; color: var(--ink-2); font-size: var(--t-xs); line-height: 1.45; }
 .tc-follow { font-size: var(--t-sm); }
 
-@keyframes tp-pulse { 0% { opacity: 0.55; transform: scale(0.6); } 100% { opacity: 0; transform: scale(2.4); } }
+@keyframes tp-pulse { 0% { opacity: 0.5; transform: scale(1); } 100% { opacity: 0; transform: scale(2.3); } }
 @keyframes tp-blink { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) {
-  .tp-gps .tp-ring, .tp-replay .tp-ring { animation: none; opacity: 0.25; transform: scale(1.6); }
+  .tp-gps .tp-ring, .tp-replay .tp-ring { animation: none; opacity: 0.22; transform: scale(1.5); }
   .fh-dot { animation: none; }
-  .tp-arrow, .tc-bar > span { transition: none; }
+  .tp-heading, .tc-bar > span { transition: none; }
   .train-card { animation-name: fade; }
 }
 

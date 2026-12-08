@@ -31,7 +31,8 @@ import {
   type NationalRailProps,
 } from "../lib/national";
 import { normalizeStation } from "../lib/schedule";
-import { isBridged, showsLabel, trainKey, trainStyle, trainTooltipHtml } from "../lib/trains";
+import { TRAIN_PIN_HTML } from "../lib/trainIcon";
+import { isBridged, showsLabel, TRAIN_STYLE, trainKey, trainStyle, trainTooltipHtml } from "../lib/trains";
 import {
   INSUFFICIENT_GRAY,
   INSUFFICIENT_LABEL,
@@ -135,24 +136,26 @@ interface TrainPin {
   start: number;
 }
 
-/** Crisp directional arrow (timetable) or beacon (bridged); built once per pin, updated in place. */
+const TRAIN_PIN_KINDS = Object.values(TRAIN_STYLE).map((st) => `tp-${st.cls}`);
+
+/** Upright train badge with a heading nose (all sources); bridged pins add a radar pulse. Built once, updated in place. */
 function buildTrainPin(t: NationalTrainPosition): HTMLButtonElement {
   const el = document.createElement("button");
   el.type = "button";
-  el.innerHTML =
-    `<span class="tp-body" aria-hidden="true"><span class="tp-ring"></span>` +
-    `<svg class="tp-arrow" viewBox="0 0 20 20"><path d="M10 1.5 17 17.5 10 13.6 3 17.5Z"/></svg>` +
-    `<span class="tp-dot"></span></span>` +
-    `<span class="tp-label"><b class="tp-num"></b><span class="tp-ttl num"></span></span>`;
+  el.classList.add("train-pin");
+  el.innerHTML = TRAIN_PIN_HTML;
   updateTrainPin(el, t, null, false);
   return el;
 }
 
 function updateTrainPin(el: HTMLButtonElement, t: NationalTrainPosition, ttl: number | null, selected: boolean) {
   const st = trainStyle(t);
-  el.className = `train-pin tp-${st.cls}${t.is_anchor_train ? " tp-anchor" : ""}${showsLabel(t) ? " tp-labelled" : ""}${
-    selected ? " is-selected" : ""
-  }`;
+  // Toggle only our own classes: assigning `className` would strip MapLibre's `maplibregl-marker`
+  // (position:absolute) and anchor classes after the first poll, dropping the pin into document flow.
+  for (const kind of TRAIN_PIN_KINDS) el.classList.toggle(kind, kind === `tp-${st.cls}`);
+  el.classList.toggle("tp-anchor", t.is_anchor_train);
+  el.classList.toggle("tp-labelled", showsLabel(t));
+  el.classList.toggle("is-selected", selected);
   el.style.setProperty("--tp-color", st.color);
   el.style.setProperty("--tp-bearing", `${t.bearing_deg}deg`);
   el.setAttribute(
@@ -870,7 +873,9 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
           hoverTrainRef.current = null;
           trainTipRef.current?.remove();
         });
-        const marker = new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat(to).addTo(map);
+        const marker = new maplibregl.Marker({ element: el, anchor: "center", subpixelPositioning: true })
+          .setLngLat(to)
+          .addTo(map);
         pins.set(k, { marker, el, train: t, from: to, to, start: now });
       } else {
         const cur = pin.marker.getLngLat();

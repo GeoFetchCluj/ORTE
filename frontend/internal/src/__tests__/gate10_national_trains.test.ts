@@ -72,9 +72,9 @@ describe("D-76 fixture & contract mirror", () => {
 
 describe("Guardrail 2 — provenance badge mapping", () => {
   it("each position source maps to exactly one evidence kind and colour", () => {
-    expect(TRAIN_STYLE.TIMETABLE_INTERPOLATED).toMatchObject({ provenance: "MODELED", label: "MODELED · Timetable", color: "#2563EB", pulse: false });
-    expect(TRAIN_STYLE.GPS_AGGREGATED).toMatchObject({ provenance: "OBSERVED", label: "OBSERVED · Live GPS", color: "#15803D", pulse: true });
-    expect(TRAIN_STYLE.DEMO_REPLAY).toMatchObject({ provenance: "HYPOTHETICAL", label: "HYPOTHETICAL · Demo Replay", color: "#6D28D9", pulse: true });
+    expect(TRAIN_STYLE.TIMETABLE_INTERPOLATED).toMatchObject({ provenance: "MODELED", label: "MODELED · Timetable", color: "#1D4ED8", pulse: false });
+    expect(TRAIN_STYLE.GPS_AGGREGATED).toMatchObject({ provenance: "OBSERVED", label: "OBSERVED · Live GPS", color: "#059669", pulse: true });
+    expect(TRAIN_STYLE.DEMO_REPLAY).toMatchObject({ provenance: "HYPOTHETICAL", label: "HYPOTHETICAL · Demo Replay", color: "#7C3AED", pulse: true });
     expect(new Set(Object.values(TRAIN_STYLE).map((s) => s.color)).size).toBe(3);
   });
 
@@ -254,5 +254,57 @@ describe("Guardrail 3 / 1 wording — zero forbidden strings", () => {
   it("App wires the HUD, the pill, the card and the map layer", () => {
     const app = readFileSync(path.resolve(__dirname, "../App.tsx"), "utf8");
     for (const s of ["<FleetHud", "<TrainsPill", "<TrainCard", "trains={fleet.trains}", "onSelectTrain={selectTrain}"]) expect(app).toContain(s);
+  });
+});
+
+/** Every CSS rule (inside @media too) whose selector's own compound targets `cls`, e.g. `.trains-macro .train-pin.tp-anchor`. */
+function rootRules(css: string, cls: string): { selector: string; body: string }[] {
+  const out: { selector: string; body: string }[] = [];
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const m of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const hits = m[1]
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => {
+        const last = s.split(/[\s>+~]+/).pop() ?? "";
+        if (/::|:(before|after)\b/.test(last)) return false; // pseudo-elements are children, not the marker root
+        return new RegExp(`\\.${cls}(?![\\w-])`).test(last.replace(/::?[\w-]+(\([^)]*\))?/g, ""));
+      });
+    for (const selector of hits) out.push({ selector, body: m[2] });
+  }
+  return out;
+}
+
+describe("Gate 10 — train pins stay locked to the rails (MapLibre marker root)", () => {
+  const css = readFileSync(path.resolve(__dirname, "../styles.css"), "utf8");
+  const map = readFileSync(path.resolve(__dirname, "../components/ThermalMap.tsx"), "utf8");
+
+  it(".train-pin never sets position (relative stacks pins in flow: pin N drifts N×--tp-size off the track)", () => {
+    for (const cls of ["train-pin", "corridor-callout"]) {
+      const rules = rootRules(css, cls);
+      expect(rules.length, cls).toBeGreaterThan(0);
+      for (const r of rules) {
+        expect(r.body, `${r.selector} must not override .maplibregl-marker position`).not.toMatch(/(^|[;\s])position\s*:/);
+        expect(r.body, `${r.selector} must not override the MapLibre marker transform`).not.toMatch(/(^|[;\s])transform\s*:/);
+      }
+    }
+    expect(rootRules(css, "train-pin").some((r) => r.selector === ".train-pin")).toBe(true);
+  });
+
+  it("pin updates toggle their own classes instead of wiping MapLibre's maplibregl-marker class", () => {
+    const update = map.slice(map.indexOf("function updateTrainPin"), map.indexOf("const OSM_SOURCE"));
+    expect(update).toContain("classList.toggle");
+    expect(update).not.toMatch(/\.className\s*=/);
+    expect(map).toMatch(/new maplibregl\.Marker\(\{ element: el, anchor: "center", subpixelPositioning: true \}\)/);
+  });
+
+  it("the badge keeps the glyph upright: only the heading nose rotates with the bearing", () => {
+    const rotating = rootRules(css, "tp-heading").map((r) => r.body).join(";");
+    expect(rotating).toContain("rotate(var(--tp-bearing");
+    // The 1.8× nose box must be centred on the disc (inset −40 %), never sized by a grid/flow track.
+    expect(rotating).toMatch(/inset:\s*-40%/);
+    for (const cls of ["tp-disc", "tp-glyph", "train-pin"]) {
+      for (const r of rootRules(css, cls)) expect(r.body, r.selector).not.toContain("--tp-bearing");
+    }
   });
 });
