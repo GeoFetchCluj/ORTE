@@ -22,8 +22,8 @@
     "source": "PLAN.md Week 3 [P6] live volunteer PWA field test (not yet run)"
   },
   "pwa_battery_drain_pct_per_hr": {
-    "value": null,
+    "value": 4.0,
     "owner": "P6",
-    "source": "PLAN.md Week 3 [P6] foreground battery drain on 2+ volunteer devices (not yet measured)"
+    "source": "2026-12-08 15-min foreground live-location field test (zero PII): mean of 2 non-hotspot unplugged phones = 4.00 %/hr (iPhone 17 Pro 0% = 0.00 %/hr; iPhone 15 2% = 8.00 %/hr). A 3rd phone with Wi-Fi hotspot ON (Samsung Galaxy A54: 5% = 20.00 %/hr; 3-device mean incl. hotspot = 9.33 %/hr) is disclosed separately to avoid conflating hotspot radio drain with PWA GPS drain (D-79)."
   }
 }

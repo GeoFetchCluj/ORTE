@@ -7,6 +7,9 @@
 
 ## Latest Shift Handoff
 
+### Cross-Lane Coordination Note (2026-12-08 — `P1` → `P3`, `D-79`)
+- Per explicit user approval (`use 4%`), **`P1 (P1_Vlad)`** recorded the 2026-12-08 15-minute 3-phone foreground PWA battery drain measurement (`pwa_battery_drain_pct_per_hr = 4.0`, non-hotspot 2-phone mean across iPhone 17 Pro `0%` & iPhone 15 `2%`, with Samsung Galaxy A54 hotspot-ON `5%` = `20.00 %/hr` disclosed transparently in `source`) in `backend/internal_api/scoreboard_inputs.json` alongside the paired `pending_inputs` assertion update in P1-owned `tests/test_contracts_and_guards.py` (advancing the Jury Scoreboard to **13/14 live KPIs**). Ongoing ownership of `scoreboard_inputs.json` remains with **`P3 (P3_Radu)`**.
+
 ### Post-Freeze Demo Polish Wave — `D-76` Multi-Agent Split (2026-12-08, `P1` → `P2`, `P3`, `P4`)
 - **Contract Frozen on `main` (`D-76`, `PR #47`):** `NationalTrainPosition` & `NationalTrainsResponse` (`contracts/schemas.py`), `GET /api/internal/national-trains` (`contracts/internal_api.yaml`), fixture `contracts/fixtures/national_trains_demo.json`, and CI guard `test_d76_national_trains_contract_and_provenance_invariants`. Zero changes to the 17 frozen archive SHA-256s in `data/processed/manifest.json` (`COMPLETE_OFFLINE_BUNDLE` stays 100% locked).
 - **Zero-Overlap Parallel Assignments:**

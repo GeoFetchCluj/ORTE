@@ -1220,10 +1220,9 @@ def test_p3_d48_thresholds_thermal_confidence_and_measured_buffer_kpi() -> None:
         kpi = "buffer_sensitivity_100m_vs_250m_delta_c"
         assert body[kpi] == pytest.approx(0.523, abs=0.005)
         assert body["kpi_status"][kpi] == "MEASURED"
-        assert set(body["pending_inputs"]) == {
-            "gps_volunteer_coverage_pct",
-            "pwa_battery_drain_pct_per_hr",
-        }
+        assert body["pwa_battery_drain_pct_per_hr"] == pytest.approx(4.0, abs=0.01)
+        assert body["kpi_status"]["pwa_battery_drain_pct_per_hr"] == "STATION_REPORTED"
+        assert set(body["pending_inputs"]) == {"gps_volunteer_coverage_pct"}
 
 
 def test_d52_thermal_sharpening_artifacts_and_guardrails() -> None:
