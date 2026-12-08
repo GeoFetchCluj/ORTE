@@ -533,3 +533,24 @@ def test_overnight_unwrapped_arrival_is_accepted() -> None:
     assert clock.absolute(86_100) == 86_100
     assert clock.absolute(86_460) == 86_460  # 00:01 next day, written unwrapped
     assert clock.absolute(240) == 86_640  # following section, wrapped as usual
+
+
+def test_committed_fleet_parquet_serves_full_romania(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The committed D-78 artifact loads as FULL_ROMANIA_CFR_XML with the anchor trains."""
+    fleet = cfr_xml_etl.FLEET_OUTPUT
+    if not fleet.exists():
+        pytest.skip("romania_trains_fleet.parquet not committed in this checkout")
+    assert fleet.stat().st_size <= cfr_xml_etl.MAX_FLEET_BYTES
+    monkeypatch.setattr(national_trains, "FLEET_PARQUET", fleet)
+    catalog = national_trains.load_fleet_catalog()
+    assert catalog.scope == "FULL_ROMANIA_CFR_XML" and len(catalog.trains) >= 1_200
+    assert all(catalog.find(n) is not None for n in ("IRN 473", "IR 1581", "IR 1661"))
+    resp = national_trains.build_national_trains(
+        service_date=date(2026, 12, 12),
+        at_seconds=10 * 3600 + 15 * 60,
+        telemetry=LatestTelemetryStore(),
+    )
+    irn = _train(resp, "IRN 473")
+    assert irn.service_date == IRN_473_TRIP and irn.corridor_id == "M300"
+    assert (irn.prev_station, irn.next_station) == ("Crivina Hm.", "Periş")
+    assert resp.active_train_count > 50
