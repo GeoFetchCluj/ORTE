@@ -10,15 +10,19 @@ HYPOTHETICAL Demo Replay bridge overrides, the 120 s GDPR TTL reversion, and the
 from __future__ import annotations
 
 import json
+import statistics
 from collections.abc import Iterator
 from datetime import UTC, date, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from shapely.geometry import LineString, Point
+from shapely.strtree import STRtree
 
-from backend.internal_api import cfr_xml_etl, national_trains
+from backend.internal_api import cfr_xml_etl, national_trains, rail_graph
 from backend.internal_api import main as internal_main
 from backend.internal_api.main import app
 from backend.internal_api.telemetry_bridge import LatestTelemetryStore
@@ -74,6 +78,23 @@ def _get(client: TestClient, **params: str) -> NationalTrainsResponse:
     response = client.get(ROUTE, headers=VIEWER, params=params)
     assert response.status_code == 200, response.text
     return NationalTrainsResponse.model_validate(response.json())
+
+
+@lru_cache(maxsize=1)
+def _network_index() -> tuple[STRtree, tuple[LineString, ...]]:
+    """Independent check geometry: the committed national OSM rail LineStrings, in km."""
+    raw = json.loads(rail_graph.RAIL_NETWORK_GEOJSON.read_text(encoding="utf-8"))
+    lines = tuple(
+        LineString([rail_graph._to_km(lat, lon) for lon, lat, *_ in f["geometry"]["coordinates"]])
+        for f in raw["features"]
+    )
+    return STRtree(lines), lines
+
+
+def _rail_distance_km(lat: float, lon: float) -> float:
+    tree, lines = _network_index()
+    point = Point(rail_graph._to_km(lat, lon))
+    return lines[int(tree.nearest(point))].distance(point)
 
 
 def _train(resp: NationalTrainsResponse, number: str) -> NationalTrainPosition:
@@ -503,12 +524,11 @@ def test_full_fleet_build_and_route(
     ir = _train(_get(client, at_local="10:15", service_date="2026-12-10"), "IR 9001")
     assert ir.corridor_id == "M300" and ir.prev_station == "Dârste Hm."
 
-    # 23:58 off-corridor: straight line Cluj -> Apahida, no corridor / segment.
+    # 23:58 off-corridor: Cluj -> Apahida along the national rail graph (D-79), not a chord.
     r = _train(_get(client, at_local="23:58", service_date="2026-12-10"), "R 9002")
     assert r.corridor_id is None and r.segment_id is None and r.progress_m is None
-    assert r.leg_progress_pct == 50.0
-    assert r.lat == pytest.approx(46.79, abs=1e-4) and r.lon == pytest.approx(23.66, abs=1e-4)
-    assert 60 < r.bearing_deg < 90 and r.next_arrival_local == "00:01"
+    assert r.leg_progress_pct == 50.0 and r.next_arrival_local == "00:01"
+    assert 23.58 < r.lon < 23.74 and _rail_distance_km(r.lat, r.lon) <= 0.05
     # 00:00 next day: same overnight trip, found under its origin service_date.
     r = _train(_get(client, at_local="00:00", service_date="2026-12-11"), "R 9002")
     assert r.service_date == date(2026, 12, 10)
@@ -554,3 +574,101 @@ def test_committed_fleet_parquet_serves_full_romania(monkeypatch: pytest.MonkeyP
     assert irn.service_date == IRN_473_TRIP and irn.corridor_id == "M300"
     assert (irn.prev_station, irn.next_station) == ("Crivina Hm.", "Periş")
     assert resp.active_train_count > 50
+
+
+# ------------------------------------------------------------------------------
+# D-79: national pins stay on the rails (rail polyline graph, no straight chords)
+# ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("at_local", ["10:15", "17:30"])
+def test_active_national_trains_stay_on_the_rails(
+    monkeypatch: pytest.MonkeyPatch, at_local: str
+) -> None:
+    """Every active train of the committed fleet lies on `romania_rail_network.geojson`."""
+    if not cfr_xml_etl.FLEET_OUTPUT.exists():
+        pytest.skip("romania_trains_fleet.parquet not committed in this checkout")
+    monkeypatch.setattr(national_trains, "FLEET_PARQUET", cfr_xml_etl.FLEET_OUTPUT)
+    hours, minutes = map(int, at_local.split(":"))
+    resp = national_trains.build_national_trains(
+        service_date=date(2026, 12, 12),
+        at_seconds=hours * 3600 + minutes * 60,
+        telemetry=LatestTelemetryStore(),
+    )
+    assert resp.fleet_scope == "FULL_ROMANIA_CFR_XML" and resp.active_train_count > 50
+    off_rail = {t.train_number: _rail_distance_km(t.lat, t.lon) for t in resp.trains}
+    worst = max(off_rail, key=off_rail.get)
+    assert off_rail[worst] <= 2.0, f"{worst} floats {off_rail[worst]:.2f} km off the rails"
+    assert statistics.median(off_rail.values()) <= 0.3
+
+
+def _network(tmp_path: Path, *lines: list[tuple[float, float]]) -> rail_graph.RailGraph:
+    """Synthetic network from (lat, lon) polylines."""
+    path = tmp_path / "network.geojson"
+    features = [
+        {
+            "type": "Feature",
+            "properties": {},
+            "geometry": {"type": "LineString", "coordinates": [[lon, lat] for lat, lon in line]},
+        }
+        for line in lines
+    ]
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": features}), "utf-8")
+    return rail_graph.build_rail_graph(path)
+
+
+def test_leg_follows_curved_rail_not_the_chord(tmp_path: Path) -> None:
+    # An L-shaped line: north 11.1 km, then east 7.9 km. The chord midpoint is ~4 km off it.
+    graph = _network(tmp_path, [(45.0, 25.0), (45.1, 25.0), (45.1, 25.1)])
+    a, b = (45.0, 25.0), (45.1, 25.1)
+    lat, lon, bearing = rail_graph.rail_position(a, b, 0.5, graph)
+    assert lon == pytest.approx(25.0, abs=1e-6) and 45.08 < lat < 45.09  # still going north
+    assert bearing == pytest.approx(0.0, abs=0.5)
+    lat, lon, bearing = rail_graph.rail_position(a, b, 0.9, graph)
+    assert lat == pytest.approx(45.1, abs=1e-6) and 25.0 < lon < 25.1
+    assert bearing == pytest.approx(90.0, abs=1.0)  # track tangent, heading east
+    leg = rail_graph.shortest_rail_leg(graph, a, b)
+    assert leg is not None and leg.length_km == pytest.approx(11.12 + 7.86, abs=0.1)
+
+
+def test_t_junction_between_sparse_vertices_is_stitched(tmp_path: Path) -> None:
+    # A 2-vertex mainline and a branch starting ~30 m beside its interior (no shared vertex).
+    graph = _network(tmp_path, [(45.0, 25.0), (45.0, 25.2)], [(45.0003, 25.1), (45.1, 25.1)])
+    leg = rail_graph.shortest_rail_leg(graph, (45.0, 25.0), (45.1, 25.1))
+    assert leg is not None
+    assert any(abs(lat - 45.0) < 1e-3 and abs(lon - 25.1) < 1e-3 for lat, lon in leg.points)
+    assert leg.length_km == pytest.approx(7.86 + 11.12, abs=0.2)
+
+
+def test_disconnected_or_long_detour_snaps_to_nearest_rail(tmp_path: Path) -> None:
+    disconnected = _network(tmp_path, [(45.0, 25.0), (45.0, 25.05)], [(45.0, 25.1), (45.0, 25.2)])
+    a, b = (45.0, 25.0), (45.0, 25.2)
+    assert rail_graph.shortest_rail_leg(disconnected, a, b) is None
+    lat, lon, bearing = rail_graph.rail_position(a, b, 0.4, disconnected)
+    assert lat == pytest.approx(45.0, abs=1e-6) and 25.05 <= lon <= 25.1  # snapped onto a rail
+    assert bearing == pytest.approx(90.0, abs=1.0)  # along the rail, towards b
+
+    # Stations 2 km apart across a valley; the rail loops ~25 km around (> 2.5x).
+    loop = _network(tmp_path, [(45.0, 25.0), (45.1, 25.0), (45.1, 25.025), (45.0, 25.025)])
+    a, b = (45.0, 25.0), (45.0, 25.025)
+    assert rail_graph.shortest_rail_leg(loop, a, b) is None
+    lat, lon, _ = rail_graph.rail_position(a, b, 0.5, loop)
+    # The chord midpoint snaps onto the nearest rail: the foot of either arm of the loop.
+    assert lat == pytest.approx(45.0, abs=1e-6)
+    assert min(abs(lon - 25.0), abs(lon - 25.025)) < 1e-6
+
+
+def test_legs_are_cached_per_station_pair(tmp_path: Path) -> None:
+    graph = _network(tmp_path, [(45.0, 25.0), (45.1, 25.0), (45.1, 25.1)])
+    before = rail_graph._cached_leg.cache_info()
+    for fraction in (0.1, 0.5, 0.9):
+        rail_graph.rail_position((45.0, 25.0), (45.1, 25.1), fraction, graph)
+    after = rail_graph._cached_leg.cache_info()
+    assert after.misses - before.misses == 1 and after.hits - before.hits == 2
+
+
+def test_missing_network_falls_back_to_straight_line(tmp_path: Path) -> None:
+    assert rail_graph.load_rail_graph(tmp_path / "absent.geojson") is None
+    lat, lon, bearing = rail_graph.rail_position((45.0, 25.0), (45.0, 25.2), 0.5, graph=None)
+    if rail_graph.load_rail_graph() is None:  # no committed network in this checkout
+        assert (lat, lon) == (45.0, 25.1) and bearing == pytest.approx(90.0, abs=0.1)
