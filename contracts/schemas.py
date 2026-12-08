@@ -596,3 +596,108 @@ class LiveCorridorRailStressResponse(BaseModel):
             "(AGIFER buckling reference 46 °C; EU Reg. 402/2013). Gracefully OFFLINE offline."
         )
     )
+
+
+NationalTrainSourceType = Literal["TIMETABLE_INTERPOLATED", "GPS_AGGREGATED", "DEMO_REPLAY"]
+
+
+class NationalTrainPosition(BaseModel):
+    """Single active Romanian train position for the Ops Console live map (D-76).
+
+    Strictly enforces Guardrail 2 (3-way provenance separation) and Guardrail 6
+    (zero PII via extra="forbid"; sparse single-device GPS never broadcast to Zone 1):
+    - `TIMETABLE_INTERPOLATED` -> `provenance == "MODELED"` (official OGL-ROU-1.0 CFR schedule)
+    - `GPS_AGGREGATED` -> `provenance == "OBSERVED"` + `confidence_class == "HIGH_CONCORDANT"`
+    - `DEMO_REPLAY` -> `provenance == "HYPOTHETICAL"` + `confidence_class == "DEMO_REPLAY"`
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    train_number: str = Field(..., min_length=1, description="e.g., IRN 473, IR 1581, IC 531")
+    train_category: str = Field(..., min_length=1, description="CFR rank (IRN, IR, IC, R, RE)")
+    operator: str = Field(default="CFR Călători", min_length=1)
+    service_date: date = Field(..., description="Origin circulation date (separate from EO date)")
+    origin: str = Field(..., min_length=1)
+    destination: str = Field(..., min_length=1)
+    lat: float = Field(..., ge=43.3, le=48.5)
+    lon: float = Field(..., ge=20.0, le=30.2)
+    bearing_deg: float = Field(default=0.0, ge=0.0, lt=360.0)
+    prev_station: str = Field(..., min_length=1)
+    next_station: str = Field(..., min_length=1)
+    prev_departure_local: str | None = Field(default=None, description="HH:MM local Romania time")
+    next_arrival_local: str | None = Field(default=None, description="HH:MM local Romania time")
+    leg_progress_pct: float = Field(..., ge=0.0, le=100.0)
+    corridor_id: str | None = Field(
+        default=None, description="Deep corridor ID (M300, M800, M500) if currently on one"
+    )
+    segment_id: str | None = Field(
+        default=None, description="Exact ~1 km deep corridor segment_id when linked or bridged"
+    )
+    progress_m: float | None = Field(default=None, ge=0.0)
+    is_anchor_train: bool = Field(default=False)
+    position_source: NationalTrainSourceType
+    provenance: ProvenanceTag
+    confidence_class: Literal["SCHEDULE_ONLY", "HIGH_CONCORDANT", "DEMO_REPLAY"] = "SCHEDULE_ONLY"
+    observation_age_sec: int | None = Field(default=None, ge=0, le=120)
+    ttl_remaining_sec: int | None = Field(default=None, ge=0, le=120)
+
+    @model_validator(mode="after")
+    def _enforce_provenance_and_ttl_invariants(self) -> NationalTrainPosition:
+        if self.position_source == "TIMETABLE_INTERPOLATED":
+            if self.provenance != "MODELED":
+                raise ValueError("TIMETABLE_INTERPOLATED trains must have provenance='MODELED'.")
+            if self.confidence_class != "SCHEDULE_ONLY":
+                raise ValueError(
+                    "TIMETABLE_INTERPOLATED trains must have confidence_class='SCHEDULE_ONLY'."
+                )
+            if self.observation_age_sec is not None or self.ttl_remaining_sec is not None:
+                raise ValueError(
+                    "TIMETABLE_INTERPOLATED trains must not carry live GPS age/TTL counters."
+                )
+        elif self.position_source == "GPS_AGGREGATED":
+            if self.provenance != "OBSERVED":
+                raise ValueError("GPS_AGGREGATED trains must have provenance='OBSERVED'.")
+            if self.confidence_class != "HIGH_CONCORDANT":
+                raise ValueError(
+                    "Guardrail 6: only HIGH_CONCORDANT (>=3 devices) GPS may appear in Zone 1."
+                )
+            if self.observation_age_sec is None or self.ttl_remaining_sec is None:
+                raise ValueError("GPS_AGGREGATED trains must report observation_age_sec & TTL.")
+        elif self.position_source == "DEMO_REPLAY":
+            if self.provenance != "HYPOTHETICAL":
+                raise ValueError("DEMO_REPLAY trains must have provenance='HYPOTHETICAL'.")
+            if self.confidence_class != "DEMO_REPLAY":
+                raise ValueError("DEMO_REPLAY trains must have confidence_class='DEMO_REPLAY'.")
+            if self.observation_age_sec is None or self.ttl_remaining_sec is None:
+                raise ValueError("DEMO_REPLAY trains must report observation_age_sec & TTL.")
+        return self
+
+
+class NationalTrainsResponse(BaseModel):
+    """Envelope returned by `GET /api/internal/national-trains` (D-76)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    generated_at_utc: datetime
+    service_date: date
+    at_local: str = Field(..., pattern=r"^\d{2}:\d{2}$", description="Evaluated Romania time HH:MM")
+    fleet_scope: Literal["FULL_ROMANIA_CFR_XML", "ANCHOR_CORRIDORS_ONLY"]
+    total_catalog_trains: int = Field(..., ge=0)
+    active_train_count: int = Field(..., ge=0)
+    live_bridge_count: int = Field(..., ge=0)
+    corridor_filter: str = Field(default="ALL")
+    trains: list[NationalTrainPosition] = Field(default_factory=list)
+    source: str = Field(
+        default=(
+            'data.gov.ro SNTFC "CFR Calatori" 2025-2026 XML (OGL-ROU-1.0) + '
+            "OSM Romania Stations (ODbL 1.0) + Zone 2 One-Way Anonymized Bridge"
+        )
+    )
+    disclaimer: str = Field(
+        default=(
+            "Timetable positions are MODELED from official OGL-ROU-1.0 CFR schedules (zero "
+            "Infofer CAPTCHA scraping). Live GPS pins (OBSERVED) and Demo Replay pins "
+            "(HYPOTHETICAL) arrive strictly via the anonymized Zone 2->1 bridge and auto-expire "
+            "from RAM after 120 s (GDPR privacy-by-design)."
+        )
+    )
