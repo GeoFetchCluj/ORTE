@@ -105,6 +105,8 @@ interface ThermalMapProps {
   /** True once segments AND the timetable (anchor stretch) have settled. */
   fitReady: boolean;
   onSelectSegment: (segmentId: string | null) => void;
+  /** D-76 3B: segment hovered on the along-track profile chart (map halo). */
+  hoverSegmentId?: string | null;
   /** D-76 live trains (already TTL-filtered: expired bridged pins never reach the map). */
   trains?: NationalTrainPosition[];
   /** Seconds left of the 120 s RAM TTL per bridged train key (`trainKey`). */
@@ -264,6 +266,7 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     rightInset,
     fitReady,
     onSelectSegment,
+    hoverSegmentId = null,
     trains = NO_TRAINS,
     trainTtl = NO_TTL,
     showTrains = true,
@@ -499,6 +502,15 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
             paint: { "line-color": "#7C3AED", "line-width": W(10, 22), "line-opacity": 0.5 },
           },
           {
+            id: "seg-hover-halo",
+            type: "line",
+            source: "segments",
+            minzoom: SEG_MIN_ZOOM,
+            filter: ["==", ["get", "segment_id"], ""],
+            layout: { "line-cap": "round", "line-join": "round" },
+            paint: { "line-color": "#0284C7", "line-width": W(12, 26), "line-opacity": 0.55 },
+          },
+          {
             id: "seg-selected-halo",
             type: "line",
             source: "segments",
@@ -730,10 +742,11 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     const map = mapRef.current;
     if (!map || !ready) return;
     map.setFilter("seg-selected-halo", ["==", ["get", "segment_id"], selectedSegmentId ?? ""]);
+    map.setFilter("seg-hover-halo", ["==", ["get", "segment_id"], hoverSegmentId ?? ""]);
     map.setFilter("seg-shared-halo", ["in", ["get", "segment_id"], ["literal", sharedNeighborIds]]);
     map.setFilter("seg-focus-halo", ["in", ["get", "segment_id"], ["literal", focusIds]]);
     map.setFilter("national-selected-halo", ["==", ["get", "macro_id"], selectedMacroId ?? ""]);
-  }, [ready, selectedSegmentId, sharedNeighborIds, focusIds, selectedMacroId]);
+  }, [ready, selectedSegmentId, sharedNeighborIds, focusIds, selectedMacroId, hoverSegmentId]);
 
   useEffect(() => {
     const map = mapRef.current;

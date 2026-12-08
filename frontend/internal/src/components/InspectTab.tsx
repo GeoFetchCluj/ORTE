@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   AGIFER_BUCKLING_REFERENCE_C,
   CFR_HEAT_MEASURE_C,
@@ -95,6 +95,19 @@ interface InspectTabProps {
   liveRail: { row: LiveRailStressSegment | null; anchors: number } | null;
   /** D-67 corridor roll-up of today's modeled rail, while Today · Rail is on. */
   liveRailSummary: { s: LiveRailSummary; fetchedAt: string } | null;
+  /** D-76 along-track profile + train lookahead for the open deep corridor (null in Macro). */
+  deck?: ReactNode;
+  /** D-76 one-click printable inspection brief for the open corridor. */
+  onExportBrief?: (() => void) | null;
+}
+
+function ExportBriefButton({ onExport }: { onExport?: (() => void) | null }) {
+  if (!onExport) return null;
+  return (
+    <button type="button" className="btn-brief" onClick={onExport} title="Open a print-ready inspection brief for this corridor (works offline)">
+      Export brief
+    </button>
+  );
 }
 
 /** Primary anchor corridor (IRN 473 timetable + Brazi–Buftea sub-pixel proof). */
@@ -141,9 +154,12 @@ export function InspectTab(p: InspectTabProps) {
           </h2>
           <div className="hero-id num">{segment.segment_id}</div>
         </div>
-        <button type="button" className="icon-btn" onClick={() => p.onSelectSegment(null)} aria-label="Clear selection (Esc)" title="Clear selection (Esc)">
-          <IconClose />
-        </button>
+        <div className="hero-actions">
+          <ExportBriefButton onExport={p.onExportBrief} />
+          <button type="button" className="icon-btn" onClick={() => p.onSelectSegment(null)} aria-label="Clear selection (Esc)" title="Clear selection (Esc)">
+            <IconClose />
+          </button>
+        </div>
       </header>
 
       {p.liveRail && (
@@ -156,7 +172,10 @@ export function InspectTab(p: InspectTabProps) {
       )}
 
       {!obs ? (
-        <Callout tone="gray">No Landsat 9 observation for this segment in the selected scene.</Callout>
+        <>
+          <Callout tone="gray">No Landsat 9 observation for this segment in the selected scene.</Callout>
+          {p.deck}
+        </>
       ) : (
         <>
           {/* Lead: one number, one sentence --------------------------------------------- */}
@@ -213,6 +232,8 @@ export function InspectTab(p: InspectTabProps) {
               (<span className="num">{compactIds(p.sharedNeighborIds)}</span>). One finding, not {p.sharedNeighborIds.length + 1}.
             </Callout>
           )}
+
+          {p.deck}
 
           <Sharpening
             segmentId={segment.segment_id}
@@ -784,7 +805,10 @@ function CorridorOverview(p: InspectTabProps) {
             · {o.sceneTotal} segments of 1 km
           </div>
         </div>
-        <Prov tag="OBSERVED" />
+        <div className="hero-actions">
+          <Prov tag="OBSERVED" />
+          <ExportBriefButton onExport={p.onExportBrief} />
+        </div>
       </header>
       {p.liveRailSummary && <LiveRailSummaryLine s={p.liveRailSummary.s} fetchedAt={p.liveRailSummary.fetchedAt} />}
       <LiveConditionsCard load={p.liveConditions} corridorFilter={id} onRefresh={p.onRefreshLive} />
@@ -811,6 +835,7 @@ function CorridorOverview(p: InspectTabProps) {
           </div>
         )}
       </div>
+      {p.deck}
       <p className="takeaway">
         {o.sceneTotal - o.sceneValid > 0
           ? `${o.sceneTotal - o.sceneValid} segment${o.sceneTotal - o.sceneValid === 1 ? " is" : "s are"} too cloudy in ${

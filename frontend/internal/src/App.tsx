@@ -27,10 +27,12 @@ import { FIXTURE_HAZARDS } from "./data/fixtures";
 import { HazardsTab } from "./components/HazardsTab";
 import { IconPanel } from "./components/icons";
 import { InspectTab } from "./components/InspectTab";
+import { CorridorProfileChart } from "./components/CorridorProfileChart";
 import { FleetHud, TrainCard, TrainsPill, useNationalTrains, useTrainSelection } from "./components/LiveTrains";
+import { TrainLookahead } from "./components/TrainLookahead";
 import { RouteTab } from "./components/RouteTab";
 import { Scoreboard } from "./components/Scoreboard";
-import { SimulateTab } from "./components/SimulateTab";
+import { SimulateTab, type WhatIfPreset } from "./components/SimulateTab";
 import { ThermalMap, type ThermalMapHandle } from "./components/ThermalMap";
 import { Info, Prov } from "./components/ui";
 import {
@@ -95,7 +97,11 @@ import {
   type RailMapMode,
 } from "./lib/liveRail";
 import { T_NEUTRAL_DEFAULT_C } from "./lib/physics";
-import { DEFAULT_SHOW_TRAINS, PEAK_TIME, isHhmm, trainKey, type TrainTimeMode } from "./lib/trains";
+import { DEFAULT_SHOW_TRAINS, PEAK_TIME, TRAIN_STYLE, isHhmm, trainKey, type TrainTimeMode } from "./lib/trains";
+import { buildBriefHtml, briefFilename, openBrief, rankPriorities } from "./lib/exportBrief";
+import { aheadSlice, capAheadRequest, corridorTrain, lookaheadStats, travelDirection } from "./lib/lookahead";
+import { buildProfile, orderSegments, trainKm } from "./lib/profile";
+import { localWhatIf } from "./lib/simulators";
 import { buildRows, computeLocalKpis } from "./lib/scoreboard";
 import { anchorRange, anchorSegments, formatUtc } from "./lib/schedule";
 import type { SharpeningLoad } from "./lib/sharpening";
@@ -210,6 +216,9 @@ export function App() {
   });
   const fleet = useNationalTrains(trainMode, trainTime);
   const trainSel = useTrainSelection();
+  // D-76 3B: chart hover → map halo; lookahead → pre-filled HYPOTHETICAL What-If.
+  const [hoverSegId, setHoverSegId] = useState<string | null>(null);
+  const [whatIfPreset, setWhatIfPreset] = useState<WhatIfPreset | null>(null);
   const [view, setView] = useState<"map" | "scoreboard">(() => (params.get("view") === "scoreboard" ? "scoreboard" : "map"));
   const [board, setBoard] = useState<
     | { state: "idle" | "loading" }
@@ -459,8 +468,10 @@ export function App() {
   const segmentIds = useMemo(() => segments.map((s) => s.segment_id), [segments]);
   const segmentsReady = segmentsLoad.state === "ok" && heatLoad.state === "ok";
   const riskStarted = useRef(false);
+  // D-76: the M300 lookahead and brief count independent signals too, so the open M300 corridor loads them.
+  const wantRisk = tab === "hazards" || (view === "map" && mode === "MICRO" && activeCorridorId === ANALYSIS_CORRIDOR);
   useEffect(() => {
-    if (tab !== "hazards" || riskStarted.current || !segmentsReady) return;
+    if (!wantRisk || riskStarted.current || !segmentsReady) return;
     riskStarted.current = true;
     setRisk({ state: "loading" });
     const day = analysisObs.filter((o) => o.pass_type === "DAY");
@@ -487,7 +498,7 @@ export function App() {
         riskStarted.current = false;
         setRisk({ state: "idle" });
       });
-  }, [tab, segmentsReady, segmentIds, analysisObs]);
+  }, [wantRisk, segmentsReady, segmentIds, analysisObs]);
 
   const signalMap = risk.state === "ok" ? risk.map : null;
   const counted = useMemo(
@@ -512,11 +523,41 @@ export function App() {
   }, [signalMap]);
   const selectedSignals = selectedId && signalMap ? (signalMap.get(selectedId) ?? null) : null;
 
+  // --- D-76 3B along-track profile + lookahead ahead of the corridor train ---------------------
+  const railOnMicro = railMode === "RAIL_TODAY" && railAvailable && mode !== "MACRO";
+  const profileRows = useMemo(
+    () => buildProfile(activeSegments, sceneObs, railOnMicro ? railIndex : null),
+    [activeSegments, sceneObs, railOnMicro, railIndex],
+  );
+  const profileIndex = useMemo(() => new Map(profileRows.map((r) => [r.segment_id, r])), [profileRows]);
+  const orderedActive = useMemo(() => orderSegments(activeSegments), [activeSegments]);
+  const activeIdSet = useMemo(() => new Set(activeSegments.map((s) => s.segment_id)), [activeSegments]);
+  const laTrain = corridorTrain(fleet.trains, activeCorridorId, activeIdSet, trainSel.selectedKey, trainKey);
+  const laSlice = useMemo(() => {
+    if (!laTrain?.segment_id) return null;
+    const idx = orderedActive.findIndex((s) => s.segment_id === laTrain.segment_id);
+    if (idx < 0) return null;
+    return aheadSlice(orderedActive, laTrain.segment_id, travelDirection(orderedActive, idx, laTrain.bearing_deg), laTrain.progress_m);
+  }, [laTrain, orderedActive]);
+  const corridorSignals = activeCorridorId === ANALYSIS_CORRIDOR ? signalMap : null;
+  const signalsState = activeCorridorId !== ANALYSIS_CORRIDOR ? "unscreened" : signalMap ? "ok" : "loading";
+  const laStats = useMemo(
+    () => (laSlice ? lookaheadStats(laSlice, profileIndex, corridorSignals, enabledLayers) : null),
+    [laSlice, profileIndex, corridorSignals, enabledLayers],
+  );
+  const capRequest = laTrain && laSlice && laStats ? capAheadRequest(laTrain.train_number, laSlice, laStats.railAtLeast46) : null;
+  const towards = laSlice && orderedActive.length
+    ? laSlice.direction === 1
+      ? orderedActive[orderedActive.length - 1].to_station
+      : orderedActive[0].from_station
+    : "";
+  const presetIds = tab === "simulate" && whatIfPreset ? whatIfPreset.req.restrictions.map((r) => r.segment_id) : [];
+
   const grayAnchorIds = useMemo(
     () => anchorList.filter((id) => thermalStatus(sceneObs.get(id)) !== "VALID"),
     [anchorList, sceneObs],
   );
-  const focusIds = story === 3 ? grayAnchorIds : tab === "hazards" && hazardFilter ? matchingIds : [];
+  const focusIds = story === 3 ? grayAnchorIds : tab === "hazards" && hazardFilter ? matchingIds : presetIds;
 
   // The scoreboard takes the full width for the jury; the drawer comes back on exit.
   const drawerBeforeBoard = useRef<boolean | null>(null);
@@ -656,6 +697,62 @@ export function App() {
     trainSel.clear();
     flash(`${expiredKey.split("|")[0]} is no longer on the map (bridged pin expired after 120 s, or the train finished its run).`);
   }, [expiredKey, trainSel, flash]);
+
+  /** D-76 lookahead → Simulate with the exact hot segments ahead pre-selected (HYPOTHETICAL). */
+  const simulateCapAhead = useCallback(() => {
+    if (!capRequest || !laTrain) return;
+    setWhatIfPreset({ req: capRequest, context: `ahead of ${laTrain.train_number} towards ${towards}`, nonce: Date.now() });
+    setStory(null);
+    setTab("simulate");
+    setDrawerOpen(true);
+  }, [capRequest, laTrain, towards]);
+
+  /** D-76 one-click print-ready inspection brief for the open corridor (offline, no network). */
+  const exportBrief = useCallback(() => {
+    const c = corridors.find((x) => x.corridor_id === activeCorridorId) ?? null;
+    const segById = new Map(activeSegments.map((x) => [x.segment_id, x]));
+    const rows = profileRows.map((r) => ({ ...r, officialCfrKm: segById.get(r.segment_id)?.official_cfr_km ?? null }));
+    const laSeg = laTrain?.segment_id ? segById.get(laTrain.segment_id) : undefined;
+    const generatedAtUtc = new Date().toISOString();
+    const m300Date = activeCorridorId === ANALYSIS_CORRIDOR && schedule ? { train_number: TRAIN_NUMBER, service_date: schedule.trip_key.service_date } : null;
+    const html = buildBriefHtml({
+      generatedAtUtc,
+      corridor: {
+        id: activeCorridorId,
+        name: c ? c.name.replace(/^Corridor \w+ \(|\)$/g, "") : activeCorridorId,
+        lengthKm: profileRows.length ? profileRows[profileRows.length - 1].endKm - profileRows[0].startKm : 0,
+        segmentCount: profileRows.length,
+        anchorTrain: c?.anchor_train ?? null,
+      },
+      scene: { dates: activeView.dates, sceneIds: activeView.sceneIds, passType },
+      trainDate: laTrain ? { train_number: laTrain.train_number, service_date: laTrain.service_date } : m300Date,
+      train: laTrain
+        ? {
+            train_number: laTrain.train_number,
+            origin: laTrain.origin,
+            destination: laTrain.destination,
+            service_date: laTrain.service_date,
+            positionLabel: TRAIN_STYLE[laTrain.position_source].legend,
+            provenance: laTrain.provenance,
+            segment_id: laTrain.segment_id,
+            km: laSeg ? trainKm(laSeg, laTrain.progress_m) : null,
+          }
+        : null,
+      railSource: railOnMicro ? "TODAY_WEATHER" : "SCENE_WEATHER",
+      priorities: rankPriorities(rows, corridorSignals, enabledLayers),
+      signalsNote:
+        activeCorridorId !== ANALYSIS_CORRIDOR
+          ? "Independent hazard signals are screened on M300 only: the signals column reads 'not screened'."
+          : !corridorSignals
+            ? "Hazard signals were still loading at export time: the signals column reads 'not screened'."
+            : risk.state === "ok" && risk.origin === "OFFLINE_FIXTURE"
+              ? "Hazard signals were computed offline from the DEMO_FIXTURE rows."
+              : null,
+      lookahead: laSlice && laStats ? { slice: laSlice, stats: laStats, whatIf: capRequest ? localWhatIf(capRequest) : null } : null,
+    });
+    const how = openBrief(html, briefFilename(activeCorridorId, generatedAtUtc));
+    flash(how === "opened" ? "Inspection brief opened in a new tab: use Print / Save as PDF there." : "Pop-up blocked: the inspection brief was downloaded as an HTML file.");
+  }, [corridors, activeCorridorId, activeSegments, profileRows, laTrain, schedule, activeView, passType, railOnMicro, corridorSignals, enabledLayers, risk, laSlice, laStats, capRequest, flash]);
 
   /** From a macro card down to the 100 m corridor: nearest M300 segment, or Brazi–Buftea. */
   const deepInspect = useCallback(
@@ -818,6 +915,44 @@ export function App() {
   /** Today · Rail colours the 100 m view only; the Macro view is always the 1 km satellite layer. */
   const railToday = railMode === "RAIL_TODAY" && railAvailable && !macro;
   const pill = railToday ? liveRailPill(activeCorridorId) : { ...scalePill(mode, activeCorridorId), provenance: "OBSERVED" as const };
+  const laSeg = laTrain?.segment_id ? activeSegments.find((x) => x.segment_id === laTrain.segment_id) : undefined;
+  const deck =
+    !macro && profileRows.length ? (
+      <>
+        <CorridorProfileChart
+          corridorId={activeCorridorId}
+          rows={profileRows}
+          railSource={railOnMicro ? "TODAY_WEATHER" : "SCENE_WEATHER"}
+          selectedId={selectedId}
+          train={
+            laTrain && laSeg
+              ? { label: laTrain.train_number, km: trainKm(laSeg, laTrain.progress_m), color: TRAIN_STYLE[laTrain.position_source].color, provenance: laTrain.provenance }
+              : null
+          }
+          window={laSlice ? [laSlice.fromKm, laSlice.toKm] : null}
+          onHover={setHoverSegId}
+          onSelect={focusSegment}
+        />
+        {laTrain && laSlice && laStats ? (
+          <TrainLookahead
+            train={laTrain}
+            slice={laSlice}
+            stats={laStats}
+            towards={towards}
+            railToday={railOnMicro}
+            signalsState={signalsState}
+            hotCount={capRequest?.restrictions.length ?? 0}
+            onSimulate={capRequest ? simulateCapAhead : null}
+            onFocusSegment={focusSegment}
+          />
+        ) : (
+          <p className="muted small la-empty">
+            No train with a known position on {activeCorridorId} right now, so there is no lookahead.
+            {fleet.origin === "OFFLINE_FIXTURE" ? " Offline: press 10:15 Peak on the map to replay the Demo Day snapshot." : ""}
+          </p>
+        )}
+      </>
+    ) : null;
   const archiveList = archiveScenes(scenes);
   const recentList = recentScenes(scenes);
   const sceneLabel = (s: (typeof scenes)[number]) => `${s.acq_time_utc.slice(0, 10)} · ${s.scene_id.slice(10, 16)} · ${s.valid}/${s.total} clear`;
@@ -978,6 +1113,7 @@ export function App() {
               rightInset={0}
               fitReady={segmentsLoad.state === "ok" && trainLoad.state !== "loading"}
               onSelectSegment={selectSegment}
+              hoverSegmentId={hoverSegId}
               trains={fleet.trains}
               trainTtl={fleet.ttl}
               showTrains={showTrains}
@@ -1352,10 +1488,19 @@ export function App() {
                     ? { s: summarizeLiveRail(railIndex, activeCorridorId), fetchedAt: liveRail.data.fetched_at_utc }
                     : null
                 }
+                deck={deck}
+                onExportBrief={!macro && profileRows.length ? exportBrief : null}
               />
             )}
             {tab === "simulate" && (
-              <SimulateTab role={role} selectedSegmentId={selectedId} anchorKm={anchorKm} anchorFirstSegmentId={anchorList[0] ?? null} />
+              <SimulateTab
+                role={role}
+                selectedSegmentId={selectedId}
+                anchorKm={anchorKm}
+                anchorFirstSegmentId={anchorList[0] ?? null}
+                preset={whatIfPreset}
+                onClearPreset={() => setWhatIfPreset(null)}
+              />
             )}
             {tab === "hazards" && (
               <HazardsTab

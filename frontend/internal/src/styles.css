@@ -983,6 +983,70 @@ button.stop-btn:hover { background: var(--surface-2); }
   .train-card { animation-name: fade; }
 }
 
+/* ===================================================================== D-76 3B profile · lookahead · brief */
+.hero-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.btn-brief {
+  height: 28px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 7px; background: var(--surface);
+  color: var(--ink); font-weight: 650; font-size: var(--t-sm); white-space: nowrap; transition: border-color var(--ease), background var(--ease);
+}
+.btn-brief:hover { border-color: var(--ink-2); background: var(--surface-2); }
+.btn-hypo {
+  border: 1px dashed var(--hyp); border-radius: 7px; min-height: 32px; padding: 4px 12px; background: var(--hyp-bg);
+  color: var(--hyp); font-weight: 700; font-size: 13px; transition: background var(--ease);
+}
+.btn-hypo:hover:not(:disabled) { background: #ede7ff; }
+.btn-hypo:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* along-track profile */
+.profile { gap: 6px; }
+.pf-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--t-xs); color: var(--ink-2); }
+.pf-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.pf-sw { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
+.pf-sw-lst { background: var(--obs); }
+.pf-sw-rail { background: var(--mod); }
+.pf-sw-gray { height: 10px; background: repeating-linear-gradient(45deg, #9ca3af 0 1.4px, #eef0f3 1.4px 4px); }
+.pf-svg { width: 100%; height: auto; display: block; overflow: visible; touch-action: none; }
+.pf-grid line { stroke: var(--line); stroke-width: 1; }
+.pf-grid text, .pf-tick { font-size: 9px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.pf-gray { opacity: 0.9; }
+.pf-missing { fill: #f3f4f6; }
+.pf-ahead { fill: var(--hyp-bg); stroke: none; opacity: 0.9; }
+.pf-ref line { stroke-width: 1.2; stroke-dasharray: 4 3; }
+.pf-ref text { font-size: 9px; font-weight: 700; }
+.pf-ref-46 line { stroke: #b45309; } .pf-ref-46 text { fill: #92400e; }
+.pf-ref-50 line { stroke: #b91c1c; } .pf-ref-50 text { fill: #991b1b; }
+.pf-lst { fill: none; stroke: var(--obs); stroke-width: 2; stroke-linejoin: round; }
+.pf-rail { fill: none; stroke: var(--mod); stroke-width: 1.4; stroke-linejoin: round; opacity: 0.85; }
+.pf-focus line { stroke: var(--ink); stroke-width: 1; stroke-dasharray: 2 2; opacity: 0.6; }
+.pf-dot-lst { fill: var(--obs); stroke: #fff; stroke-width: 1.5; }
+.pf-dot-rail { fill: var(--mod); stroke: #fff; stroke-width: 1.5; }
+.pf-dot-sel { fill: none; stroke: var(--ink); stroke-width: 2; }
+.pf-train { transition: transform 900ms cubic-bezier(0.2, 0, 0, 1); }
+.pf-train line { stroke: currentColor; stroke-width: 1.6; }
+.pf-train path { fill: currentColor; }
+.pf-train text { font-size: 9px; font-weight: 800; fill: currentColor; }
+.pf-hit { fill: transparent; cursor: crosshair; outline: none; }
+.pf-hit:focus-visible { stroke: var(--accent); stroke-width: 1.5; }
+.pf-readout { display: flex; flex-wrap: wrap; gap: 4px 10px; min-height: 18px; font-size: var(--t-sm); color: var(--ink-2); }
+.pf-gray-txt { color: var(--gray-ink); }
+
+/* lookahead strip */
+.lookahead { gap: 8px; }
+.la-sub { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: -4px; }
+.la-sw { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.la-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 6px; }
+.la-tile { display: flex; flex-direction: column; gap: 2px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); min-width: 0; }
+.la-k { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: var(--t-xs); color: var(--ink-2); font-weight: 650; }
+.la-k .prov { font-size: 9px; padding: 0 3px; }
+.la-v { font-size: 17px; font-weight: 780; color: var(--ink); }
+.la-v.la-hot { color: var(--danger); }
+.la-v.la-gray { color: var(--gray-ink); }
+.la-s { font-size: var(--t-xs); color: var(--muted); }
+.la-list { color: var(--ink-2); }
+.la-actions { display: flex; align-items: center; gap: 8px; }
+.la-empty { padding: 2px 2px 0; }
+@media (prefers-reduced-motion: reduce) { .pf-train { transition: none; } }
+
 @keyframes fadein { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
