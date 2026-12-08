@@ -1,24 +1,29 @@
 import { useState } from "react";
 import {
   AlertTriangle,
+  ArrowRightLeft,
   ChevronDown,
   ChevronUp,
   Clock,
   FlaskConical,
+  Globe2,
   Navigation,
   Radio,
   ShieldCheck,
   Sparkles,
   X,
 } from "lucide-react";
+import { isDeepCorridor } from "../data/fixtures";
 import {
   CONFIDENCE_META,
   PROVENANCE_META,
   SOURCE_TYPE_META,
   STALENESS_EXPIRY_SEC,
+  TRAIN_CATEGORY_META,
   buildPassengerHeadline,
   formatAgeSeconds,
   getCorridorRouteSummary,
+  getTrainCategoryCode,
   isDemoReplaySupported,
   type ResolvedTelemetryState,
 } from "../services/telemetryLogic";
@@ -38,6 +43,7 @@ interface PositionStatusCardProps {
   isSharingGps: boolean;
   onRequestShareGps: () => void;
   onTryDemoReplay: () => void;
+  onSwitchToIrn473: () => void;
   onExitDemo: () => void;
 }
 
@@ -50,6 +56,7 @@ export function PositionStatusCard({
   isSharingGps,
   onRequestShareGps,
   onTryDemoReplay,
+  onSwitchToIrn473,
   onExitDemo,
 }: PositionStatusCardProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -68,6 +75,8 @@ export function PositionStatusCard({
     infoferSnapshot
   );
 
+  const isCorridor = isDeepCorridor(schedule.corridor_id);
+  const rankMeta = TRAIN_CATEGORY_META[getTrainCategoryCode(schedule.trip_key.train_number)];
   const isVolatileGps =
     effective.source_type === "GPS_AGGREGATED" || effective.source_type === "DEMO_REPLAY";
   const isHypothetical = effective.provenance === "HYPOTHETICAL";
@@ -125,11 +134,17 @@ export function PositionStatusCard({
         </div>
       )}
 
-      {/* Top identity row: Train badge + Corridor pill + Route */}
+      {/* Top identity row: Train badge + Corridor / All Romania pill + Route */}
       <div className="hero-identity-row">
         <div className="hero-badges-col">
-          <span className="train-badge">{schedule.trip_key.train_number}</span>
-          <span className="corridor-chip">{schedule.corridor_id}</span>
+          <span className={`train-badge train-badge--${rankMeta.tone}`}>
+            {schedule.trip_key.train_number}
+          </span>
+          {isCorridor ? (
+            <span className="corridor-chip">{schedule.corridor_id}</span>
+          ) : (
+            <span className="corridor-chip corridor-chip--national">All RO</span>
+          )}
         </div>
         <div className="route-copy">
           <h2 className="route-title">{corridorTitle}</h2>
@@ -195,31 +210,51 @@ export function PositionStatusCard({
         </div>
       )}
 
-      {/* Primary + Secondary Consumer CTAs */}
-      <div className="hero-actions">
-        {!isSharingGps ? (
-          <button type="button" className="btn-hero-primary" onClick={onRequestShareGps}>
-            <Navigation size={16} aria-hidden="true" />
-            <span>Share My Location (Optional)</span>
-          </button>
-        ) : (
-          <div className="hero-sharing-chip" role="status">
-            <span className="live-dot-pulse" aria-hidden="true" />
-            <span>Location sharing active — stop anytime below</span>
-          </div>
-        )}
+      {/* Primary + Secondary Consumer CTAs (Strict Deep-Corridor GPS Scoping per D-81) */}
+      {isCorridor ? (
+        <div className="hero-actions">
+          {!isSharingGps ? (
+            <button type="button" className="btn-hero-primary" onClick={onRequestShareGps}>
+              <Navigation size={16} aria-hidden="true" />
+              <span>Share My Location (Optional)</span>
+            </button>
+          ) : (
+            <div className="hero-sharing-chip" role="status">
+              <span className="live-dot-pulse" aria-hidden="true" />
+              <span>Location sharing active — stop anytime below</span>
+            </div>
+          )}
 
-        <button type="button" className="btn-hero-secondary" onClick={onTryDemoReplay}>
-          <FlaskConical size={16} aria-hidden="true" />
-          <span>
-            {isHypothetical
-              ? "Demo Controls"
-              : supportsDemo
-                ? "Try Demo Replay"
-                : "Run M300 Demo (IRN 473)"}
-          </span>
-        </button>
-      </div>
+          <button type="button" className="btn-hero-secondary" onClick={onTryDemoReplay}>
+            <FlaskConical size={16} aria-hidden="true" />
+            <span>
+              {isHypothetical
+                ? "Demo Controls"
+                : supportsDemo
+                  ? "Try Demo Replay"
+                  : "Run M300 Demo (IRN 473)"}
+            </span>
+          </button>
+        </div>
+      ) : (
+        <div className="non-corridor-banner" role="status">
+          <div className="non-corridor-banner-head">
+            <Globe2 size={16} aria-hidden="true" />
+            <p className="non-corridor-banner-copy">
+              <strong>Official CFR Schedule</strong> · Voluntary GPS crowdsourcing &amp; Demo Replay
+              are enabled on deep corridors <strong>M300, M800 &amp; M500</strong>.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn-hero-secondary"
+            onClick={onSwitchToIrn473}
+          >
+            <ArrowRightLeft size={15} aria-hidden="true" />
+            <span>Switch to IRN 473</span>
+          </button>
+        </div>
+      )}
 
       {/* Progressive Disclosure: Collapsible Data Source & Privacy Details */}
       <div className="details-disclosure">
@@ -275,9 +310,15 @@ export function PositionStatusCard({
                 </dd>
               </div>
               <div className="tech-meta-row">
-                <dt>OSM Segment &amp; Progress</dt>
+                <dt>{isCorridor ? "OSM Segment & Progress" : "Route Scope"}</dt>
                 <dd className="tabular-nums">
-                  <code>{effective.segment_id}</code> · {Math.round(effective.progress_m)} m
+                  {isCorridor ? (
+                    <>
+                      <code>{effective.segment_id}</code> · {Math.round(effective.progress_m)} m
+                    </>
+                  ) : (
+                    <>Official All-Romania CFR stops ({schedule.stops.length} stations)</>
+                  )}
                 </dd>
               </div>
               <div className="tech-meta-row">

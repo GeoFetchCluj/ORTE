@@ -8,7 +8,7 @@ import {
   RotateCcw,
   StepForward,
 } from "lucide-react";
-import { DEMO_REPLAY_STEP_LABELS } from "../data/fixtures";
+import { DEMO_REPLAY_STEP_LABELS, isDeepCorridor } from "../data/fixtures";
 import {
   STALENESS_EXPIRY_SEC,
   formatAgeSeconds,
@@ -100,9 +100,20 @@ export function DemoReplayDrawer({
               <strong>IRN 473 (M300)</strong>
             </p>
             <p className="demo-scoped-copy">
-              You are currently viewing <strong>{trainNumber}</strong> ({corridorId}), which runs in
-              official CFR schedule-first &amp; live voluntary GPS modes. Switch to{" "}
-              <strong>IRN 473</strong> to run the 5-step Brazi–Buftea Demo Replay without error.
+              {isDeepCorridor(corridorId) ? (
+                <>
+                  You are currently viewing <strong>{trainNumber}</strong> ({corridorId}), which
+                  runs in official CFR schedule-first &amp; live voluntary GPS modes. Switch to{" "}
+                  <strong>IRN 473</strong> to run the 5-step Brazi–Buftea Demo Replay without error.
+                </>
+              ) : (
+                <>
+                  You are viewing <strong>{trainNumber}</strong> (All Romania · Official CFR
+                  Schedule). Voluntary GPS crowdsourcing &amp; Demo Replay are enabled on deep
+                  corridors <strong>M300, M800 &amp; M500</strong>. Switch to{" "}
+                  <strong>IRN 473</strong> to run the 5-step Brazi–Buftea Demo Replay.
+                </>
+              )}
             </p>
             <button
               type="button"

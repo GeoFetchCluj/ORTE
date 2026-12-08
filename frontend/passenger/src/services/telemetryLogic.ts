@@ -3,6 +3,7 @@ import {
   DEMO_REPLAY_TRAIN,
   M300_STATION_ANCHORS,
   buildScheduleFirstTelemetry,
+  isDeepCorridor,
 } from "../data/fixtures";
 import type {
   AggregatedTrainTelemetry,
@@ -16,6 +17,37 @@ import type {
 
 export const AGGREGATION_WINDOW_SEC = 60;
 export const STALENESS_EXPIRY_SEC = 120;
+
+export type TrainCategoryCode = "IC" | "IRN" | "IR" | "R";
+
+export interface TrainCategoryMeta {
+  code: TrainCategoryCode;
+  label: string;
+  tone: "navy" | "indigo" | "teal" | "slate";
+}
+
+export const TRAIN_CATEGORY_META: Record<TrainCategoryCode, TrainCategoryMeta> = {
+  IC: { code: "IC", label: "InterCity", tone: "navy" },
+  IRN: { code: "IRN", label: "InterRegio Night", tone: "indigo" },
+  IR: { code: "IR", label: "InterRegio", tone: "teal" },
+  R: { code: "R", label: "Regio", tone: "slate" },
+};
+
+export function getTrainCategoryCode(trainNumber: string): TrainCategoryCode {
+  const norm = trainNumber.trim().toUpperCase();
+  if (norm.startsWith("IRN")) return "IRN";
+  if (norm.startsWith("IC")) return "IC";
+  if (norm.startsWith("IR")) return "IR";
+  if (norm.startsWith("RE") || norm.startsWith("R-") || norm.startsWith("R ")) return "R";
+  return "R";
+}
+
+const ANCHOR_TRAIN_KEYS = new Set(["IRN473", "473", "IR1581", "1581", "IR1661", "1661"]);
+
+export function isAnchorTrainNumber(trainNumber: string): boolean {
+  const norm = trainNumber.toUpperCase().replace(/[^0-9A-Z]/g, "");
+  return ANCHOR_TRAIN_KEYS.has(norm);
+}
 
 export function isDemoReplaySupported(trainNumber: string): boolean {
   const norm = trainNumber.toUpperCase().replace(/[^0-9A-Z]/g, "");
@@ -173,8 +205,9 @@ export function getCorridorRouteSummary(schedule: TrainSchedule): {
   corridorTitle: string;
   originNote: string | null;
 } {
-  if (schedule.corridor_id === "M300") {
-    const cleanOrig = cleanStationName(schedule.origin);
+  const cleanOrig = cleanStationName(schedule.origin);
+  const cleanDest = cleanStationName(schedule.destination);
+  if (isDemoReplaySupported(schedule.trip_key.train_number) && schedule.corridor_id === "M300") {
     return {
       corridorTitle: "Brașov → București Nord",
       originNote:
@@ -183,17 +216,27 @@ export function getCorridorRouteSummary(schedule: TrainSchedule): {
           : `${schedule.trip_key.operator} · Corridor M300`,
     };
   }
-  const cleanOrig = cleanStationName(schedule.origin);
-  const cleanDest = cleanStationName(schedule.destination);
-  if (schedule.corridor_id === "M500") {
+  if (isAnchorTrainNumber(schedule.trip_key.train_number) && schedule.corridor_id === "M500") {
     return {
       corridorTitle: `${cleanOrig} → ${cleanDest}`,
       originNote: `M500 deep corridor via Ploiești Sud, Buzău & Focșani · ${schedule.trip_key.operator}`,
     };
   }
+  if (isAnchorTrainNumber(schedule.trip_key.train_number) && schedule.corridor_id === "M800") {
+    return {
+      corridorTitle: `${cleanOrig} → ${cleanDest}`,
+      originNote: `M800 corridor via Lehliu, Fetești & Medgidia · ${schedule.trip_key.operator}`,
+    };
+  }
+  if (isDeepCorridor(schedule.corridor_id)) {
+    return {
+      corridorTitle: `${cleanOrig} → ${cleanDest}`,
+      originNote: `Corridor ${schedule.corridor_id} linked · ${schedule.trip_key.operator}`,
+    };
+  }
   return {
     corridorTitle: `${cleanOrig} → ${cleanDest}`,
-    originNote: `M800 corridor via Lehliu, Fetești & Medgidia · ${schedule.trip_key.operator}`,
+    originNote: `All Romania · Official CFR Schedule · ${schedule.trip_key.operator}`,
   };
 }
 
@@ -343,11 +386,15 @@ export function projectLatLonToSegment(
 
 /**
  * Computes [lon, lat] for the MapLibre train pin given current AggregatedTrainTelemetry.
+ * Supports both deep corridors (589 real 100 m segments) and any All-Romania schedule
+ * with WGS84 stop coordinates (`lat`/`lon`).
  */
 export function resolveTrainMarkerCoords(
   telemetry: AggregatedTrainTelemetry,
   segments: RailSegment[],
-  corridorId = "M300"
+  corridorId = "M300",
+  schedule?: TrainSchedule | null,
+  positionStopIndex?: number | null
 ): {
   lon: number;
   lat: number;
@@ -390,6 +437,60 @@ export function resolveTrainMarkerCoords(
     };
   }
 
+  // Non-corridor All-Romania trains: honor P5 D-81a X-ORTE-Position-Stop-Index or geolocated stops
+  if (!isDeepCorridor(corridorId) && schedule) {
+    const indexedStop =
+      typeof positionStopIndex === "number" &&
+      positionStopIndex >= 0 &&
+      positionStopIndex < schedule.stops.length
+        ? schedule.stops[positionStopIndex]
+        : null;
+    if (
+      indexedStop &&
+      typeof indexedStop.lat === "number" &&
+      Number.isFinite(indexedStop.lat) &&
+      typeof indexedStop.lon === "number" &&
+      Number.isFinite(indexedStop.lon)
+    ) {
+      const cleanName = cleanStationName(indexedStop.station_name);
+      return {
+        lon: indexedStop.lon,
+        lat: indexedStop.lat,
+        segmentLabel: `${cleanName} (Official Schedule)`,
+        areaLabel: cleanName,
+        matchedSegment: null,
+      };
+    }
+
+    const geoStops = schedule.stops.filter(
+      (s): s is typeof s & { lat: number; lon: number } =>
+        typeof s.lat === "number" &&
+        Number.isFinite(s.lat) &&
+        typeof s.lon === "number" &&
+        Number.isFinite(s.lon)
+    );
+    const stopAnchor =
+      geoStops.find((s) => s.segment_id && s.segment_id === telemetry.segment_id) ?? geoStops[0];
+    if (stopAnchor) {
+      const cleanName = cleanStationName(stopAnchor.station_name);
+      return {
+        lon: stopAnchor.lon,
+        lat: stopAnchor.lat,
+        segmentLabel: `${cleanName} (Official Schedule)`,
+        areaLabel: cleanName,
+        matchedSegment: null,
+      };
+    }
+    const cleanOrig = cleanStationName(schedule.origin);
+    return {
+      lon: 26.06884,
+      lat: 44.44994,
+      segmentLabel: `${cleanOrig} (Official Schedule)`,
+      areaLabel: cleanOrig,
+      matchedSegment: null,
+    };
+  }
+
   const anchors = CORRIDOR_ANCHORS_BY_ID[corridorId] ?? M300_STATION_ANCHORS;
   const anchor =
     anchors.find((s) => s.segment_id === telemetry.segment_id) ??
@@ -424,7 +525,7 @@ export function buildPassengerHeadline(
   subline: string;
 } {
   const { effective, effectiveAgeSec } = resolved;
-  const marker = resolveTrainMarkerCoords(effective, segments, schedule.corridor_id);
+  const marker = resolveTrainMarkerCoords(effective, segments, schedule.corridor_id, schedule);
 
   if (effective.source_type === "DEMO_REPLAY") {
     return {
@@ -482,7 +583,11 @@ export function buildPassengerHeadline(
   const destDay = formatDayOffset(destStop?.arrival_day_offset);
 
   const braziStop = schedule.stops.find((s) => s.segment_id === "M300_SEG_116");
-  if (schedule.corridor_id === "M300" && braziStop) {
+  if (
+    isDemoReplaySupported(schedule.trip_key.train_number) &&
+    schedule.corridor_id === "M300" &&
+    braziStop
+  ) {
     const braziTime = braziStop.departure_local ?? braziStop.arrival_local ?? "10:06";
     const braziDay = formatDayOffset(braziStop.departure_day_offset ?? braziStop.arrival_day_offset);
     return {
@@ -496,9 +601,10 @@ export function buildPassengerHeadline(
     const depTime = originStop.departure_local ?? originStop.arrival_local ?? "";
     const depDay = formatDayOffset(originStop.departure_day_offset ?? originStop.arrival_day_offset);
     const origName = cleanStationName(originStop.station_name);
+    const scopeSuffix = isDeepCorridor(schedule.corridor_id) ? "Works at 0 GPS" : "All Romania";
     return {
       headline: `Scheduled departure · ${origName} ${depTime}${depDay}`.trim(),
-      subline: `Official CFR timetable · Arrives ${destName} ${destTime}${destDay} · Works at 0 GPS`,
+      subline: `Official CFR timetable · Arrives ${destName} ${destTime}${destDay} · ${scopeSuffix}`,
     };
   }
 
