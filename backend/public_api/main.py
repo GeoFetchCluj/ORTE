@@ -22,10 +22,11 @@ from itertools import groupby
 from math import isfinite
 from os import getenv
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 import httpx
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -35,8 +36,17 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool
 from backend.public_api.gps_aggregator import InMemoryGpsAggregator
 from backend.public_api.infofer_worker import InfoferWorker, load_cached_infofer_snapshot
 from backend.public_api.telemetry_bridge import TelemetryBridge
+from backend.public_api.train_catalog import (
+    DEEP_CORRIDORS,
+    FleetCatalog,
+    FleetTrain,
+    SearchCategory,
+    load_fleet_catalog,
+    normalize_search_text,
+)
 from contracts.schemas import (
     AggregatedTrainTelemetry,
+    PublicTrainSearchResponse,
     TrainSchedule,
     TrainScheduleStop,
     TrainTripKey,
@@ -45,12 +55,16 @@ from contracts.schemas import (
 PROCESSED_DIR = Path(__file__).resolve().parents[2] / "data" / "processed"
 SCHEDULE_PARQUET = PROCESSED_DIR / "irn473_schedule.parquet"
 ANCHOR_SCHEDULE_PARQUET = PROCESSED_DIR / "anchor_trains_schedule.parquet"
+FLEET_PARQUET = PROCESSED_DIR / "romania_trains_fleet.parquet"
 SEGMENTS_PARQUET = PROCESSED_DIR / "segments_m300.parquet"
 INFOFER_SNAPSHOT_PARQUET = PROCESSED_DIR / "infofer_snapshot.parquet"
 DAYTIME_DEMO_SERVICE_DATE = date(2026, 12, 12)
 # The Demo Day morning arrival belongs to the December 11 departure from Lokoshaza.
 IRN473_SERVICE_DATE = date(2026, 12, 11)
 DEMO_REPLAY_TRAIN = "IRN 473"
+BUCHAREST_TIMEZONE = ZoneInfo("Europe/Bucharest")
+SERVICE_DATE_STATUS_HEADER = "X-ORTE-Service-Date-Status"
+POSITION_STOP_INDEX_HEADER = "X-ORTE-Position-Stop-Index"
 PASSENGER_STOP_TYPES = {"ORIGIN", "COMMERCIAL", "DESTINATION"}
 # Brazi, one segment en route to Crivina, Crivina, Periș, and Buftea.
 DEMO_REPLAY_STEPS = (
@@ -122,6 +136,7 @@ app.add_middleware(
     allow_origins=_cors_origins(getenv("PUBLIC_CORS_EXTRA_ORIGINS", "")),
     allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
+    expose_headers=[SERVICE_DATE_STATUS_HEADER, POSITION_STOP_INDEX_HEADER],
 )
 
 
@@ -187,15 +202,18 @@ class DemoReplayRequest(_PassengerRequest):
     observation_age_sec: int = Field(default=0, ge=0, le=86_400, strict=True)
 
 
-@cache
-def _segment_lengths(corridor_id: str) -> dict[str, float]:
-    path = {
+def _segment_path(corridor_id: str) -> Path:
+    return {
         "M300": SEGMENTS_PARQUET,
         "M800": PROCESSED_DIR / "segments_m800.parquet",
         "M500": PROCESSED_DIR / "segments_m500.parquet",
     }[corridor_id]
+
+
+@cache
+def _segment_lengths(corridor_id: str) -> dict[str, float]:
     table = read_table(
-        path,
+        _segment_path(corridor_id),
         columns=["corridor_id", "segment_id", "geom_dist_start_m", "geom_dist_end_m"],
     ).sort_by([("geom_dist_start_m", "ascending")])
     lengths = {}
@@ -205,6 +223,18 @@ def _segment_lengths(corridor_id: str) -> dict[str, float]:
             raise ValueError("Invalid corridor segment lengths")
         lengths[row["segment_id"]] = length
     return lengths
+
+
+@cache
+def _segment_centroids(corridor_id: str) -> dict[str, tuple[float, float]]:
+    rows = read_table(
+        _segment_path(corridor_id), columns=["segment_id", "center_lat", "center_lon"]
+    ).to_pylist()
+    return {
+        row["segment_id"]: (row["center_lat"], row["center_lon"])
+        for row in rows
+        if row["center_lat"] is not None and row["center_lon"] is not None
+    }
 
 
 def _available_segment_lengths(corridor_id: str) -> dict[str, float]:
@@ -263,6 +293,72 @@ def _train_lookup_key(train_number: str) -> str:
     return re.sub(r"[^0-9A-Z]", "", train_number.upper())
 
 
+def _fleet_catalog() -> FleetCatalog:
+    try:
+        return load_fleet_catalog(FLEET_PARQUET)
+    except (OSError, ValueError, KeyError) as exc:
+        raise HTTPException(status_code=503, detail="Official fleet timetable unavailable") from exc
+
+
+def _find_schedule(train_number: str) -> tuple[TrainSchedule, FleetTrain | None]:
+    key = _train_lookup_key(train_number)
+    for schedule in _official_schedules():
+        designation = schedule.trip_key.train_number
+        if key in {_train_lookup_key(designation), designation.split()[-1]}:
+            return schedule, None
+    fleet_train = _fleet_catalog().find(train_number)
+    if fleet_train is None:
+        raise HTTPException(status_code=404, detail="Train not found")
+    return fleet_train.schedule, fleet_train
+
+
+def _anchor_with_coordinates(schedule: TrainSchedule) -> TrainSchedule:
+    station_coords = {}
+    centroids = {}
+    # Preserve the committed anchor timetable even in a minimal installation without the fleet.
+    with suppress(OSError, ValueError, KeyError):
+        anchor = load_fleet_catalog(FLEET_PARQUET).find(schedule.trip_key.train_number)
+        if anchor is not None:
+            station_coords = {
+                normalize_search_text(stop.station_name): (stop.lat, stop.lon)
+                for stop in anchor.schedule.stops
+                if stop.lat is not None and stop.lon is not None
+            }
+    with suppress(OSError, ValueError, KeyError):
+        centroids = _segment_centroids(schedule.corridor_id)
+    stops = []
+    for stop in schedule.stops:
+        coords = station_coords.get(normalize_search_text(stop.station_name))
+        if coords is None and stop.segment_id is not None:
+            coords = centroids.get(stop.segment_id)
+        if coords is not None:
+            stop = stop.model_copy(update={"lat": coords[0], "lon": coords[1]})
+        stops.append(stop)
+    return schedule.model_copy(update={"stops": stops})
+
+
+def _active_stop_index(train: FleetTrain, now: datetime) -> int:
+    """Find the latest reached timing point, or the first point for a reference timetable."""
+    if not train.service_date_verified:
+        return 0
+    schedule = train.schedule
+    local_now = now.astimezone(BUCHAREST_TIMEZONE)
+    days_since_origin = (local_now.date() - schedule.trip_key.service_date).days
+    elapsed_minutes = days_since_origin * 1440 + local_now.hour * 60 + local_now.minute
+    active_index = 0
+    for index, stop in enumerate(schedule.stops):
+        if stop.arrival_local is not None:
+            clock, day_offset = stop.arrival_local, stop.arrival_day_offset
+        else:
+            clock, day_offset = stop.departure_local, stop.departure_day_offset
+        if clock is not None:
+            hour, minute = map(int, clock.split(":"))
+            scheduled_minutes = (day_offset or 0) * 1440 + hour * 60 + minute
+            if scheduled_minutes <= elapsed_minutes:
+                active_index = index
+    return active_index
+
+
 @app.get("/health", tags=["system"])
 async def health(response: Response) -> dict[str, str | bool | int]:
     """Return Zone 2 service health and architectural isolation status."""
@@ -289,20 +385,45 @@ def list_trains() -> list[PublicTrainSummary]:
     ]
 
 
+@app.get("/api/public/trains/search", tags=["trains"])
+def search_trains(
+    q: str = "", category: SearchCategory = "ALL", limit: Annotated[int, Query(ge=1, le=50)] = 25
+) -> PublicTrainSearchResponse:
+    result = _fleet_catalog().search(q, category, limit)
+    if not any(item.is_anchor_train for item in result.items):
+        return result
+
+    anchors = {}
+    with suppress(OSError, ValueError, KeyError):
+        anchors = {schedule.trip_key.train_number: schedule for schedule in _load_schedules()}
+    for index, item in enumerate(result.items):
+        schedule = anchors.get(item.train_number)
+        if schedule is not None:
+            result.items[index] = item.model_copy(
+                update={
+                    "departure_local": schedule.stops[0].departure_local,
+                    "arrival_local": schedule.stops[-1].arrival_local,
+                }
+            )
+    return result
+
+
 @app.get("/api/public/trains/{train_number}", tags=["trains"])
-def train_schedule(train_number: str) -> TrainSchedule:
-    key = _train_lookup_key(train_number)
-    for schedule in _official_schedules():
-        designation = schedule.trip_key.train_number
-        if key in {_train_lookup_key(designation), designation.split()[-1]}:
-            return schedule
-    raise HTTPException(status_code=404, detail="Train not found")
+def train_schedule(train_number: str, response: Response) -> TrainSchedule:
+    schedule, fleet_train = _find_schedule(train_number)
+    if fleet_train is None:
+        return _anchor_with_coordinates(schedule)
+    if not fleet_train.service_date_verified:
+        response.headers[SERVICE_DATE_STATUS_HEADER] = "TIMETABLE_REFERENCE"
+    return schedule
 
 
 @app.get("/api/public/trains/{train_number}/position", tags=["trains"])
 def train_position(train_number: str, response: Response) -> AggregatedTrainTelemetry:
     response.headers["Cache-Control"] = "no-store"
-    schedule = train_schedule(train_number)
+    schedule, fleet_train = _find_schedule(train_number)
+    if fleet_train is not None and not fleet_train.service_date_verified:
+        response.headers[SERVICE_DATE_STATUS_HEADER] = "TIMETABLE_REFERENCE"
     now = datetime.now(UTC)
     gps = gps_aggregator.aggregate(trip_key=schedule.trip_key, now_utc=now)
     if gps.confidence_class == "HIGH_CONCORDANT":
@@ -332,7 +453,16 @@ def train_position(train_number: str, response: Response) -> AggregatedTrainTele
 
     segment_id = next(iter(station_segments.values()), None)
     progress_m = 0.0
-    if segment_id is None:
+    if fleet_train is not None:
+        active_index = _active_stop_index(fleet_train, now)
+        # Original CFR sequences can have gaps where the fleet lacks a station coordinate.
+        response.headers[POSITION_STOP_INDEX_HEADER] = str(active_index)
+        active_segment = schedule.stops[active_index].segment_id
+        if active_segment and active_segment.startswith(f"{schedule.corridor_id}_SEG_"):
+            segment_id = active_segment
+        else:
+            segment_id = f"NATIONAL_STOP_{fleet_train.stop_sequences[active_index]}"
+    elif segment_id is None:
         # Older daytime timetables may lack linked stops. Use the real corridor entry.
         lengths = _available_segment_lengths(schedule.corridor_id)
         if not lengths:
@@ -361,9 +491,12 @@ def location_session(body: LocationSessionRequest, response: Response) -> Locati
     if body.action == "start" and not body.consent_granted:
         raise HTTPException(status_code=403, detail="Explicit consent is required")
 
-    trip_key = train_schedule(body.train_number).trip_key
+    schedule, _ = _find_schedule(body.train_number)
+    trip_key = schedule.trip_key
     now = datetime.now(UTC)
     if body.action == "start":
+        if schedule.corridor_id not in DEEP_CORRIDORS:
+            raise HTTPException(status_code=422)
         # Only server-generated tokens identify a session. Older PWA clients send a proposed token.
         token = gps_aggregator.start_session(trip_key=trip_key, now_utc=now)
         status = "started"
@@ -397,8 +530,11 @@ def passenger_observation(
     background_tasks: BackgroundTasks,
 ) -> dict[str, bool]:
     response.headers["Cache-Control"] = "no-store"
-    schedule = train_schedule(body.trip_key.train_number)
-    if body.trip_key.model_dump() != schedule.trip_key.model_dump():
+    schedule, _ = _find_schedule(body.trip_key.train_number)
+    if (
+        schedule.corridor_id not in DEEP_CORRIDORS
+        or body.trip_key.model_dump() != schedule.trip_key.model_dump()
+    ):
         raise HTTPException(status_code=422)
 
     max_progress = _available_segment_lengths(schedule.corridor_id).get(body.segment_id)
@@ -431,7 +567,8 @@ def demo_replay(
     body: DemoReplayRequest, request: Request, response: Response, background_tasks: BackgroundTasks
 ) -> AggregatedTrainTelemetry:
     response.headers["Cache-Control"] = "no-store"
-    trip_key = train_schedule(body.train_number).trip_key
+    schedule, _ = _find_schedule(body.train_number)
+    trip_key = schedule.trip_key
     if trip_key.train_number != DEMO_REPLAY_TRAIN:
         raise HTTPException(status_code=422)
     segment_id, progress_m = DEMO_REPLAY_STEPS[body.step_index % len(DEMO_REPLAY_STEPS)]
