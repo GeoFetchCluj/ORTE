@@ -11,13 +11,21 @@
  *  - Simulations: unreachable / route not merged (404/405/501) / 5xx -> deterministic LOCAL
  *    PREVIEW (labelled as such). 401/403 are shown as auth errors — never silently bypassed.
  */
-import { FIXTURE_CORRIDORS, FIXTURE_HAZARDS, FIXTURE_SEGMENTS, FIXTURE_THERMAL, FIXTURE_TRAIN_DETAIL } from "../data/fixtures";
+import {
+  FIXTURE_CORRIDORS,
+  FIXTURE_HAZARDS,
+  FIXTURE_NATIONAL_TRAINS,
+  FIXTURE_SEGMENTS,
+  FIXTURE_THERMAL,
+  FIXTURE_TRAIN_DETAIL,
+} from "../data/fixtures";
 import type { LiveLoad } from "../lib/live";
 import { rejectLiveRail, type LiveRailLoad } from "../lib/liveRail";
 import type { NationalSnapshot } from "../lib/national";
 import { rejectReason, type SharpeningLoad } from "../lib/sharpening";
 import { fromServerSignals, type LayerSignal, type ServerSignal } from "../lib/hazards";
 import { localDes, localWhatIf } from "../lib/simulators";
+import { nationalTrainsPath, sanitizeTrains, type NationalTrainsQuery } from "../lib/trains";
 import type {
   CorridorCatalogEntry,
   DesSimulationRequest,
@@ -27,6 +35,7 @@ import type {
   JuryScoreboardResponse,
   LiveConditionsResponse,
   LiveCorridorRailStressResponse,
+  NationalTrainsResponse,
   PassType,
   RailSegment,
   SegmentThermalObservation,
@@ -320,6 +329,33 @@ export function fetchTrain(trainNumber: string, serviceDate: string, signal?: Ab
       return FIXTURE_TRAIN_DETAIL;
     },
     signal,
+  );
+}
+
+// --- D-76 national live train fleet ------------------------------------------------------------
+
+/** Pins violating the frozen provenance / TTL invariants are dropped (never relabelled). */
+function cleanFleet(r: NationalTrainsResponse): NationalTrainsResponse {
+  const trains = sanitizeTrains(r.trains);
+  return { ...r, trains };
+}
+
+/**
+ * Active trains at a Romania local time (`GET /api/internal/national-trains`). Offline, before P3
+ * merges the route (404), on 401 / 5xx or on a malformed payload it falls back to the bundled
+ * frozen fixture (`contracts/fixtures/national_trains_demo.json`, 10:15 Demo Day snapshot), so the
+ * map never breaks in airplane mode. The caller labels the fallback as such.
+ */
+export function fetchNationalTrains(params: NationalTrainsQuery = {}, signal?: AbortSignal) {
+  return withFallback<NationalTrainsResponse>(
+    async () => {
+      const body = await request<NationalTrainsResponse>(nationalTrainsPath(params), {}, signal);
+      if (!body || !Array.isArray(body.trains)) throw new Error("unrecognised national-trains payload");
+      return cleanFleet(body);
+    },
+    () => cleanFleet(FIXTURE_NATIONAL_TRAINS),
+    signal,
+    { notFoundFallsBack: true },
   );
 }
 

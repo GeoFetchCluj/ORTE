@@ -397,3 +397,51 @@ export interface LiveCorridorRailStressResponse {
   offline_note: string | null;
   disclaimer: string;
 }
+
+// --- D-76 national live train fleet (contracts/schemas.py: NationalTrainPosition, NationalTrainsResponse)
+
+export type NationalTrainSourceType = "TIMETABLE_INTERPOLATED" | "GPS_AGGREGATED" | "DEMO_REPLAY";
+export type NationalTrainConfidence = "SCHEDULE_ONLY" | "HIGH_CONCORDANT" | "DEMO_REPLAY";
+
+export interface NationalTrainPosition {
+  train_number: string;
+  train_category: string;
+  operator: string;
+  /** Origin circulation date (YYYY-MM-DD) — never a satellite scene date. */
+  service_date: string;
+  origin: string;
+  destination: string;
+  lat: number;
+  lon: number;
+  bearing_deg: number;
+  prev_station: string;
+  next_station: string;
+  prev_departure_local: string | null;
+  next_arrival_local: string | null;
+  leg_progress_pct: number;
+  corridor_id: string | null;
+  segment_id: string | null;
+  progress_m: number | null;
+  is_anchor_train: boolean;
+  position_source: NationalTrainSourceType;
+  provenance: ProvenanceTag;
+  confidence_class: NationalTrainConfidence;
+  /** Bridged pins only (≤ 120 s); null for timetable positions. */
+  observation_age_sec: number | null;
+  /** Bridged pins only (≤ 120 s GDPR RAM TTL); null for timetable positions. */
+  ttl_remaining_sec: number | null;
+}
+
+export interface NationalTrainsResponse {
+  generated_at_utc: string;
+  service_date: string;
+  at_local: string;
+  fleet_scope: "FULL_ROMANIA_CFR_XML" | "ANCHOR_CORRIDORS_ONLY";
+  total_catalog_trains: number;
+  active_train_count: number;
+  live_bridge_count: number;
+  corridor_filter: string;
+  trains: NationalTrainPosition[];
+  source: string;
+  disclaimer: string;
+}
