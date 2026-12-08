@@ -42,15 +42,30 @@ jobs:
         run: uv sync --frozen
 
       - name: Pull newest clear Sentinel-3 SLSTR (all Romania) & Landsat 9 C2 L2SP scenes (zero-auth Planetary Computer STAC + Open-Meteo)
+        id: pull_eo
         if: steps.check_script.outputs.exists == 'true'
-        run: uv run python -m pipeline.daily_refresh
+        env:
+          PC_SDK_SUBSCRIPTION_KEY: ${{ secrets.PC_SDK_SUBSCRIPTION_KEY }}
+        run: |
+          set +e
+          uv run python -m pipeline.daily_refresh 2>&1 | tee /tmp/daily_refresh.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            echo "refreshed=true" >> "$GITHUB_OUTPUT"
+          elif grep -Eqi "502 Bad Gateway|503 Service Unavailable|504 Gateway Timeout" /tmp/daily_refresh.log; then
+            echo "::warning::Planetary Computer upstream returned 502/503/504 to the shared GitHub cloud runner. Existing committed recent snapshots remain intact; run 'uv run python -m pipeline.daily_refresh' locally or configure PC_SDK_SUBSCRIPTION_KEY in repository secrets."
+            echo "refreshed=false" >> "$GITHUB_OUTPUT"
+          else
+            exit "$rc"
+          fi
 
       - name: Verify contracts, lint, and AIM Space firewall
         if: steps.check_script.outputs.exists == 'true'
         run: ./tests/smoke_test.sh
 
       - name: Commit updated recent satellite snapshots if changed
-        if: steps.check_script.outputs.exists == 'true'
+        if: steps.check_script.outputs.exists == 'true' && steps.pull_eo.outputs.refreshed == 'true'
         run: |
           RECENT_FILES=(
             data/processed/thermal_obs_recent.parquet

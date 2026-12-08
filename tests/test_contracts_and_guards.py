@@ -1405,3 +1405,55 @@ def test_p5_d63_zone2_serves_all_three_anchor_trains() -> None:
         health = client.get("/health")
         assert health.status_code == 200
         assert isinstance(health.json()["m300_volunteer_covered_segment_count"], int)
+
+
+def test_gate4_complete_offline_bundle_and_airplane_mode() -> None:
+    """Gate 4 Freeze Lock: manifest is COMPLETE_OFFLINE_BUNDLE and both zones run 100% offline."""
+    manifest = json.loads((REPO_ROOT / "data" / "processed" / "manifest.json").read_text("utf-8"))
+    assert manifest["status"] == "COMPLETE_OFFLINE_BUNDLE"
+    assert manifest["offline_demo_ready"] is True
+    assert manifest["aim_space_included"] is False
+
+    prev_override = internal_app.dependency_overrides.get(get_settings)
+    internal_app.dependency_overrides[get_settings] = lambda: InternalApiSettings(
+        offline_demo_mode=True,
+        live_conditions_disable_network=True,
+    )
+    try:
+        h_view = {"Authorization": "Bearer viewer-demo-token"}
+        with TestClient(internal_app) as c1, TestClient(public_app) as c2:
+            segs = c1.get("/api/internal/rail-segments?corridor_id=ALL", headers=h_view).json()
+            assert len(segs) == 589
+            assert (
+                len(
+                    c1.get(
+                        "/api/internal/national-network?snapshot=archive", headers=h_view
+                    ).json()["features"]
+                )
+                == 3318
+            )
+            assert (
+                len(
+                    c1.get(
+                        "/api/internal/national-network?snapshot=recent", headers=h_view
+                    ).json()["features"]
+                )
+                == 3318
+            )
+            sb = c1.get("/api/internal/scoreboard", headers=h_view).json()
+            assert sb["offline_reproducible"] is True
+            assert sb["aim_space_committed_files"] == 0
+            live_cond = c1.get("/api/internal/live-conditions", headers=h_view).json()
+            assert live_cond["live_status"] == "OFFLINE"
+            assert (
+                c1.get("/api/internal/live-rail-stress?corridor_id=ALL", headers=h_view).json()[
+                    "live_status"
+                ]
+                == "OFFLINE"
+            )
+            assert len(c2.get("/api/public/trains").json()) == 3
+    finally:
+        if prev_override is None:
+            internal_app.dependency_overrides.pop(get_settings, None)
+        else:
+            internal_app.dependency_overrides[get_settings] = prev_override

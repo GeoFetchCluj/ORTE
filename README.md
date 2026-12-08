@@ -3,45 +3,53 @@
 **ROSPIN Satellite Data Processing Masterclass 2026** — *Enterprise Software Track*
 **Repository:** `GeoFetchCluj/ORTE` (`rospin-rail-resilience`)
 **Build Phase:** November 7 – December 11, 2026 | **Submission:** December 11, 2026 | **Demo Day:** December 12, 2026
+**Release Status:** **`COMPLETE_OFFLINE_BUNDLE`** (`data/processed/manifest.json`) · **235/235 automated tests passing** (`50/50` Python CI · `175/175` Internal Ops Console · `10/10` Passenger PWA) · **0 AIM Space leaks**
+
+> **Submission & Demo Day Docs:** [`SUBMISSION.md`](SUBMISSION.md) (complete ROSPIN 2026 submission dossier & license/attribution appendix) · [`DEMO_SCRIPT.md`](DEMO_SCRIPT.md) (timed 4 min 45 s live demo choreography & Top 10 Jury Q&A) · [`PLAN.md`](PLAN.md) · [`DECISIONS.md`](DECISIONS.md)
 
 ---
 
 ## 1. Project Overview
 
-**ORTE** is a two-application Romanian railway resilience prototype anchored on **Corridor M300** (*Brașov – Predeal – Ploiești – Brazi – Buftea – București Nord*, focusing on the **Brazi–Buftea** heat hotspot and the **Predeal–Timișu de Sus** May 28, 2025 landslide corridor) and train **IRN 473**.
+**ORTE** is a two-application Romanian railway resilience prototype covering **12,126 km of Romania's national rail network** (`3,318` interactive macro stretches) and **three deep 100 m satellite corridors (`592.2 km` / `589` segments)**:
+1. **`M300`** (*Brașov – Predeal – Ploiești – Brazi – Buftea – București Nord*, `166` segments / `166.4 km`) — summer thermal inspection hotspot (**Brazi–Buftea**), **Predeal–Timișu de Sus** May 28, 2025 landslide case study, and anchor train **`IRN 473`**.
+2. **`M800`** (*București Nord – Fetești – Constanța*, `223` segments / `225.4 km`, `160 km/h` mainline) — anchor train **`IR 1581`**.
+3. **`M500`** (*București Nord – Buzău – Focșani*, `200` segments / `200.4 km`, Vrancea seismic & precipitation corridor) — anchor train **`IR 1661`**.
 
-Every operational view is backed by **offline-reproducible, pre-computed Parquet artifacts** and a provenance registry committed under [`data/processed/`](data/processed/manifest.json), ensuring 100% deterministic execution on Demo Day with zero live-network dependency.
+Every operational view is backed by **offline-reproducible, pre-computed Parquet/GeoJSON/PNG artifacts** and a SHA-256 provenance registry committed under [`data/processed/manifest.json`](data/processed/manifest.json), verified in full airplane mode (`OFFLINE_DEMO_MODE=true LIVE_CONDITIONS_DISABLE_NETWORK=true`) for deterministic Demo Day execution with zero live-network dependency.
 
-### App 1 — Internal Platform *(Primary, Authorized Staff Only — Port `8001`)*
+### App 1 — Internal Platform *(Primary, Authorized Staff Only — Port `8001` / UI `:5173`)*
 
 Designed for infrastructure engineers, dispatch analysts, and inspection planners:
 
-- **National 1 km Thermal Backdrop:** Sentinel-3 SLSTR Level-2 Land Surface Temperature (LST) providing synoptic national context across Romania.
-- **Corridor M300 Thermal Inspection Layer (~1 km Station-Bounded Segments):** Derived from **Landsat 9 Collection 2 Level-2 Science Products (`ST_B10`)** at **100 m native thermal resolution** (delivered on a 30 m grid), strictly cloud/shadow/snow/water masked via `QA_PIXEL`. Segments with `< 50.0%` valid pixel coverage return `lst_median_c = null` and render in **GRAY (`Insufficient Data`)**. Adjacent segments sharing the same 100 m native thermal pixel are explicitly grouped (`shared_pixel_group`).
-- **Illustrative Rail Thermal Physics (`railtemp` + Idealized Stress):** Piloto et al. energy-balance model computing both **full-sun** and **shade** rail temperature hypotheses (`t_rail_est_sun_c`, `t_rail_est_shade_c`) paired with an idealized continuous-welded-rail axial thermal stress calculator featuring an explicit stress-free neutral temperature (`T_n`) slider.
+- **Interactive National 1 km Thermal Overview (12,126 km / 3,318 Rail Stretches):** Sentinel-3 SLSTR Level-2 Land Surface Temperature (LST) across all of Romania with a 1-click **`9 Jul 2024 | Latest S3`** epoch switcher (synced automatically with Micro corridor views), opt-in 1 km satellite raster field, offline Romania ADM0 border outline, physical temperature-anchored seasonal palette (`-15 °C` frost navy → `+52 °C` crimson), and Top-5 National Heat Triage.
+- **Deep 100 m Corridor Thermal Inspection Layer (`M300`, `M800`, `M500` — 589 Segments):** Derived from **Landsat 9 Collection 2 Level-2 Science Products (`ST_B10`)** at **100 m native thermal resolution** (delivered on a 30 m grid), strictly cloud/shadow/snow/water masked via nearest-neighbor `QA_PIXEL`. Segments with `< 50.0%` valid pixel coverage return `lst_median_c = null` and render in **GRAY (`Insufficient Data`)**. Adjacent segments sharing the same 100 m native thermal pixel are explicitly grouped (`shared_pixel_group`).
+- **AI Neural Thermal Sharpening (`MODELED`, 1 km → 100 m, Zero AIM Space):** 2-Layer Residual MLP (`pipeline/thermal_sharpening.py`, 5-fold 10 km 2D spatial block CV on 25,000 open pixels) reducing Sentinel-3 1 km LST error by **`−51.4%`** (`2.846 °C → 1.384 °C` RMSE, `R² = 0.9648`), gap-filling **`581/589` segments (`98.6%`)** across all 3 corridors using strictly open Copernicus/USGS data (`aim_space_used = false`).
+- **Automated Daily EO Refresh & Live Modeled Rail Stress (`D-61`/`D-67`/`D-68`):** `pipeline/daily_refresh.py` + `.github/workflows/daily-refresh.yml` pull fresh Sentinel-3 + Landsat 9 passes into additive recent files without modifying frozen Summer 2024 archives; **`Satellite (OBSERVED) | Today · Rail (MODELED)`** maps hourly Open-Meteo weather through the UIC 60 `railtemp` physics model (plus live EMSC Romania earthquakes) with calm airplane-mode `OFFLINE` degradation.
+- **Illustrative Rail Thermal Physics (`railtemp` + Idealized Stress):** Piloto et al. energy-balance model computing both **full-sun** and **shade** rail temperature hypotheses (`t_rail_est_sun_c`, `t_rail_est_shade_c`) paired with an idealized continuous-welded-rail axial thermal stress calculator (`−2.415 MPa/°C`) featuring an explicit stress-free neutral temperature (`T_n`, `15–35 °C`) slider and explicit AGIFER `46 °C` / CFR `50 °C` / EU Reg. `402/2013` disclaimers.
 - **Independent Multi-Hazard Layers (Never Averaged into a Black-Box Scalar):**
-  - **Copernicus EGMS InSAR** ground motion (`mm/yr`), including the May 28, 2025 Predeal–Timișu de Sus landslide case study (never claimed as a retrospective prediction without pre-event proof).
-  - **ERA5-Land / Open-Meteo** precipitation (`mm`) and frost/snow indicators.
+  - **Copernicus EGMS InSAR** ground motion (`mm/yr`), including the May 28, 2025 Predeal–Timișu de Sus landslide post-event case study (never claimed as a retrospective prediction without pre-event proof).
+  - **ERA5-Land / Open-Meteo** precipitation (`mm`, active `>= 60 mm`) and frost/snow indicators (`<= -15 °C`).
   - **CLMS SWI / FSC** soil water index and fractional snow cover.
   - **Copernicus DEM GLO-30** terrain slope context.
-  - **Sentinel-2 L2A NDVI** seasonal corridor vegetation context (never marketed as real-time fallen-tree detection).
-  - **EMSC FDSN** seismic event feed (`M_L`).
-  - Multi-signal filters: `"At least 2 signals active"` and `"Missing observation"`.
-- **Official CFR Călători Timetable Integration (`IRN 473`):** Parsed from the official 2025–2026 CFR Călători XML via the `data.gov.ro` CKAN API (`OGL-ROU-1.0`, valid `2025-12-14`–`2026-12-12`) into offline `data/processed/irn473_schedule.parquet` (74 timing points, 16 linked M300 segments), displaying Train Circulation Date separately from Archived Satellite Scene Date and official CFR km separately from OSM geometric distance.
+  - **Sentinel-2 L2A NDVI** seasonal corridor vegetation context (`>= 0.70`, never marketed as real-time fallen-tree detection).
+  - **EMSC FDSN** seismic event feed (`M_L >= 4.5`).
+  - Calibrated combinational filters (`57/166` M300 segments flagged): `"At least 2 signals active"` and `"Missing observation"`.
+- **Official CFR Călători Timetable Integration (`IRN 473`, `IR 1581`, `IR 1661`):** Parsed from official 2025–2026 CFR Călători XML via `data.gov.ro` CKAN API (`OGL-ROU-1.0`, valid `2025-12-14`–`2026-12-12`), displaying Train Circulation Date separately from Archived Satellite Scene Date and official CFR km separately from OSM geometric distance.
 - **Decision-Support Simulators (Strictly Labeled `HYPOTHETICAL`):**
   - **Manual What-If Speed Cap Simulator:** Evaluates hypothetical travel-time delta across restricted corridor segments (e.g., 10 km capped from 100 km/h to 60 km/h adds `+4.0 min`). Never outputs automated safety orders.
-  - **Schematic Single-Track DES Conflict Simulator:** Didactic 3-station / 1-crossing-loop / 2-opposing-train Discrete Event Simulator illustrating single-track delay cascades (justified by CFR DRR 2026: 7,600 km of 10,615 km of the Romanian network is single track).
-- **Governance, Security & Evaluation:** Server-side RBAC (`viewer` / `analyst` / `admin`), structured audit logging, and an integrated **Jury Scoreboard** reporting coverage, observation age, shared-pixel counts, buffer sensitivity (100 m vs 250 m), and simulated delay metrics.
+  - **Schematic Single-Track DES Conflict Simulator:** Event-driven 3-station / 1-crossing-loop / 2-opposing-train Discrete Event Simulator with live space-time diagram illustrating single-track delay cascades (justified by CFR DRR 2026: 7,600 km of 10,615 km of the Romanian network is single track).
+- **Governance, Security & Evaluation:** Server-side JWT RBAC (`viewer` / `analyst` / `admin`), structured JSON audit logging, and an integrated **Jury Scoreboard** reporting coverage, observation age, shared-pixel counts, buffer sensitivity (`0.523 °C` at 100 m vs. 250 m), simulated delay metrics, offline reproducibility, and AIM Space firewall status.
 - **Isolated Local-Only AIM Space VHR Showcase:** Strictly local sandbox under `data/aim_space_private/` (gitignored and CI-blocked) demonstrating high-resolution inspection potential using 0.30 m Pleiades Neo, 0.55 m/2.2 m KOMPSAT-3A, 1.5 m SPOT 7, 1 m/4 m KOMPSAT-2 (Sighișoara), and Parcul Grozăvești's 661 digitized tree crowns with mandatory Section 13 credit overlays.
 
-### App 2 — Public Passenger PWA *(Secondary, Isolated Mobile-First Web App — Port `8002`)*
+### App 2 — Public Passenger PWA *(Secondary, Isolated Mobile-First Web App — Port `8002` / UI `:5174`)*
 
-Designed for passengers via instant QR-code onboarding with zero backend coupling to Zone 1:
+Designed for passengers via instant QR-code onboarding with **zero backend/DB coupling to Zone 1**:
 
-- **Schedule-First Lookup:** Immediately useful at `0` GPS contributors using the official `OGL-ROU-1.0` timetable.
-- **Authorized Server-Side Infofer Polling Worker:** Polls Infofer strictly server-side (`>= 60 s` interval, exponential backoff, `.env` authorization gate), distinguishes `INFOFER_OPERATOR_GPS` vs `INFOFER_IRIS_APPROX`, and persists offline snapshots (`infofer_snapshot.parquet`) so Demo Day runs 100% offline.
-- **Voluntary Foreground GPS Crowdsourcing + Synthetic Demo Replay:** Explicit GDPR consent screen, in-memory-only aggregation (60 s sliding window, 120 s staleness expiry reverting cleanly to Infofer/Schedule, 0 / 1 local-only / 2 discordant / >= 3 concordant median states), and deterministic synthetic replay for live demonstrations.
-- **One-Way Anonymized Bridge:** Pushes **only** schema-enforced `AggregatedTrainTelemetry` (`extra="forbid"`, zero PII, sparse groups suppressed) to `internal_api` via a service-authenticated `POST` endpoint.
+- **3-Corridor Schedule-First Lookup:** Immediately useful at `0` GPS contributors for **`IRN 473` (`M300`)**, **`IR 1581` (`M800`)**, and **`IR 1661` (`M500`)** using official `OGL-ROU-1.0` timetables and all 589 committed segments.
+- **Authorized Server-Side Infofer Hygiene (Zero CAPTCHA Bypass):** Offline-first `infofer_snapshot.parquet` + `SCHEDULE` fallback; live polling strictly server-side behind `.env` authorization gate (`>= 60 s` interval, exponential backoff), distinguishing `INFOFER_OPERATOR_GPS` vs `INFOFER_IRIS_APPROX`.
+- **Voluntary Foreground GPS Crowdsourcing + Synthetic Demo Replay:** Explicit GDPR consent bottom sheet, strictly in-memory aggregation (60 s sliding window, 120 s staleness expiry reverting cleanly to Infofer/Schedule, 0 / 1 local-only / 2 discordant / >= 3 concordant median states), sticky red `Stop Sharing` bar with live countdown, and deterministic 5-step Brazi–Buftea `HYPOTHETICAL` Demo Replay.
+- **One-Way Anonymized Bridge:** Pushes **only** schema-enforced `AggregatedTrainTelemetry` (`extra="forbid"`, zero PII, sparse groups suppressed) to `internal_api` via a constant-time service-token `POST` endpoint.
 
 ---
 
