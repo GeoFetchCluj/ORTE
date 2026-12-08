@@ -165,9 +165,16 @@ export function bucharestClock(d: Date = new Date()): { date: string; hhmm: stri
   return { date, hhmm };
 }
 
-/** A preview runs on today's circulation date while the timetable is valid, else on Demo Day. */
-export function previewServiceDate(today: string): string {
-  return today >= TIMETABLE_VALID_FROM && today <= TIMETABLE_VALID_TO ? today : TIMETABLE_VALID_TO;
+/** Demo Day: the date every `10:15 Peak` / custom-time preview runs on. */
+export const DEMO_DAY = TIMETABLE_VALID_TO;
+
+/**
+ * Previews always run on Demo Day (12 Dec 2026), whatever today is. That is the morning the
+ * overnight IRN 473 of 11 Dec crosses Brazi–Buftea, and the trip App 2's Demo Replay bridges, so a
+ * rehearsal on any day shows the same fleet and the same live replay pin as the real demo.
+ */
+export function previewServiceDate(): string {
+  return DEMO_DAY;
 }
 
 export const isHhmm = (s: string) => /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
@@ -179,11 +186,11 @@ export interface NationalTrainsQuery {
 }
 
 /** `NOW` lets the server use its own Europe/Bucharest clock; `PEAK` pins a preview time. */
-export function trainQuery(mode: TrainTimeMode, time: string, now: Date = new Date()): NationalTrainsQuery {
+export function trainQuery(mode: TrainTimeMode, time: string): NationalTrainsQuery {
   if (mode === "NOW") return { corridor_id: "ALL" };
   return {
     at_local: isHhmm(time) ? time : PEAK_TIME,
-    service_date: previewServiceDate(bucharestClock(now).date),
+    service_date: previewServiceDate(),
     corridor_id: "ALL",
   };
 }
