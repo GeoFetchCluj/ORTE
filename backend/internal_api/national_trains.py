@@ -14,8 +14,9 @@ Fleet catalog (graceful dual mode, chosen per request):
 Timetable positions (`TIMETABLE_INTERPOLATED` / `MODELED` / `SCHEDULE_ONLY`) are linear in
 time between consecutive geo-positioned timing points (stops AND timed passes). A leg
 whose two ends lie on the same deep corridor is interpolated along the OSM track
-chainage (exact `segment_id` + `progress_m` metres into it); any other leg is a straight
-line between the two stations. Times are seconds after the origin day's local midnight,
+chainage (exact `segment_id` + `progress_m` metres into it); any other leg follows the
+shortest path on the national OSM rail graph (`rail_graph.py`, D-80), snapped onto the
+nearest rail when no plausible path exists. Times are seconds after the origin day's local midnight,
 so an overnight trip is found on the next calendar day under its origin `service_date`
 (IRN 473 of 11 Dec passes Brazi - Buftea on the morning of 12 Dec). DST jumps are ignored.
 
@@ -29,7 +30,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
 from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -48,6 +48,7 @@ from backend.internal_api.cfr_xml_etl import (
     segment_point,
     station_chainage_m,
 )
+from backend.internal_api.rail_graph import initial_bearing, load_rail_graph, rail_position
 from backend.internal_api.store import (
     ANCHOR_TRAINS_PARQUET,
     CORRIDOR_IDS,
@@ -217,6 +218,7 @@ def _full_catalog(path: str, _mtime_ns: int, _size: int) -> FleetCatalog:
             trains.append(_train(rows, points))
     if not trains:
         raise ValueError(f"{path} holds no positioned trains")
+    load_rail_graph()  # D-80: build the rail graph with the catalog, not on the first leg
     return FleetCatalog("FULL_ROMANIA_CFR_XML", tuple(trains))
 
 
@@ -329,17 +331,6 @@ def _locate(track: _Track, chainage_m: float) -> tuple[float, float, RailSegment
     return point.y, point.x, segment, offset
 
 
-def initial_bearing(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Great-circle initial bearing in [0, 360) degrees; 0 for coincident points."""
-    if (lat1, lon1) == (lat2, lon2):
-        return 0.0
-    phi1, phi2 = math.radians(lat1), math.radians(lat2)
-    d_lon = math.radians(lon2 - lon1)
-    x = math.sin(d_lon) * math.cos(phi2)
-    y = math.cos(phi1) * math.sin(phi2) - math.sin(phi1) * math.cos(phi2) * math.cos(d_lon)
-    return round(math.degrees(math.atan2(x, y)) % 360.0, 1) % 360.0
-
-
 def track_fix(corridor_id: str, chainage_m: float, heading: int) -> TrackFix | None:
     """Point on the corridor track at `chainage_m`; `heading` +1 = increasing chainage."""
     track = _tracks().get(corridor_id)
@@ -397,11 +388,9 @@ def timetable_position(
             "progress_m": round(fix.progress_m, 1),
         }
     else:
-        geo = {
-            "lat": a.lat + fraction * (b.lat - a.lat),
-            "lon": a.lon + fraction * (b.lon - a.lon),
-            "bearing_deg": initial_bearing(a.lat, a.lon, b.lat, b.lon),
-        }
+        # D-80: along the national OSM rail graph, never a chord across open terrain.
+        lat, lon, bearing = rail_position((a.lat, a.lon), (b.lat, b.lon), fraction)
+        geo = {"lat": lat, "lon": lon, "bearing_deg": bearing}
     geo["lat"], geo["lon"] = round(geo["lat"], 5), round(geo["lon"], 5)
     try:
         return NationalTrainPosition(
