@@ -7,6 +7,18 @@
 
 ## Latest Shift Handoff
 
+### Post-Freeze Demo Polish Wave — `D-76` Multi-Agent Split (2026-12-08, `P1` → `P2`, `P3`, `P4`)
+- **Contract Frozen on `main` (`D-76`, `PR #47`):** `NationalTrainPosition` & `NationalTrainsResponse` (`contracts/schemas.py`), `GET /api/internal/national-trains` (`contracts/internal_api.yaml`), fixture `contracts/fixtures/national_trains_demo.json`, and CI guard `test_d76_national_trains_contract_and_provenance_invariants`. Zero changes to the 17 frozen archive SHA-256s in `data/processed/manifest.json` (`COMPLETE_OFFLINE_BUNDLE` stays 100% locked).
+- **Zero-Overlap Parallel Assignments:**
+  1. **`P2 (P2_David)` (`feat/p2-d76-romania-stations`):** Implement `pipeline/romania_stations.py` → `data/processed/romania_rail_stations.json` (OSM `railway=station|halt` across Romania, `ODbL 1.0`, normalized ASCII + diacritic name lookup, WGS84 `lat`/`lon`, snapped `corridor_id`/`segment_id` for `M300`/`M800`/`M500`, zero AIM Space).
+  2. **`P3 (P3_Radu)` (`feat/p3-d76-national-trains`):** Implement `backend/internal_api/national_trains.py` + `GET /api/internal/national-trains` (viewer+, audit-logged, `?at_local=HH:MM&service_date=YYYY-MM-DD&corridor_id=ALL|M300|M800|M500`), extend `cfr_xml_etl.py` to build compact `data/processed/romania_trains_fleet.parquet` from all 1,256 official CFR 2025–2026 XML trains (`OGL-ROU-1.0`) once `romania_rail_stations.json` is present (falling back cleanly to `ANCHOR_CORRIDORS_ONLY` with the 3 committed anchor trains until then), merge live `telemetry_bridge` RAM overrides (`GPS_AGGREGATED` / `DEMO_REPLAY` with 120 s GDPR TTL, `LOW_SINGLE` suppressed), and add unit tests in `tests/test_p3_national_trains.py`.
+  3. **`P4 Session 1 (P4_Gurita)` (`feat/p4-d76-live-trains-map`):** Poll `GET /api/internal/national-trains` every 5 s (live, fixture offline), render moving train pins across Macro (all Romania) & Micro (100 m corridors) with strict provenance styling (`MODELED · Timetable` slate-blue directional arrow, pulsing emerald `OBSERVED · Live GPS`, pulsing violet `HYPOTHETICAL · Demo Replay` + live 120 s TTL countdown), `Now` / `10:15 Peak` time-of-day scrubber, Top-Bar Live Bridge HUD, and click-to-follow train card.
+  4. **`P4 Session 2 (P4_Gurita)` (`feat/p4-d76-profile-lookahead-brief`):** Build interactive along-track SVG Corridor Profile Chart (`M300`/`M800`/`M500`: 100 m LST + UIC 60 sun/shade rail °C + AGIFER 46 °C / CFR 50 °C lines + GRAY cloud gaps + live train km dot; click any km to select segment), "Next 15 km Ahead of Train" dispatcher lookahead strip with 1-click *"Simulate Cap Ahead"* button pre-filling `SimulateTab`, and 1-click printable *"Export Inspection Brief"* (provenance tags + scene dates + AGIFER/CFR/EU Reg. 402/2013 disclaimers).
+
+---
+
+### Previous Shift Handoff (Historical — Gate 3 Closure)
+
 ### Outgoing Agent & Station
 - **Station:** `P1` — System Architect & Lead Integrator (`P1_Vlad`)
 - **Model:** Gemini 4 Neon (Thinking: High)

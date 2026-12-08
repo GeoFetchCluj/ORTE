@@ -38,6 +38,8 @@ from contracts.schemas import (
     JuryScoreboardMetrics,
     LiveConditionsResponse,
     LiveCorridorRailStressResponse,
+    NationalTrainPosition,
+    NationalTrainsResponse,
     RailSegment,
     SegmentThermalObservation,
     Sentinel3BackdropMeta,
@@ -1457,3 +1459,61 @@ def test_gate4_complete_offline_bundle_and_airplane_mode() -> None:
             internal_app.dependency_overrides.pop(get_settings, None)
         else:
             internal_app.dependency_overrides[get_settings] = prev_override
+
+
+def test_d76_national_trains_contract_and_provenance_invariants() -> None:
+    """D-76: Validate NationalTrainsResponse fixture, OpenAPI path, provenance & GDPR guards."""
+    raw = json.loads((FIXTURES_DIR / "national_trains_demo.json").read_text(encoding="utf-8"))
+    resp = NationalTrainsResponse.model_validate(raw)
+    assert resp.fleet_scope == "FULL_ROMANIA_CFR_XML"
+    assert resp.active_train_count == len(resp.trains) == 5
+    assert resp.live_bridge_count == 1
+    assert any(
+        t.train_number == "IRN 473" and t.position_source == "DEMO_REPLAY" for t in resp.trains
+    )
+    assert any(t.corridor_id is None and t.provenance == "MODELED" for t in resp.trains)
+
+    openapi = yaml.safe_load(
+        (REPO_ROOT / "contracts" / "internal_api.yaml").read_text(encoding="utf-8")
+    )
+    assert "/api/internal/national-trains" in openapi["paths"]
+
+    base = raw["trains"][1]
+    # 1. Reject forbidden raw PII fields (extra="forbid")
+    for pii_field in ("user_id", "raw_lat", "raw_lon", "device_id", "session_id"):
+        with pytest.raises(ValidationError):
+            NationalTrainPosition.model_validate({**base, pii_field: "leak"})
+
+    # 2. Timetable interpolation MUST be MODELED with no live TTL
+    with pytest.raises(ValidationError):
+        NationalTrainPosition.model_validate({**base, "provenance": "OBSERVED"})
+    with pytest.raises(ValidationError):
+        NationalTrainPosition.model_validate({**base, "ttl_remaining_sec": 60})
+
+    # 3. GPS_AGGREGATED MUST be OBSERVED + HIGH_CONCORDANT + <=120s GDPR TTL
+    gps_valid = {
+        **base,
+        "position_source": "GPS_AGGREGATED",
+        "provenance": "OBSERVED",
+        "confidence_class": "HIGH_CONCORDANT",
+        "observation_age_sec": 15,
+        "ttl_remaining_sec": 105,
+    }
+    assert NationalTrainPosition.model_validate(gps_valid).provenance == "OBSERVED"
+    with pytest.raises(ValidationError):
+        NationalTrainPosition.model_validate({**gps_valid, "confidence_class": "SCHEDULE_ONLY"})
+    with pytest.raises(ValidationError):
+        NationalTrainPosition.model_validate({**gps_valid, "ttl_remaining_sec": 121})
+
+    # 4. DEMO_REPLAY MUST be HYPOTHETICAL
+    with pytest.raises(ValidationError):
+        NationalTrainPosition.model_validate(
+            {
+                **base,
+                "position_source": "DEMO_REPLAY",
+                "provenance": "OBSERVED",
+                "confidence_class": "DEMO_REPLAY",
+                "observation_age_sec": 5,
+                "ttl_remaining_sec": 115,
+            }
+        )

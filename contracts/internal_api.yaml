@@ -290,6 +290,42 @@ paths:
           description: LiveCorridorRailStressResponse envelope (MODELED; LIVE or OFFLINE — never 5xx in airplane mode)
         "401":
           description: Unauthorized
+  /api/internal/national-trains:
+    get:
+      summary: Retrieve active Romanian CFR trains at a local time with live Zone 2->1 anonymized GPS / Demo Replay bridge overlays (D-76)
+      security:
+        - StaffBearerJWT: []
+      parameters:
+        - name: at_local
+          in: query
+          required: false
+          description: Local Romania evaluation time (HH:MM, defaults to current Europe/Bucharest clock)
+          schema:
+            type: string
+            pattern: "^\\d{2}:\\d{2}$"
+            example: "10:15"
+        - name: service_date
+          in: query
+          required: false
+          description: Circulation date (YYYY-MM-DD, defaults to today in Europe/Bucharest)
+          schema:
+            type: string
+            format: date
+            example: "2026-12-12"
+        - name: corridor_id
+          in: query
+          required: false
+          description: Optional corridor filter (ALL, M300, M800, or M500)
+          schema:
+            type: string
+            default: ALL
+      responses:
+        "200":
+          description: NationalTrainsResponse envelope (MODELED timetable + OBSERVED GPS / HYPOTHETICAL Demo Replay bridge overrides)
+        "401":
+          description: Unauthorized
+        "422":
+          description: Invalid at_local format or unknown corridor_id
   /api/internal/telemetry/aggregate:
     post:
       summary: One-way service-authenticated bridge receiving anonymized AggregatedTrainTelemetry from Zone 2
