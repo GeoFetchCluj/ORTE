@@ -36,6 +36,8 @@ interface ManagedStationLabel {
   chipEl: HTMLSpanElement;
 }
 
+export const DEFAULT_USE_ONLINE_BASEMAP = true;
+
 function buildOfflineSafeStyle(includeOsmTiles: boolean): maplibregl.StyleSpecification {
   const sources: maplibregl.StyleSpecification["sources"] = {};
   const layers: maplibregl.LayerSpecification[] = [
@@ -43,7 +45,7 @@ function buildOfflineSafeStyle(includeOsmTiles: boolean): maplibregl.StyleSpecif
       id: "canvas-bg",
       type: "background",
       paint: {
-        "background-color": "#edf2f7",
+        "background-color": "#EDF1F5",
       },
     },
   ];
@@ -53,6 +55,7 @@ function buildOfflineSafeStyle(includeOsmTiles: boolean): maplibregl.StyleSpecif
       type: "raster",
       tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
       tileSize: 256,
+      maxzoom: 19,
       attribution: "© OpenStreetMap contributors (ODbL)",
     };
     layers.push({
@@ -60,7 +63,7 @@ function buildOfflineSafeStyle(includeOsmTiles: boolean): maplibregl.StyleSpecif
       type: "raster",
       source: "osm-raster",
       paint: {
-        "raster-opacity": 0.78,
+        "raster-opacity": 0.82,
       },
     });
   }
@@ -156,7 +159,23 @@ export function CorridorMap({ corridorId, schedule, segments, telemetry }: Corri
   const mapLoadedRef = useRef<boolean>(false);
   const trainMarkerRef = useRef<maplibregl.Marker | null>(null);
   const stationLabelsRef = useRef<ManagedStationLabel[]>([]);
-  const [useOnlineBasemap, setUseOnlineBasemap] = useState(false);
+  const [useOnlineBasemap, setUseOnlineBasemap] = useState(DEFAULT_USE_ONLINE_BASEMAP);
+  const [osmTileFallback, setOsmTileFallback] = useState(
+    () => typeof navigator !== "undefined" && navigator.onLine === false
+  );
+  const showOsmTiles = useOnlineBasemap && !osmTileFallback;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOffline = () => setOsmTileFallback(true);
+    const onOnline = () => setOsmTileFallback(false);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
+  }, []);
 
   const isCorridor = isDeepCorridor(corridorId);
   const isAnchor = isAnchorTrainNumber(schedule.trip_key.train_number);
@@ -428,11 +447,27 @@ export function CorridorMap({ corridorId, schedule, segments, telemetry }: Corri
     mapLoadedRef.current = false;
     const map = new maplibregl.Map({
       container,
-      style: buildOfflineSafeStyle(useOnlineBasemap),
+      style: buildOfflineSafeStyle(showOsmTiles),
       center: [25.6, 45.2],
       zoom: 6.4,
       attributionControl: false,
     });
+
+    // Quietly absorb offline OSM tile errors and fall back to the offline vector canvas
+    // so airplane-mode Demo Day never breaks or logs errors.
+    let tileErrCount = 0;
+    const handleMapError = (evt: { sourceId?: string }) => {
+      if (evt?.sourceId === "osm-raster") {
+        tileErrCount += 1;
+        if (
+          (typeof navigator !== "undefined" && navigator.onLine === false) ||
+          tileErrCount >= 4
+        ) {
+          setOsmTileFallback(true);
+        }
+      }
+    };
+    map.on("error", handleMapError);
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
 
@@ -550,6 +585,7 @@ export function CorridorMap({ corridorId, schedule, segments, telemetry }: Corri
 
     return () => {
       mapLoadedRef.current = false;
+      map.off("error", handleMapError);
       map.off("moveend", handleRelayout);
       map.off("zoomend", handleRelayout);
       map.off("resize", handleRelayout);
@@ -561,7 +597,7 @@ export function CorridorMap({ corridorId, schedule, segments, telemetry }: Corri
       mapRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [useOnlineBasemap]);
+  }, [showOsmTiles]);
 
   // Update corridor/national geometry, stations, labels, and bounds smoothly when switching trains
   useEffect(() => {
@@ -688,12 +724,19 @@ export function CorridorMap({ corridorId, schedule, segments, telemetry }: Corri
           </button>
           <button
             type="button"
-            className="map-pill-btn"
-            onClick={() => setUseOnlineBasemap((v) => !v)}
-            title="Toggle online OpenStreetMap tiles (offline vector canvas by default)"
+            className={`map-pill-btn ${showOsmTiles ? "map-pill-btn--accent" : ""}`}
+            onClick={() => {
+              if (showOsmTiles) {
+                setUseOnlineBasemap(false);
+              } else {
+                setOsmTileFallback(false);
+                setUseOnlineBasemap(true);
+              }
+            }}
+            title="Toggle OpenStreetMap basemap (on by default; automatically falls back to offline canvas without network)"
           >
             <Layers size={15} aria-hidden="true" />
-            <span>{useOnlineBasemap ? "OSM" : "Offline"}</span>
+            <span>{showOsmTiles ? "OSM" : "Offline"}</span>
           </button>
         </div>
       </div>

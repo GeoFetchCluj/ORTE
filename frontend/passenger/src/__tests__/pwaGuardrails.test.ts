@@ -463,4 +463,15 @@ describe("ORTE Passenger PWA Guardrails (Station P6)", () => {
       }
     }
   });
+
+  it("enables OpenStreetMap basemap by default with graceful offline canvas fallback (D-82)", () => {
+    const mapSource = fs.readFileSync(
+      path.resolve(__dirname, "..", "components", "CorridorMap.tsx"),
+      "utf-8"
+    );
+    expect(mapSource).toContain("export const DEFAULT_USE_ONLINE_BASEMAP = true;");
+    expect(mapSource).toContain("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
+    expect(mapSource).toContain('map.on("error", handleMapError)');
+    expect(mapSource).toContain('window.addEventListener("offline", onOffline)');
+  });
 });
