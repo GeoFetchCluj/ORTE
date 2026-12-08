@@ -7,6 +7,9 @@
 
 ## Latest Shift Handoff
 
+### Cross-Lane Coordination Note (2026-12-08 — `P1` → `P6`, `D-82`)
+- Per explicit user request, **`P1 (P1_Vlad)`** enabled OpenStreetMap raster tiles by default in `frontend/passenger/src/components/CorridorMap.tsx` (`DEFAULT_USE_ONLINE_BASEMAP = true`, matching App 1 `D-66`) with automatic silent offline-canvas fallback on `offline` events / tile load errors (`14/14` Vitest + `vite build` green). Ongoing ownership of `frontend/passenger/` remains with **`P6 (P6_Maria)`**.
+
 ### Zone 2 All-Romania Passenger Train Search — `D-81` Split (2026-12-08, `P1` → `P5` & `P6`)
 - **Contract Frozen on `main` (`D-81`, `PR #57`):** Added optional `lat`/`lon` on `TrainScheduleStop`, `PublicTrainSearchItem` & `PublicTrainSearchResponse` (`contracts/schemas.py`, `extra="forbid"`), `GET /api/public/trains/search` (`contracts/public_api.yaml`), fixture `contracts/fixtures/public_trains_search_demo.json`, and CI guard (`100/100` Python CI).
 - **Zero-Overlap Parallel Assignments:**
