@@ -150,6 +150,19 @@ class LatestTelemetryStore:
                 return None
         return stored.telemetry.model_copy(update={"observation_age_sec": int(age)})
 
+    def active(self) -> list[AggregatedTrainTelemetry]:
+        """Every unexpired record (ages advanced to now); expired ones are purged (D-76)."""
+        now = self._clock()
+        live: list[AggregatedTrainTelemetry] = []
+        with self._lock:
+            for key, stored in list(self._records.items()):
+                age = self._age_sec(stored, now)
+                if age > self._expiry_sec:
+                    del self._records[key]
+                    continue
+                live.append(stored.telemetry.model_copy(update={"observation_age_sec": int(age)}))
+        return live
+
     def clear(self) -> None:
         with self._lock:
             self._records.clear()

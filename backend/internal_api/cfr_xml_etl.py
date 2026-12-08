@@ -21,6 +21,13 @@ corridor's named waypoints (in order) instead, stops stay unlinked
 (`segment_link_status = "PENDING_CORRIDOR_SEGMENTS"`), and re-running the ETL after P2
 lands the segments links them.
 
+D-76 all-Romania fleet (every train of the XML, one row per geo-positioned timing point,
+used by `GET /api/internal/national-trains`; needs P2's OSM station index, ODbL 1.0):
+
+    uv run python -m backend.internal_api.cfr_xml_etl --build-national-fleet \
+        --stations data/processed/romania_rail_stations.json \
+        --output data/processed/romania_trains_fleet.parquet
+
 XML semantics (verified against all 1,256 trains of the 2025-2026 file):
 - `<ElementTrasa>` is one timed section `DenStaOrigine -> DenStaDestinatie`.
   `OraP` = departure from the origin, `OraS` = arrival at the destination (seconds after
@@ -39,22 +46,30 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import re
 import unicodedata
 import xml.etree.ElementTree as ET
+from bisect import bisect_right
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from backend.internal_api.settings import REPO_ROOT
 from backend.internal_api.store import load_rail_segments
 from contracts.schemas import RailSegment
 
+DEFAULT_XML = REPO_ROOT / "data" / "raw" / "cfr" / "trenuri-2025-2026_sntfc.xml"
 DEFAULT_OUTPUT = REPO_ROOT / "data" / "processed" / "irn473_schedule.parquet"
+FLEET_OUTPUT = REPO_ROOT / "data" / "processed" / "romania_trains_fleet.parquet"
+STATIONS_INDEX = REPO_ROOT / "data" / "processed" / "romania_rail_stations.json"
+MAX_FLEET_BYTES = 800_000
 DEFAULT_CORRIDOR = "M300"
 
 # Named corridor waypoints in catalog order (first-named terminus -> last), D-46. Used
@@ -105,10 +120,13 @@ class _MonotonicClock:
         self._last: int | None = None
 
     def absolute(self, seconds_of_day: int) -> int:
-        if not 0 <= seconds_of_day <= SECONDS_PER_DAY:
-            raise ValueError(f"time {seconds_of_day}s is outside one day")
+        # 44 overnight trains write a section arrival past midnight unwrapped (`OraS`
+        # 86460 = 00:01 next day); wrapping it is identical for every value <= 86400.
+        if not 0 <= seconds_of_day < 2 * SECONDS_PER_DAY:
+            raise ValueError(f"time {seconds_of_day}s is outside two days")
         value = seconds_of_day
         if self._last is not None:
+            value = seconds_of_day % SECONDS_PER_DAY
             value += (self._last // SECONDS_PER_DAY) * SECONDS_PER_DAY
             while value < self._last:
                 value += SECONDS_PER_DAY
@@ -116,7 +134,7 @@ class _MonotonicClock:
         return value
 
 
-def _hhmm(abs_sec: int | None) -> str | None:
+def hhmm_local(abs_sec: int | None) -> str | None:
     if abs_sec is None:
         return None
     seconds = abs_sec % SECONDS_PER_DAY
@@ -349,8 +367,8 @@ def build_schedule_frame(
                 "station_code": point.station_code,
                 "stop_type": point.stop_type,
                 "stop_type_code": point.stop_type_code,
-                "arrival_local": _hhmm(point.arrival_abs_sec),
-                "departure_local": _hhmm(point.departure_abs_sec),
+                "arrival_local": hhmm_local(point.arrival_abs_sec),
+                "departure_local": hhmm_local(point.departure_abs_sec),
                 "arrival_day_offset": (
                     None if point.arrival_abs_sec is None else point.arrival_abs_sec // 86_400
                 ),
@@ -384,9 +402,338 @@ def _train_spec(value: str) -> tuple[str, str]:
     return numar.strip(), (corridor.strip().upper() or DEFAULT_CORRIDOR)
 
 
+# ------------------------------------------------------------------------------
+# D-76 all-Romania fleet: every XML train, geo-positioned timing points only
+# ------------------------------------------------------------------------------
+
+_ASCII_FOLD = str.maketrans(
+    {
+        "ș": "s", "ş": "s", "Ș": "s", "Ş": "s",
+        "ț": "t", "ţ": "t", "Ț": "t", "Ţ": "t",
+        "ß": "ss", "ł": "l", "Ł": "l", "đ": "d", "Đ": "d",
+    }
+)  # fmt: skip
+_LEADING_STATION_WORD = re.compile(
+    r"^(?:gara\s+cfr|gara|halta\s+cfr|halta|statia\s+cfr|statia)\s+"
+    r"(?!(?:de|mica|mare|noua|veche|nord|sud|est|vest|centrala)\b)"
+)
+_TRAILING_LINE_CODE = re.compile(r"\s*\(\s*\d{2,4}\s*\)\s*$")
+_ASCII_STATION_SUFFIX = re.compile(
+    r"(?:\s+|,)(?:gr\.?\s*(?:est|vest|nord|sud|[a-z])|grupa\s+(?:est|vest|nord|sud|[a-z])"
+    r"|h\.?\s*m\.?|h\.?\s*c\.?\s*v\.?|h\.?\s*c\.?|h\.?|p\.?\s*o\.?|p\.?\s*m\.?|p\.?\s*a\.?"
+    r"|halta)\.?$"
+)
+# Contract bounds of `NationalTrainPosition.lat` / `.lon` (Romania plus border stations).
+LAT_BOUNDS = (43.3, 48.5)
+LON_BOUNDS = (20.0, 30.2)
+
+
+def ascii_station_key(name: str) -> str:
+    """ASCII lookup key matching P2's `romania_rail_stations.json` keys (D-76).
+
+    `Bucureşti Nord Gr.A` -> `bucuresti nord`, `Azuga Hm.` -> `azuga`,
+    `Tecuci Nord h.(600)` -> `tecuci nord`; direction words (`Ploieşti Vest`) are kept.
+    """
+    text = unicodedata.normalize("NFC", name).strip().translate(_ASCII_FOLD)
+    text = "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+    text = _LEADING_STATION_WORD.sub("", text.lower().strip()).strip()
+    text = " ".join(_TRAILING_LINE_CODE.sub("", text).split())
+    while (stripped := _ASCII_STATION_SUFFIX.sub("", text).strip(" .,;-/")) not in (text, ""):
+        text = stripped
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
+
+
+def _in_bounds(lat: float, lon: float) -> bool:
+    return LAT_BOUNDS[0] <= lat <= LAT_BOUNDS[1] and LON_BOUNDS[0] <= lon <= LON_BOUNDS[1]
+
+
+def load_station_index(path: Path) -> dict[str, tuple[float, float]]:
+    """`{ascii key: (lat, lon)}` from P2's OSM station index (ODbL 1.0).
+
+    Accepts `{"stations": {key: {name, lat, lon, ...}}}` or a list of station objects.
+    P2's own keys win; each station's display name is added as a secondary key.
+    """
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    stations = payload.get("stations", payload) if isinstance(payload, dict) else payload
+    entries = (
+        list(stations.items())
+        if isinstance(stations, dict)
+        else [(entry.get("key"), entry) for entry in stations]
+    )
+    index: dict[str, tuple[float, float]] = {}
+    secondary: dict[str, tuple[float, float]] = {}
+    for key, entry in entries:
+        lat, lon = float(entry["lat"]), float(entry["lon"])
+        if not _in_bounds(lat, lon):
+            continue
+        if key:
+            index.setdefault(str(key), (lat, lon))
+        if name_key := ascii_station_key(str(entry.get("name", ""))):
+            secondary.setdefault(name_key, (lat, lon))
+    for key, coords in secondary.items():
+        index.setdefault(key, coords)
+    if not index:
+        raise ValueError(f"{path} holds no usable stations")
+    return index
+
+
+def station_chainage_m(station_name: str, segment: RailSegment) -> float:
+    """OSM chainage of a station linked to `segment` (its start or end; mid otherwise)."""
+    key = normalize_station_name(station_name)
+    if normalize_station_name(segment.from_station) == key:
+        return segment.geom_dist_start_m
+    if normalize_station_name(segment.to_station) == key:
+        return segment.geom_dist_end_m
+    return (segment.geom_dist_start_m + segment.geom_dist_end_m) / 2.0
+
+
+def segment_point(segment: RailSegment, chainage_m: float) -> tuple[float, float]:
+    """(lat, lon) of a segment end at `chainage_m`, else its centroid."""
+    coordinates = segment.geometry_geojson.coordinates if segment.geometry_geojson else None
+    if coordinates and chainage_m <= segment.geom_dist_start_m:
+        return coordinates[0][1], coordinates[0][0]
+    if coordinates and chainage_m >= segment.geom_dist_end_m:
+        return coordinates[-1][1], coordinates[-1][0]
+    return segment.center_lat, segment.center_lon
+
+
+def _ranked_corridor_links(
+    points: Sequence[TimingPoint], segments_by_corridor: dict[str, list[RailSegment]]
+) -> list[tuple[str, str] | None]:
+    """Per point `(corridor_id, segment_id)`; on shared track the corridor linking most
+    of this train's points wins (e.g. IR 1661 on M500, not M300, at Chitila - Brazi)."""
+    ranked = []
+    for corridor_id, segments in segments_by_corridor.items():
+        try:
+            _, _, links = _corridor_links(points, segments)
+        except ValueError:  # fewer than 2 stations on this corridor
+            continue
+        ranked.append((sum(link is not None for link in links), corridor_id, links))
+    ranked.sort(key=lambda item: -item[0])  # stable: catalog order on ties
+    chosen: list[tuple[str, str] | None] = [None] * len(points)
+    for _, corridor_id, links in ranked:
+        for i, segment_id in enumerate(links):
+            if chosen[i] is None and segment_id is not None:
+                chosen[i] = (corridor_id, segment_id)
+    return chosen
+
+
+# A linked pair's OSM chainage gap must match its official CFR km gap within 30 % for
+# the timing points between them to be placed on that corridor's track.
+MAX_CHAINAGE_KM_MISMATCH = 0.30
+
+
+def _corridor_points(
+    points: Sequence[TimingPoint],
+    links: Sequence[tuple[str, str] | None],
+    segments_by_corridor: dict[str, list[RailSegment]],
+    segment_by_id: dict[str, RailSegment],
+) -> list[tuple[str, RailSegment, float, bool] | None]:
+    """Per point `(corridor_id, segment, chainage_m, directly_linked)` or None.
+
+    Unlinked points (halts, passes) between two consecutive linked points of the same
+    corridor are placed on its track by their official CFR km, proportionally.
+    """
+    placed: list[tuple[str, RailSegment, float, bool] | None] = [None] * len(points)
+    linked: list[int] = []
+    for i, link in enumerate(links):
+        if link is not None:
+            segment = segment_by_id[link[1]]
+            chainage = station_chainage_m(points[i].station_name, segment)
+            placed[i] = (link[0], segment, chainage, True)
+            linked.append(i)
+    for j, k in zip(linked, linked[1:], strict=False):
+        start, end = placed[j], placed[k]
+        if k == j + 1 or start is None or end is None or start[0] != end[0]:
+            continue
+        d_km = points[k].route_distance_m - points[j].route_distance_m
+        d_chainage = end[2] - start[2]
+        if d_km <= 0 or abs(abs(d_chainage) / d_km - 1.0) > MAX_CHAINAGE_KM_MISMATCH:
+            continue
+        segments = segments_by_corridor[start[0]]
+        for x in range(j + 1, k):
+            share = (points[x].route_distance_m - points[j].route_distance_m) / d_km
+            chainage = start[2] + share * d_chainage
+            at = bisect_right(segments, chainage, key=lambda s: s.geom_dist_start_m) - 1
+            placed[x] = (start[0], segments[min(max(at, 0), len(segments) - 1)], chainage, False)
+    return placed
+
+
+@dataclass(slots=True)
+class FleetBuildStats:
+    xml_trains: int = 0
+    kept_trains: int = 0
+    skipped_trains: int = 0
+    timing_points: int = 0
+    positioned_points: int = 0
+    station_index_hits: int = 0
+    corridor_points: int = 0
+
+
+def _fleet_rows(
+    train: ET.Element,
+    index: dict[str, tuple[float, float]],
+    segments_by_corridor: dict[str, list[RailSegment]],
+    segment_by_id: dict[str, RailSegment],
+    stats: FleetBuildStats,
+) -> list[dict[str, object]]:
+    numar = train.get("Numar", "")
+    trase = train.findall("./Trase/Trasa")
+    if not numar or len(trase) != 1:
+        raise ValueError(f"train {numar!r}: expected one <Trasa>, found {len(trase)}")
+    points = _timing_points(trase[0].findall("ElementTrasa"))
+    calendars = [dict(c.attrib) for c in train.iter("CalendarTren")]
+    _validate_calendars(calendars)
+    category = train.get("CategorieTren", "").replace("-", "")
+    header = {
+        "train_number": f"{category} {numar}".strip(),
+        "train_category": category or "CFR",
+        "origin": points[0].station_name,
+        "destination": points[-1].station_name,
+        "calendar_json": json.dumps(calendars, ensure_ascii=False, separators=(",", ":")),
+    }
+    rows: list[dict[str, object]] = []
+    index_hits = linked = 0
+    links = _ranked_corridor_links(points, segments_by_corridor)
+    on_track = _corridor_points(points, links, segments_by_corridor, segment_by_id)
+    for point, track in zip(points, on_track, strict=True):
+        coords = index.get(ascii_station_key(point.station_name))
+        corridor_id = segment_id = chainage = None
+        index_hits += coords is not None
+        if track is not None:
+            corridor_id, segment, chainage, direct = track
+            segment_id, chainage = segment.segment_id, round(chainage, 1)
+            if direct or coords is None:  # track geometry: pins never jump at the boundary
+                coords = segment_point(segment, chainage)
+            linked += 1
+        if coords is None:
+            continue
+        rows.append(
+            {
+                **header,
+                "seq": point.seq,
+                "station_name": point.station_name,
+                "arrival_abs_sec": point.arrival_abs_sec,
+                "departure_abs_sec": point.departure_abs_sec,
+                "lat": round(coords[0], 5),
+                "lon": round(coords[1], 5),
+                "corridor_id": corridor_id,
+                "segment_id": segment_id,
+                "chainage_m": chainage,
+            }
+        )
+    if len(rows) < 2:
+        raise ValueError(f"train {numar}: fewer than 2 geo-positioned timing points")
+    stats.timing_points += len(points)
+    stats.positioned_points += len(rows)
+    stats.station_index_hits += index_hits
+    stats.corridor_points += linked
+    return rows
+
+
+def build_national_fleet_frame(
+    xml_path: Path,
+    stations_path: Path,
+    segments: Sequence[RailSegment] | None = None,
+) -> tuple[pd.DataFrame, dict[str, str], FleetBuildStats]:
+    """Parse every train of the official XML into geo-positioned timing points (D-76).
+
+    A point is positioned from the corridor segment it links to (deep 100 m corridors)
+    or else from P2's OSM station index; unpositioned points (junctions, foreign
+    stations) are dropped, and trains with fewer than 2 positioned points are skipped.
+    """
+    _check_no_dtd(xml_path)
+    index = load_station_index(stations_path)
+    segment_list = list(segments if segments is not None else load_rail_segments())
+    segments_by_corridor: dict[str, list[RailSegment]] = {}
+    for segment in sorted(segment_list, key=lambda s: s.geom_dist_start_m):
+        segments_by_corridor.setdefault(segment.corridor_id, []).append(segment)
+    segment_by_id = {s.segment_id: s for s in segment_list}
+
+    stats = FleetBuildStats()
+    rows: list[dict[str, object]] = []
+    mt_attrs: dict[str, str] = {}
+    seen: set[str] = set()
+    for event, element in ET.iterparse(xml_path, events=("start", "end")):
+        if event == "start" and element.tag == "Mt":
+            mt_attrs = dict(element.attrib)
+        elif event == "end" and element.tag == "Tren":
+            stats.xml_trains += 1
+            try:
+                train_rows = _fleet_rows(element, index, segments_by_corridor, segment_by_id, stats)
+                if train_rows[0]["train_number"] in seen:
+                    raise ValueError(f"duplicate train {train_rows[0]['train_number']}")
+            except ValueError:
+                stats.skipped_trains += 1
+            else:
+                seen.add(str(train_rows[0]["train_number"]))
+                rows += train_rows
+                stats.kept_trains += 1
+            element.clear()
+    if not rows:
+        raise ValueError(f"{xml_path} yielded no positioned trains")
+
+    frame = pd.DataFrame(rows)
+    frame["seq"] = frame["seq"].astype("int16")
+    for column in ("arrival_abs_sec", "departure_abs_sec"):
+        frame[column] = frame[column].astype("Int32")
+    frame["chainage_m"] = frame["chainage_m"].astype("Float64")
+    valid_from = _yyyymmdd(mt_attrs["MtValabilDeLa"])
+    valid_to = _yyyymmdd(mt_attrs["MtValabilPinaLa"])
+    data_export = _yyyymmdd(mt_attrs["DataExport"])
+    metadata = {
+        "schedule_edition": f"{valid_from.year}-{valid_to.year}_OGL_{data_export:%Y%m%d}",
+        "operator": OPERATOR_NAME,
+        "source_dataset": SOURCE_DATASET,
+        "source_file": xml_path.name,
+        "source_sha256": hashlib.sha256(xml_path.read_bytes()).hexdigest(),
+        "source_license": SOURCE_LICENSE,
+        "station_index": stations_path.name,
+        "station_index_license": "ODbL 1.0",
+    }
+    return frame, metadata, stats
+
+
+def write_fleet_parquet(
+    frame: pd.DataFrame, metadata: dict[str, str], output: Path, max_bytes: int = MAX_FLEET_BYTES
+) -> int:
+    """Write the compact (zstd, dictionary-encoded) fleet Parquet; refuse if too large."""
+    table = pa.Table.from_pandas(frame, preserve_index=False)
+    table = table.replace_schema_metadata(
+        {**(table.schema.metadata or {}), b"orte_fleet": json.dumps(metadata).encode("utf-8")}
+    )
+    buffer = io.BytesIO()
+    pq.write_table(table, buffer, compression="zstd", compression_level=19)
+    size = buffer.getbuffer().nbytes
+    if size > max_bytes:
+        raise ValueError(f"fleet Parquet would be {size:,} bytes (> {max_bytes:,} limit)")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(buffer.getvalue())
+    return size
+
+
+def _build_fleet(xml_path: Path, stations: Path, output: Path) -> int:
+    frame, metadata, stats = build_national_fleet_frame(xml_path, stations)
+    size = write_fleet_parquet(frame, metadata, output)
+    print(
+        f"{stats.kept_trains}/{stats.xml_trains} trains kept ({stats.skipped_trains} skipped); "
+        f"{stats.positioned_points}/{stats.timing_points} timing points positioned "
+        f"({stats.station_index_hits} OSM station hits, {stats.corridor_points} "
+        f"on a deep corridor track); edition {metadata['schedule_edition']} -> {output} "
+        f"({size:,} bytes)"
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="CFR Călători XML -> schedule Parquet")
-    parser.add_argument("xml_path", type=Path, help="Official data.gov.ro CFR XML file")
+    parser.add_argument(
+        "xml_path",
+        type=Path,
+        nargs="?",
+        default=DEFAULT_XML,
+        help="Official data.gov.ro CFR XML file (default data/raw/cfr/trenuri-2025-2026_sntfc.xml)",
+    )
     parser.add_argument(
         "--train",
         type=_train_spec,
@@ -394,9 +741,28 @@ def main(argv: list[str] | None = None) -> int:
         help="CFR train number, optionally with its corridor (NUMAR[:CORRIDOR], "
         "default 473:M300); repeat for several trains in one output",
     )
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument(
+        "--build-national-fleet",
+        action="store_true",
+        help="D-76: build the all-Romania fleet Parquet from every train of the XML",
+    )
+    parser.add_argument(
+        "--stations",
+        type=Path,
+        default=STATIONS_INDEX,
+        help="P2 OSM station index for --build-national-fleet (romania_rail_stations.json)",
+    )
+    parser.add_argument("--output", type=Path, default=None)
     args = parser.parse_args(argv)
 
+    if args.build_national_fleet:
+        if args.train:
+            parser.error("--train cannot be combined with --build-national-fleet")
+        if not args.stations.exists():
+            parser.error(f"station index {args.stations} not found (P2 D-76 Step 2A artifact)")
+        return _build_fleet(args.xml_path, args.stations, args.output or FLEET_OUTPUT)
+
+    args.output = args.output or DEFAULT_OUTPUT
     frames = [
         build_schedule_frame(args.xml_path, numar, corridor_id=corridor)
         for numar, corridor in (args.train or [("473", DEFAULT_CORRIDOR)])
