@@ -9,14 +9,17 @@ import { PositionStatusCard } from "./components/PositionStatusCard";
 import { QrOnboardingBanner } from "./components/QrOnboardingBanner";
 import { ScheduleTimeline } from "./components/ScheduleTimeline";
 import { SharingActiveBar } from "./components/SharingActiveBar";
+import { TrainSearchSheet } from "./components/TrainSearchSheet";
 import {
   DEMO_REPLAY_STEPS,
   DEMO_REPLAY_TRAIN,
   IRN473_OFFICIAL_FALLBACK,
   OFFLINE_INFOFER_SNAPSHOTS,
   PUBLIC_TRAINS_FIXTURE,
+  PUBLIC_TRAINS_SEARCH_FIXTURE,
   buildScheduleFirstTelemetry,
   getOfflineScheduleForTrain,
+  isDeepCorridor,
 } from "./data/fixtures";
 import { useForegroundGps } from "./hooks/useForegroundGps";
 import {
@@ -30,6 +33,7 @@ import {
 import {
   cleanStationName,
   formatDayOffset,
+  isAnchorTrainNumber,
   isDemoReplaySupported,
   resolveEffectiveTelemetry,
 } from "./services/telemetryLogic";
@@ -38,6 +42,7 @@ import type {
   AggregatedTrainTelemetry,
   ApiConnectionMode,
   InfoferTrainSnapshot,
+  PublicTrainSearchItem,
   PublicTrainSummary,
   TrainSchedule,
 } from "./types/contracts";
@@ -51,6 +56,12 @@ export function App() {
   const [schedule, setSchedule] = useState<TrainSchedule>(IRN473_OFFICIAL_FALLBACK);
   const [apiMode, setApiMode] = useState<ApiConnectionMode>("OFFLINE_FIXTURE_FALLBACK");
 
+  // Universal Search Overlay & strictly RAM-only recent trains (ZERO browser storage!)
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [recentTrains, setRecentTrains] = useState<PublicTrainSearchItem[]>([]);
+  const searchHintRef = useRef<PublicTrainSearchItem | null>(null);
+
   const [infoferSnapshot, setInfoferSnapshot] = useState<InfoferTrainSnapshot | null>(null);
   const [rawTelemetry, setRawTelemetry] = useState<AggregatedTrainTelemetry>(() =>
     buildScheduleFirstTelemetry(IRN473_OFFICIAL_FALLBACK)
@@ -63,7 +74,7 @@ export function App() {
   const [demoStepIndex, setDemoStepIndex] = useState(0);
   const pendingDemoAfterSwitchRef = useRef<boolean>(false);
 
-  // Active corridor segments dynamically match selected train (M300 / M800 / M500)
+  // Active corridor segments dynamically match selected train (M300 / M800 / M500, [] for All RO)
   const segments = useMemo(
     () => getCorridorSegments(schedule.corridor_id),
     [schedule.corridor_id]
@@ -79,25 +90,38 @@ export function App() {
     }
   }, []);
 
-  const loadObservedTrainData = useCallback(async (trainNumber: string) => {
-    const [healthRes, trainsRes, schedRes] = await Promise.all([
-      fetchPublicHealth(),
-      fetchPublicTrains(),
-      fetchTrainSchedule(trainNumber),
-    ]);
-    const posRes = await fetchTrainPosition(trainNumber, schedRes.data);
+  const loadObservedTrainData = useCallback(
+    async (trainNumber: string, searchHint?: PublicTrainSearchItem | null) => {
+      const [healthRes, trainsRes, schedRes] = await Promise.all([
+        fetchPublicHealth(),
+        fetchPublicTrains(),
+        fetchTrainSchedule(trainNumber, searchHint),
+      ]);
 
-    setApiMode(
-      healthRes.mode === "LIVE_PUBLIC_API" && schedRes.mode === "LIVE_PUBLIC_API"
-        ? "LIVE_PUBLIC_API"
-        : "OFFLINE_FIXTURE_FALLBACK"
-    );
-    setTrains(trainsRes.data);
-    setSchedule(schedRes.data);
-    setRawTelemetry(posRes.data.telemetry);
-    setInfoferSnapshot(posRes.data.infoferSnapshot);
-    setElapsedSinceFetchSec(0);
-  }, []);
+      const deepCorridor = isDeepCorridor(schedRes.data.corridor_id);
+      let nextTelemetry = buildScheduleFirstTelemetry(schedRes.data);
+      let nextInfofer: InfoferTrainSnapshot | null = null;
+
+      // Only query /position on deep corridors (or when Zone 2 live API already served the train)
+      if (deepCorridor || schedRes.mode === "LIVE_PUBLIC_API") {
+        const posRes = await fetchTrainPosition(trainNumber, schedRes.data);
+        nextTelemetry = posRes.data.telemetry;
+        nextInfofer = posRes.data.infoferSnapshot;
+      }
+
+      setApiMode(
+        healthRes.mode === "LIVE_PUBLIC_API"
+          ? "LIVE_PUBLIC_API"
+          : "OFFLINE_FIXTURE_FALLBACK"
+      );
+      setTrains(trainsRes.data);
+      setSchedule(schedRes.data);
+      setRawTelemetry(nextTelemetry);
+      setInfoferSnapshot(nextInfofer);
+      setElapsedSinceFetchSec(0);
+    },
+    []
+  );
 
   useEffect(() => {
     if (pendingDemoAfterSwitchRef.current && isDemoReplaySupported(selectedTrain)) {
@@ -127,7 +151,7 @@ export function App() {
       })();
       return;
     }
-    void loadObservedTrainData(selectedTrain);
+    void loadObservedTrainData(selectedTrain, searchHintRef.current);
   }, [loadObservedTrainData, selectedTrain]);
 
   // 1-second live observation_age_sec ticker (drives 120 s auto-expiry revert)
@@ -145,7 +169,7 @@ export function App() {
   }, []);
 
   const handleStopRevert = useCallback(() => {
-    void loadObservedTrainData(selectedTrain);
+    void loadObservedTrainData(selectedTrain, searchHintRef.current);
   }, [loadObservedTrainData, selectedTrain]);
 
   const { gpsState, startSharing, stopSharing } = useForegroundGps({
@@ -156,7 +180,8 @@ export function App() {
   });
 
   const handleSelectTrain = useCallback(
-    (nextTrain: string) => {
+    (nextTrain: string, searchHint?: PublicTrainSearchItem | null) => {
+      searchHintRef.current = searchHint ?? null;
       if (nextTrain === selectedTrain) return;
       setDemoPlaying(false);
       if (gpsState.status !== "idle") {
@@ -164,19 +189,40 @@ export function App() {
       }
       // Immediately populate offline schedule/corridor for instant zero-jank UI switch
       const immediateSched = getOfflineScheduleForTrain(nextTrain);
+      const matchesImmediate =
+        immediateSched.trip_key.train_number.toUpperCase() === nextTrain.trim().toUpperCase();
+      if (matchesImmediate) {
+        setSchedule(immediateSched);
+        setRawTelemetry(buildScheduleFirstTelemetry(immediateSched));
+      }
       setSelectedTrain(nextTrain);
-      setSchedule(immediateSched);
-      setRawTelemetry(buildScheduleFirstTelemetry(immediateSched));
       setInfoferSnapshot(null);
       setElapsedSinceFetchSec(0);
     },
     [gpsState.status, selectedTrain, stopSharing]
   );
 
-  // Gentle 15 s background refresh when connected live to :8002 and not in Demo Replay
+  const handleSelectSearchItem = useCallback(
+    (item: PublicTrainSearchItem) => {
+      setSearchOpen(false);
+      setSearchQuery("");
+      setRecentTrains((prev) => {
+        const deduped = prev.filter((r) => r.train_number !== item.train_number);
+        return [item, ...deduped].slice(0, 4);
+      });
+      handleSelectTrain(item.train_number, item);
+      if (activeTab === "demo" && !isDemoReplaySupported(item.train_number)) {
+        handleChangeTab("map");
+      }
+    },
+    [activeTab, handleChangeTab, handleSelectTrain]
+  );
+
+  // Gentle 15 s background refresh when connected live to :8002 on deep corridors
   useEffect(() => {
     if (
       apiMode !== "LIVE_PUBLIC_API" ||
+      !isDeepCorridor(schedule.corridor_id) ||
       rawTelemetry.source_type === "DEMO_REPLAY" ||
       demoPlaying
     ) {
@@ -250,6 +296,7 @@ export function App() {
 
   const handleSwitchToIrn473AndDemo = useCallback(async () => {
     setDemoPlaying(false);
+    searchHintRef.current = null;
     if (gpsState.status !== "idle") {
       await stopSharing(false);
     }
@@ -346,7 +393,7 @@ export function App() {
 
   const handleExitDemo = () => {
     setDemoPlaying(false);
-    void loadObservedTrainData(selectedTrain);
+    void loadObservedTrainData(selectedTrain, searchHintRef.current);
   };
 
   const handleTryDemoFromHero = () => {
@@ -361,21 +408,32 @@ export function App() {
     void runDemoStep(0);
   };
 
-  // Key upcoming stops per active corridor for the Live Map quick-peek strip
+  // Key upcoming stops per active corridor (or origin / midpoint / terminus on All Romania routes)
   const quickPeekStops = useMemo(() => {
-    const preferredByCorridor: Record<string, string[]> = {
-      M300: ["M300_SEG_116", "M300_SEG_151", "M300_SEG_166"],
-      M800: ["M800_SEG_001", "M800_SEG_147", "M800_SEG_223"],
-      M500: ["M500_SEG_001", "M500_SEG_131", "M500_SEG_200"],
-    };
-    const preferredIds = new Set(preferredByCorridor[schedule.corridor_id] ?? []);
-    const picked = schedule.stops.filter(
-      (s) => s.segment_id !== null && preferredIds.has(s.segment_id)
-    );
-    if (picked.length > 0) return picked;
+    if (isAnchorTrainNumber(schedule.trip_key.train_number)) {
+      const preferredByCorridor: Record<string, string[]> = {
+        M300: ["M300_SEG_116", "M300_SEG_151", "M300_SEG_166"],
+        M800: ["M800_SEG_001", "M800_SEG_147", "M800_SEG_223"],
+        M500: ["M500_SEG_001", "M500_SEG_131", "M500_SEG_200"],
+      };
+      const preferredIds = new Set(preferredByCorridor[schedule.corridor_id] ?? []);
+      const picked = schedule.stops.filter(
+        (s) => s.segment_id !== null && preferredIds.has(s.segment_id)
+      );
+      if (picked.length > 0) return picked;
+    }
+    if (schedule.stops.length >= 3) {
+      const midIdx = Math.floor((schedule.stops.length - 1) / 2);
+      return [
+        schedule.stops[0],
+        schedule.stops[midIdx],
+        schedule.stops[schedule.stops.length - 1],
+      ];
+    }
     return schedule.stops.slice(0, 3);
-  }, [schedule.corridor_id, schedule.stops]);
+  }, [schedule.corridor_id, schedule.stops, schedule.trip_key.train_number]);
 
+  const isCorridor = isDeepCorridor(schedule.corridor_id);
   const isDemoActive = resolvedTelemetry.effective.source_type === "DEMO_REPLAY";
   const isSharingActive = gpsState.status !== "idle";
 
@@ -386,7 +444,14 @@ export function App() {
           trains={trains}
           selectedTrain={selectedTrain}
           activeCorridorId={schedule.corridor_id}
-          onSelectTrain={handleSelectTrain}
+          totalCatalogTrains={PUBLIC_TRAINS_SEARCH_FIXTURE.total_catalog_trains}
+          searchQuery={searchQuery}
+          onSelectTrain={(trainNum) => handleSelectTrain(trainNum, null)}
+          onOpenSearch={(q) => {
+            if (typeof q === "string") setSearchQuery(q);
+            setSearchOpen(true);
+          }}
+          onSearchQueryChange={setSearchQuery}
           apiMode={apiMode}
           isDemoReplayActive={isDemoActive}
         />
@@ -403,22 +468,26 @@ export function App() {
                 isSharingGps={isSharingActive}
                 onRequestShareGps={() => setConsentOpen(true)}
                 onTryDemoReplay={handleTryDemoFromHero}
+                onSwitchToIrn473={() => handleSelectTrain(DEMO_REPLAY_TRAIN, null)}
                 onExitDemo={handleExitDemo}
               />
 
               <CorridorMap
                 corridorId={schedule.corridor_id}
+                schedule={schedule}
                 segments={segments}
                 telemetry={resolvedTelemetry.effective}
               />
 
-              {/* Compact Quick-Peek Corridor Stops Strip */}
+              {/* Compact Quick-Peek Corridor / Route Stops Strip */}
               <section
                 className="surface-card quick-peek-card"
-                aria-label={`Key ${schedule.corridor_id} times`}
+                aria-label={isCorridor ? `Key ${schedule.corridor_id} times` : "Key route times"}
               >
                 <div className="quick-peek-header">
-                  <span className="quick-peek-title">Key {schedule.corridor_id} Times</span>
+                  <span className="quick-peek-title">
+                    {isCorridor ? `Key ${schedule.corridor_id} Times` : "Key Route Times"}
+                  </span>
                   <button
                     type="button"
                     className="text-link-btn"
@@ -437,6 +506,7 @@ export function App() {
                     );
                     const isPass = stop.stop_type === "PASS";
                     const isOrigin = stop.stop_type === "ORIGIN";
+                    const isDest = stop.stop_type === "DESTINATION";
                     return (
                       <div key={stop.station_name} className="quick-peek-cell">
                         <span className="quick-peek-station">
@@ -447,7 +517,7 @@ export function App() {
                           {dayStr && <span className="quick-peek-day">{dayStr}</span>}
                         </strong>
                         <span className="quick-peek-kind">
-                          {isPass ? "Pass" : isOrigin ? "Departs" : "Stop"}
+                          {isPass ? "Pass" : isOrigin ? "Departs" : isDest ? "Arrives" : "Stop"}
                         </span>
                       </div>
                     );
@@ -513,8 +583,18 @@ export function App() {
           isDemoActive={isDemoActive}
         />
 
+        <TrainSearchSheet
+          open={searchOpen}
+          query={searchQuery}
+          selectedTrain={selectedTrain}
+          recentTrains={recentTrains}
+          onQueryChange={setSearchQuery}
+          onSelectTrainItem={handleSelectSearchItem}
+          onClose={() => setSearchOpen(false)}
+        />
+
         <GdprConsentModal
-          open={consentOpen}
+          open={consentOpen && isCorridor}
           trainNumber={selectedTrain}
           onClose={() => setConsentOpen(false)}
           onAccept={(intervalSec) => {

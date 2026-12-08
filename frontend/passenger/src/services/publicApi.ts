@@ -6,6 +6,8 @@ import {
   PUBLIC_TRAINS_FIXTURE,
   buildScheduleFirstTelemetry,
   getOfflineScheduleForTrain,
+  isDeepCorridor,
+  searchOfflineTrainCatalog,
 } from "../data/fixtures";
 import { isDemoReplaySupported } from "./telemetryLogic";
 import type {
@@ -17,8 +19,11 @@ import type {
   LocationSessionResponse,
   PassengerObservationRequest,
   PublicHealthResponse,
+  PublicTrainSearchItem,
+  PublicTrainSearchResponse,
   PublicTrainSummary,
   RailSegment,
+  TrainCategoryFilter,
   TrainSchedule,
 } from "../types/contracts";
 
@@ -70,7 +75,9 @@ export class DemoReplayUnsupportedError extends Error {
   readonly trainNumber: string;
 
   constructor(trainNumber: string) {
-    super(`Synthetic Brazi–Buftea Demo Replay is configured for IRN 473 (M300), not ${trainNumber}.`);
+    super(
+      `Synthetic Brazi–Buftea Demo Replay is configured for IRN 473 (M300), not ${trainNumber}.`
+    );
     this.name = "DemoReplayUnsupportedError";
     this.trainNumber = trainNumber;
   }
@@ -146,8 +153,85 @@ export async function fetchPublicTrains(): Promise<ApiResult<PublicTrainSummary[
   }
 }
 
+/**
+ * D-81 Universal All-Romania Train Search (`GET /api/public/trains/search`).
+ * Falls back cleanly to diacritic-insensitive search over `public_trains_search_demo.json`
+ * when offline or before P5 merges D-81 Step 2.
+ */
+export async function searchPublicTrains(
+  query: string,
+  category: TrainCategoryFilter = "ALL",
+  limit = 25
+): Promise<ApiResult<PublicTrainSearchResponse>> {
+  const base = getPublicApiBaseUrl();
+  const cappedLimit = Math.max(1, Math.min(50, Math.floor(limit)));
+  const params = new URLSearchParams({
+    q: query.trim(),
+    category: category.toUpperCase(),
+    limit: String(cappedLimit),
+  });
+
+  try {
+    const data = await fetchJsonWithTimeout<PublicTrainSearchResponse>(
+      `${base}/api/public/trains/search?${params.toString()}`
+    );
+    if (data && Array.isArray(data.items)) {
+      return { data, mode: "LIVE_PUBLIC_API" };
+    }
+    return {
+      data: searchOfflineTrainCatalog(query, category, cappedLimit),
+      mode: "OFFLINE_FIXTURE_FALLBACK",
+    };
+  } catch {
+    return {
+      data: searchOfflineTrainCatalog(query, category, cappedLimit),
+      mode: "OFFLINE_FIXTURE_FALLBACK",
+    };
+  }
+}
+
+function synthesizeFallbackScheduleFromSearchItem(item: PublicTrainSearchItem): TrainSchedule {
+  return {
+    trip_key: {
+      operator: item.operator,
+      train_number: item.train_number,
+      service_date: "2026-12-12",
+      direction: "DOWN",
+      schedule_edition: "2025-2026_OGL_20251208",
+    },
+    corridor_id: item.corridor_id ?? "NATIONAL",
+    origin: item.origin,
+    destination: item.destination,
+    source_license: item.source_license,
+    provenance: "OBSERVED",
+    stops: [
+      {
+        station_name: item.origin,
+        stop_type: "ORIGIN",
+        arrival_local: null,
+        departure_local: item.departure_local,
+        arrival_day_offset: null,
+        departure_day_offset: 0,
+        official_cfr_km: 0,
+        segment_id: null,
+      },
+      {
+        station_name: item.destination,
+        stop_type: "DESTINATION",
+        arrival_local: item.arrival_local,
+        departure_local: null,
+        arrival_day_offset: 0,
+        departure_day_offset: null,
+        official_cfr_km: null,
+        segment_id: null,
+      },
+    ],
+  };
+}
+
 export async function fetchTrainSchedule(
-  trainNumber: string
+  trainNumber: string,
+  searchHint?: PublicTrainSearchItem | null
 ): Promise<ApiResult<TrainSchedule>> {
   const base = getPublicApiBaseUrl();
   try {
@@ -157,8 +241,18 @@ export async function fetchTrainSchedule(
     );
     return { data, mode: "LIVE_PUBLIC_API" };
   } catch {
+    const offline = getOfflineScheduleForTrain(trainNumber);
+    if (
+      offline.trip_key.train_number.toUpperCase() === trainNumber.trim().toUpperCase() ||
+      !searchHint
+    ) {
+      return {
+        data: offline,
+        mode: "OFFLINE_FIXTURE_FALLBACK",
+      };
+    }
     return {
-      data: getOfflineScheduleForTrain(trainNumber),
+      data: synthesizeFallbackScheduleFromSearchItem(searchHint),
       mode: "OFFLINE_FIXTURE_FALLBACK",
     };
   }
@@ -182,7 +276,7 @@ export async function fetchTrainPosition(
     );
 
     const matchedStop = fallbackSchedule.stops.find(
-      (s) => s.segment_id === telemetry.segment_id
+      (s) => s.segment_id !== null && s.segment_id === telemetry.segment_id
     );
     const liveInfoferSnapshot: InfoferTrainSnapshot | null =
       telemetry.source_type === "INFOFER_OPERATOR_GPS" ||
@@ -219,6 +313,7 @@ export async function fetchTrainPosition(
 }
 
 export function getCorridorSegments(corridorId = "M300"): RailSegment[] {
+  if (!isDeepCorridor(corridorId)) return [];
   return CORRIDOR_SEGMENTS_BY_ID[corridorId] ?? M300_SEGMENTS_CORRIDOR;
 }
 

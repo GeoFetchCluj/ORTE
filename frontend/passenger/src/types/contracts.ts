@@ -7,6 +7,8 @@ export type ProvenanceTag = "OBSERVED" | "MODELED" | "HYPOTHETICAL";
 
 export type CorridorId = "M300" | "M800" | "M500";
 
+export type TrainCategoryFilter = "ALL" | "IC" | "IRN" | "IR" | "R";
+
 export type PositionSourceType =
   | "SCHEDULE"
   | "INFOFER_OPERATOR_GPS"
@@ -67,6 +69,8 @@ export interface TrainScheduleStop {
   departure_day_offset?: number | null;
   official_cfr_km: number | null;
   segment_id: string | null;
+  lat?: number | null;
+  lon?: number | null;
 }
 
 export interface TrainSchedule {
@@ -77,6 +81,33 @@ export interface TrainSchedule {
   source_license: string;
   provenance: "OBSERVED";
   stops: TrainScheduleStop[];
+}
+
+export interface PublicTrainSearchItem {
+  train_number: string;
+  train_category: string;
+  operator: string;
+  origin: string;
+  destination: string;
+  departure_local: string | null;
+  arrival_local: string | null;
+  stop_count: number;
+  corridor_id: string | null;
+  is_anchor_train: boolean;
+  supports_gps_crowdsourcing: boolean;
+  supports_demo_replay: boolean;
+  source_license: string;
+  provenance: "OBSERVED";
+}
+
+export interface PublicTrainSearchResponse {
+  query: string;
+  category: string;
+  total_catalog_trains: number;
+  matched_count: number;
+  items: PublicTrainSearchItem[];
+  source: string;
+  provenance: "OBSERVED";
 }
 
 export interface InfoferTrainSnapshot {

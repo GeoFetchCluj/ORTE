@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Calendar, CheckCircle2, MapPin } from "lucide-react";
+import { isDeepCorridor } from "../data/fixtures";
 import { cleanStationName, isBraziBufteaHotspot } from "../services/telemetryLogic";
 import type { TrainSchedule } from "../types/contracts";
 
@@ -9,13 +10,16 @@ interface ScheduleTimelineProps {
 }
 
 export function ScheduleTimeline({ schedule, activeSegmentId }: ScheduleTimelineProps) {
+  const isCorridor = isDeepCorridor(schedule.corridor_id);
   const corridorPrefix = `${schedule.corridor_id}_SEG_`;
   const corridorStops = useMemo(
     () =>
-      schedule.stops.filter(
-        (stop) => stop.segment_id !== null && stop.segment_id.startsWith(corridorPrefix)
-      ),
-    [corridorPrefix, schedule.stops]
+      isCorridor
+        ? schedule.stops.filter(
+            (stop) => stop.segment_id !== null && stop.segment_id.startsWith(corridorPrefix)
+          )
+        : [],
+    [corridorPrefix, isCorridor, schedule.stops]
   );
   const hasExtendedRoute =
     corridorStops.length > 0 && corridorStops.length < schedule.stops.length;
@@ -41,7 +45,13 @@ export function ScheduleTimeline({ schedule, activeSegmentId }: ScheduleTimeline
               <span className="train-badge train-badge--sm">
                 {schedule.trip_key.train_number}
               </span>
-              <span className="corridor-chip corridor-chip--sm">{schedule.corridor_id}</span>
+              <span
+                className={`corridor-chip corridor-chip--sm ${
+                  !isCorridor ? "corridor-chip--national" : ""
+                }`}
+              >
+                {isCorridor ? schedule.corridor_id : "All Romania"}
+              </span>
               <h2 className="section-title">Official Timetable</h2>
             </div>
             <p className="section-subtitle">
@@ -61,7 +71,11 @@ export function ScheduleTimeline({ schedule, activeSegmentId }: ScheduleTimeline
             <span>{schedule.source_license}</span>
           </span>
           <span className="meta-tag">
-            <span>{corridorStops.length} linked {schedule.corridor_id} stops</span>
+            <span>
+              {isCorridor
+                ? `${corridorStops.length} linked ${schedule.corridor_id} stops`
+                : `${schedule.stops.length} official stops`}
+            </span>
           </span>
         </div>
 

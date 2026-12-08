@@ -4,8 +4,10 @@ import { describe, expect, it } from "vitest";
 import {
   CORRIDOR_SEGMENTS_BY_ID,
   DEMO_REPLAY_STEPS,
+  IC531_NATIONAL_FALLBACK,
   IR1581_OFFICIAL_FALLBACK,
   IR1661_OFFICIAL_FALLBACK,
+  IR1691_NATIONAL_FALLBACK,
   IRN473_OFFICIAL_FALLBACK,
   IRN473_SCHEDULE_FIXTURE,
   M300_SEGMENTS_CORRIDOR,
@@ -13,11 +15,21 @@ import {
   M800_SEGMENTS_CORRIDOR,
   OFFLINE_INFOFER_SNAPSHOTS,
   PUBLIC_TRAINS_FIXTURE,
+  PUBLIC_TRAINS_SEARCH_FIXTURE,
   SEGMENTS_DEMO_FIXTURE,
   TELEMETRY_DEMO_FIXTURE,
   buildScheduleFirstTelemetry,
   getOfflineScheduleForTrain,
+  isDeepCorridor,
+  normalizeRomanianSearchText,
+  searchOfflineTrainCatalog,
 } from "../data/fixtures";
+import {
+  boxesOverlap,
+  selectNonOverlappingLabelPlacements,
+  type LabelCandidate,
+  type ScreenBox,
+} from "../services/mapLabelLayout";
 import {
   DEFAULT_PUBLIC_API_BASE,
   DemoReplayUnsupportedError,
@@ -30,7 +42,10 @@ import {
   PROVENANCE_META,
   SOURCE_TYPE_META,
   STALENESS_EXPIRY_SEC,
+  TRAIN_CATEGORY_META,
   buildPassengerHeadline,
+  getCorridorRouteSummary,
+  getTrainCategoryCode,
   isBraziBufteaHotspot,
   isDemoReplaySupported,
   projectLatLonToSegment,
@@ -321,5 +336,131 @@ describe("ORTE Passenger PWA Guardrails (Station P6)", () => {
 
     expect(CONFIDENCE_META.LOW_SINGLE.tone).not.toBe("emerald");
     expect(CONFIDENCE_META.DISCORDANT.tone).not.toBe("emerald");
+  });
+
+  it("supports D-81 diacritic-insensitive universal train search & rank filters offline", () => {
+    expect(PUBLIC_TRAINS_SEARCH_FIXTURE.total_catalog_trains).toBe(1230);
+    expect(normalizeRomanianSearchText("Timișoara Nord")).toBe("timisoara nord");
+    expect(normalizeRomanianSearchText("Brașov")).toBe("brasov");
+    expect(normalizeRomanianSearchText("Constanța")).toBe("constanta");
+    expect(normalizeRomanianSearchText("Iași")).toBe("iasi");
+
+    // Diacritic-insensitive city & train number matching
+    const clujRes = searchOfflineTrainCatalog("cluj", "ALL", 25);
+    expect(clujRes.total_catalog_trains).toBe(1230);
+    expect(clujRes.items.map((t) => t.train_number)).toContain("IC 531");
+
+    const timisoaraRes = searchOfflineTrainCatalog("timisoara", "ALL", 25);
+    expect(timisoaraRes.items.map((t) => t.train_number)).toEqual(["IR 1691"]);
+
+    const brasovRes = searchOfflineTrainCatalog("brasov", "ALL", 25);
+    expect(brasovRes.items.map((t) => t.train_number)).toContain("IRN 473");
+
+    const numericRes = searchOfflineTrainCatalog("531", "ALL", 25);
+    expect(numericRes.items.map((t) => t.train_number)).toEqual(["IC 531"]);
+
+    // Rank filter pills (IC / IRN / IR)
+    expect(searchOfflineTrainCatalog("", "IC", 25).items.every((t) => t.train_category === "IC")).toBe(
+      true
+    );
+    expect(
+      searchOfflineTrainCatalog("", "IRN", 25).items.every((t) => t.train_category === "IRN")
+    ).toBe(true);
+    expect(searchOfflineTrainCatalog("", "IR", 25).items.every((t) => t.train_category === "IR")).toBe(
+      true
+    );
+
+    // Rank color palette consistency
+    expect(TRAIN_CATEGORY_META[getTrainCategoryCode("IC 531")].tone).toBe("navy");
+    expect(TRAIN_CATEGORY_META[getTrainCategoryCode("IRN 473")].tone).toBe("indigo");
+    expect(TRAIN_CATEGORY_META[getTrainCategoryCode("IR 1691")].tone).toBe("teal");
+    expect(TRAIN_CATEGORY_META[getTrainCategoryCode("R 3001")].tone).toBe("slate");
+  });
+
+  it("renders non-corridor All-Romania trains (IC 531, IR 1691) cleanly with WGS84 routes and zero 422s", async () => {
+    expect(isDeepCorridor("M300")).toBe(true);
+    expect(isDeepCorridor("M800")).toBe(true);
+    expect(isDeepCorridor("M500")).toBe(true);
+    expect(isDeepCorridor("NATIONAL")).toBe(false);
+    expect(isDeepCorridor(null)).toBe(false);
+    expect(getCorridorSegments("NATIONAL")).toEqual([]);
+
+    for (const sched of [IC531_NATIONAL_FALLBACK, IR1691_NATIONAL_FALLBACK]) {
+      expect(sched.stops.length).toBeGreaterThanOrEqual(8);
+      for (const stop of sched.stops) {
+        expect(typeof stop.lat).toBe("number");
+        expect(typeof stop.lon).toBe("number");
+      }
+
+      const telemetry = buildScheduleFirstTelemetry(sched);
+      expect(telemetry.source_type).toBe("SCHEDULE");
+      expect(telemetry.confidence_class).toBe("NONE");
+      expect(telemetry.provenance).toBe("OBSERVED");
+
+      const marker = resolveTrainMarkerCoords(telemetry, [], sched.corridor_id, sched);
+      expect(marker.lat).toBeCloseTo(sched.stops[0].lat ?? 0, 3);
+      expect(marker.lon).toBeCloseTo(sched.stops[0].lon ?? 0, 3);
+
+      const summary = getCorridorRouteSummary(sched);
+      expect(summary.originNote).toContain("All Romania");
+
+      const copy = buildPassengerHeadline(
+        resolveEffectiveTelemetry(telemetry, 0, sched, null),
+        sched,
+        [],
+        null
+      );
+      expect(copy.subline).toContain("All Romania");
+
+      await expect(
+        postDemoReplay({ train_number: sched.trip_key.train_number, step_index: 0 })
+      ).rejects.toThrow(DemoReplayUnsupportedError);
+    }
+  });
+
+  it("prevents station & train map label collisions on mobile viewport (Brașov/Predeal/IRN 473 & Buftea/București N.)", () => {
+    // Simulated screen projections at 360x295 mobile map height for M300 Brașov -> București Nord
+    // Train pin sits anchored "bottom" with offset [0, -10] above Brașov (x=158, y=76)
+    const trainPinObstacle: ScreenBox = {
+      left: 112,
+      right: 204,
+      top: 34,
+      bottom: 66,
+    };
+    const zoomControlsObstacle: ScreenBox = {
+      left: 312,
+      right: 360,
+      top: 207,
+      bottom: 295,
+    };
+
+    const candidates: LabelCandidate[] = [
+      { id: "brasov", text: "Brașov", x: 158, y: 76, priority: 100 },
+      { id: "predeal", text: "Predeal", x: 152, y: 98, priority: 70 },
+      { id: "brazi", text: "Brazi", x: 204, y: 196, priority: 85 },
+      { id: "buftea", text: "Buftea", x: 195, y: 236, priority: 80 },
+      { id: "bucuresti", text: "București N.", x: 210, y: 256, priority: 95 },
+    ];
+
+    const placed = selectNonOverlappingLabelPlacements(
+      candidates,
+      [trainPinObstacle, zoomControlsObstacle],
+      { width: 360, height: 295, topSafePx: 60, bottomSafePx: 8, leftSafePx: 6, rightSafePx: 6 }
+    );
+
+    // High-priority origin & terminus must both be placed cleanly
+    expect(placed.has("brasov")).toBe(true);
+    expect(placed.has("bucuresti")).toBe(true);
+    expect(placed.size).toBeGreaterThanOrEqual(4);
+
+    // Verify ZERO pairwise overlaps among all placed labels and obstacles
+    const boxes = Array.from(placed.values()).map((p) => p.box);
+    for (let i = 0; i < boxes.length; i += 1) {
+      expect(boxesOverlap(boxes[i], trainPinObstacle)).toBe(false);
+      expect(boxesOverlap(boxes[i], zoomControlsObstacle)).toBe(false);
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        expect(boxesOverlap(boxes[i], boxes[j])).toBe(false);
+      }
+    }
   });
 });
