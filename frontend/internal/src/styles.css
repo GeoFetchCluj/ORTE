@@ -871,6 +871,118 @@ button.stop-btn:hover { background: var(--surface-2); }
 .telem-sub { font-size: var(--t-xs); color: var(--ink-2); }
 
 /* ===================================================================== motion */
+/* ===================================================================== D-76 live trains */
+/* Top-bar Live Bridge HUD */
+.fleet-hud {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); font-size: var(--t-sm); font-weight: 650;
+  white-space: nowrap; transition: background var(--ease), border-color var(--ease);
+}
+.fleet-hud:disabled { cursor: default; opacity: 1; }
+.fleet-hud.is-live { cursor: pointer; border-color: var(--line-2); }
+.fleet-hud.is-live:hover { background: var(--surface-2); }
+.fh-count { font-weight: 800; color: var(--ink); font-size: 13px; }
+.fh-live {
+  display: inline-flex; align-items: center; gap: 5px; margin-left: 2px; padding: 2px 8px 2px 6px; border-radius: 999px;
+  color: #fff; background: #15803d; font-size: var(--t-xs); font-weight: 750;
+}
+.fh-live.fh-replay { background: #6d28d9; }
+.fh-dot { width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: tp-blink 1.4s ease-in-out infinite; }
+
+/* Map pins */
+.train-pin {
+  --tp-size: 18px; position: relative; display: block; width: var(--tp-size); height: var(--tp-size); padding: 0;
+  border: 0; background: none; cursor: pointer; color: var(--tp-color, #2563eb);
+}
+.train-pin.tp-anchor { --tp-size: 22px; z-index: 2; }
+.train-pin.tp-gps, .train-pin.tp-replay { --tp-size: 20px; z-index: 3; }
+.train-pin.is-selected { z-index: 4; }
+.tp-body { position: absolute; inset: 0; display: grid; place-items: center; }
+.tp-body > * { grid-area: 1 / 1; }
+.tp-arrow {
+  width: 100%; height: 100%; transform: rotate(var(--tp-bearing, 0deg));
+  fill: currentColor; stroke: #fff; stroke-width: 1.6; stroke-linejoin: round;
+  filter: drop-shadow(0 1px 1.5px rgba(15, 23, 42, 0.45)); transition: transform 600ms ease;
+}
+.tp-dot { width: 58%; height: 58%; border-radius: 50%; background: currentColor; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.45); }
+.tp-ring { width: 100%; height: 100%; border-radius: 50%; background: currentColor; opacity: 0; }
+.tp-tt .tp-dot, .tp-tt .tp-ring { display: none; }
+.tp-gps .tp-arrow, .tp-replay .tp-arrow { display: none; }
+.tp-gps .tp-ring, .tp-replay .tp-ring { animation: tp-pulse 1.8s cubic-bezier(0.2, 0, 0, 1) infinite; }
+.train-pin.is-selected .tp-body::after {
+  content: ""; position: absolute; inset: -5px; border-radius: 50%; border: 2px solid var(--ink); box-shadow: 0 0 0 2px #fff;
+}
+.tp-label {
+  position: absolute; left: calc(100% + 4px); top: 50%; transform: translateY(-50%); display: none; align-items: center; gap: 4px;
+  padding: 1px 6px; border-radius: 999px; background: var(--surface); border: 1px solid var(--tp-color);
+  font-size: var(--t-xs); white-space: nowrap; color: var(--ink); box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
+}
+.tp-labelled .tp-label { display: inline-flex; }
+.tp-num { font-weight: 750; }
+.tp-ttl:empty { display: none; }
+.tp-ttl { font-weight: 750; color: var(--tp-color); }
+.train-pin:hover .tp-label, .train-pin:focus-visible .tp-label { display: inline-flex; }
+/* Macro (all Romania): compact pins, labels only for bridged trains and on hover. */
+.trains-macro .train-pin { --tp-size: 13px; }
+.trains-macro .train-pin.tp-anchor { --tp-size: 16px; }
+.trains-macro .train-pin.tp-gps, .trains-macro .train-pin.tp-replay { --tp-size: 16px; }
+.trains-macro .tp-tt .tp-label { display: none; }
+.trains-macro .tp-tt.tp-anchor .tp-label, .trains-macro .train-pin:hover .tp-label { display: inline-flex; }
+
+/* Hover tips always sit above raised train pins and their labels. */
+.maplibregl-popup.map-tip { z-index: 10; }
+.tip-prov { font-weight: 750; }
+.tip-prov-tt { color: #2563eb; }
+.tip-prov-gps { color: #15803d; }
+.tip-prov-replay { color: #6d28d9; }
+
+/* Bottom-left trains pill */
+.tp-time {
+  height: 26px; padding: 0 6px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--surface);
+  font-size: var(--t-sm); color: var(--ink);
+}
+.lg-train { display: inline-block; width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.lg-train-tt { border-radius: 0; background: #2563eb; clip-path: polygon(50% 0, 100% 100%, 50% 78%, 0 100%); }
+.lg-train-gps { background: #15803d; box-shadow: 0 0 0 3px rgba(21, 128, 61, 0.22); }
+.lg-train-replay { background: #6d28d9; box-shadow: 0 0 0 3px rgba(109, 40, 217, 0.22); }
+.tp-src { font-weight: 650; font-size: var(--t-xs); }
+
+/* Train card (top-left, under the scale pill) */
+.train-card {
+  position: absolute; left: 12px; top: 58px; z-index: 3; width: 300px; max-width: calc(100% - 80px);
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--shadow-2);
+  padding: 10px 12px 10px; font-size: var(--t-sm); animation: fadein var(--ease-out);
+}
+.tc-gps { border-top: 3px solid #15803d; }
+.tc-replay { border-top: 3px solid #6d28d9; }
+.tc-tt { border-top: 3px solid #2563eb; }
+.tc-head { display: flex; align-items: center; gap: 8px; }
+.tc-swatch { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.tc-num { font-size: 15px; font-weight: 800; }
+.tc-close {
+  margin-left: auto; border: 0; background: none; font-size: 18px; line-height: 1; color: var(--muted); padding: 2px 6px; border-radius: var(--r-sm);
+}
+.tc-close:hover { background: var(--surface-2); color: var(--ink); }
+.tc-route { margin: 2px 0 8px; color: var(--ink-2); font-weight: 600; }
+.tc-grid { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; }
+.tc-grid dt { color: var(--muted); }
+.tc-grid dd { margin: 0; text-align: right; font-weight: 650; }
+.tc-ttl { margin-top: 8px; }
+.tc-ttl-row { display: flex; justify-content: space-between; color: var(--ink-2); }
+.tc-bar { height: 5px; border-radius: 999px; background: var(--surface-3); overflow: hidden; margin-top: 4px; }
+.tc-bar > span { display: block; height: 100%; border-radius: 999px; transition: width 900ms linear; }
+.tc-note { margin: 8px 0 6px; color: var(--ink-2); font-size: var(--t-xs); line-height: 1.45; }
+.tc-follow { font-size: var(--t-sm); }
+
+@keyframes tp-pulse { 0% { opacity: 0.55; transform: scale(0.6); } 100% { opacity: 0; transform: scale(2.4); } }
+@keyframes tp-blink { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) {
+  .tp-gps .tp-ring, .tp-replay .tp-ring { animation: none; opacity: 0.25; transform: scale(1.6); }
+  .fh-dot { animation: none; }
+  .tp-arrow, .tc-bar > span { transition: none; }
+  .train-card { animation-name: fade; }
+}
+
 @keyframes fadein { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }

@@ -31,6 +31,7 @@ import {
   type NationalRailProps,
 } from "../lib/national";
 import { normalizeStation } from "../lib/schedule";
+import { isBridged, showsLabel, trainKey, trainStyle, trainTooltipHtml } from "../lib/trains";
 import {
   INSUFFICIENT_GRAY,
   INSUFFICIENT_LABEL,
@@ -43,6 +44,7 @@ import type {
   BoundsWgs84,
   CorridorCatalogEntry,
   LiveRailStressSegment,
+  NationalTrainPosition,
   RailSegment,
   SegmentThermalObservation,
   TrainScheduleStop,
@@ -103,9 +105,63 @@ interface ThermalMapProps {
   /** True once segments AND the timetable (anchor stretch) have settled. */
   fitReady: boolean;
   onSelectSegment: (segmentId: string | null) => void;
+  /** D-76 live trains (already TTL-filtered: expired bridged pins never reach the map). */
+  trains?: NationalTrainPosition[];
+  /** Seconds left of the 120 s RAM TTL per bridged train key (`trainKey`). */
+  trainTtl?: ReadonlyMap<string, number>;
+  showTrains?: boolean;
+  selectedTrainKey?: string | null;
+  /** Keep the map centred on this train while it moves (cancelled by a manual drag). */
+  followTrainKey?: string | null;
+  onSelectTrain?: (t: NationalTrainPosition) => void;
+  onFollowCancel?: () => void;
 }
 
 type Bounds = [[number, number], [number, number]];
+
+const NO_TRAINS: NationalTrainPosition[] = [];
+const NO_TTL: ReadonlyMap<string, number> = new Map();
+/** Pins glide to each new 5 s poll position instead of jumping. */
+const TRAIN_TWEEN_MS = 900;
+
+interface TrainPin {
+  marker: maplibregl.Marker;
+  el: HTMLButtonElement;
+  train: NationalTrainPosition;
+  from: [number, number];
+  to: [number, number];
+  start: number;
+}
+
+/** Crisp directional arrow (timetable) or beacon (bridged); built once per pin, updated in place. */
+function buildTrainPin(t: NationalTrainPosition): HTMLButtonElement {
+  const el = document.createElement("button");
+  el.type = "button";
+  el.innerHTML =
+    `<span class="tp-body" aria-hidden="true"><span class="tp-ring"></span>` +
+    `<svg class="tp-arrow" viewBox="0 0 20 20"><path d="M10 1.5 17 17.5 10 13.6 3 17.5Z"/></svg>` +
+    `<span class="tp-dot"></span></span>` +
+    `<span class="tp-label"><b class="tp-num"></b><span class="tp-ttl num"></span></span>`;
+  updateTrainPin(el, t, null, false);
+  return el;
+}
+
+function updateTrainPin(el: HTMLButtonElement, t: NationalTrainPosition, ttl: number | null, selected: boolean) {
+  const st = trainStyle(t);
+  el.className = `train-pin tp-${st.cls}${t.is_anchor_train ? " tp-anchor" : ""}${showsLabel(t) ? " tp-labelled" : ""}${
+    selected ? " is-selected" : ""
+  }`;
+  el.style.setProperty("--tp-color", st.color);
+  el.style.setProperty("--tp-bearing", `${t.bearing_deg}deg`);
+  el.setAttribute(
+    "aria-label",
+    `${t.train_number}, ${t.origin} to ${t.destination}, between ${t.prev_station} and ${t.next_station}. ${st.label}${
+      isBridged(t) && ttl != null ? `, expires in ${ttl} seconds` : ""
+    }. Open train card.`,
+  );
+  (el.querySelector(".tp-num") as HTMLElement).textContent = t.train_number;
+  (el.querySelector(".tp-ttl") as HTMLElement).textContent = isBridged(t) && ttl != null ? `${ttl} s` : "";
+}
 
 const OSM_SOURCE: maplibregl.RasterSourceSpecification = {
   type: "raster",
@@ -208,6 +264,13 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     rightInset,
     fitReady,
     onSelectSegment,
+    trains = NO_TRAINS,
+    trainTtl = NO_TTL,
+    showTrains = true,
+    selectedTrainKey = null,
+    followTrainKey = null,
+    onSelectTrain,
+    onFollowCancel,
   },
   ref,
 ) {
@@ -227,6 +290,14 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
   const onCorridorRef = useRef(onSelectCorridor);
   onCorridorRef.current = onSelectCorridor;
   const corridorMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const onTrainRef = useRef(onSelectTrain);
+  onTrainRef.current = onSelectTrain;
+  const onFollowCancelRef = useRef(onFollowCancel);
+  onFollowCancelRef.current = onFollowCancel;
+  const trainPinsRef = useRef(new Map<string, TrainPin>());
+  const trainTipRef = useRef<maplibregl.Popup | null>(null);
+  const hoverTrainRef = useRef<string | null>(null);
+  const tweenRef = useRef<number | null>(null);
   const insetRef = useRef(rightInset);
   insetRef.current = rightInset;
   const [ready, setReady] = useState(false);
@@ -537,6 +608,10 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
       return scaleMode(map.getZoom()) === "MACRO" ? (natHit() ?? segHit()) : (segHit() ?? natHit());
     };
     map.on("mousemove", (e) => {
+      if ((e.originalEvent.target as HTMLElement | null)?.closest?.(".train-pin")) {
+        tip.remove();
+        return;
+      }
       const hit = pick(e.point);
       map.getCanvas().style.cursor = hit ? "pointer" : "";
       const html = !hit
@@ -548,6 +623,8 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
       else tip.remove();
     });
     map.on("mouseout", () => tip.remove());
+    // A manual pan ends "Follow train".
+    map.on("dragstart", () => onFollowCancelRef.current?.());
     map.on("click", (e) => {
       const hit = pick(e.point);
       if (hit?.kind === "national") onNationalRef.current(hit.id);
@@ -561,6 +638,11 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
     return () => {
       ro.disconnect();
       tip.remove();
+      trainTipRef.current?.remove();
+      for (const p of trainPinsRef.current.values()) p.marker.remove();
+      trainPinsRef.current.clear();
+      if (tweenRef.current !== null) cancelAnimationFrame(tweenRef.current);
+      tweenRef.current = null;
       map.remove();
       mapRef.current = null;
       // React 18 StrictMode mounts twice: the next map must wait for its own style.
@@ -739,6 +821,110 @@ export const ThermalMap = forwardRef<ThermalMapHandle, ThermalMapProps>(function
       map.off("zoom", sync);
     };
   }, [ready, corridors, activeCorridorId, segments]);
+
+  // --- D-76 live train pins (DOM markers: pulse + labels work offline, no glyph server) -------
+  const ttlOf = (t: NationalTrainPosition) => (isBridged(t) ? (trainTtl.get(trainKey(t)) ?? t.ttl_remaining_sec ?? null) : null);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    if (!trainTipRef.current) {
+      trainTipRef.current = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 14, className: "map-tip", maxWidth: "300px" });
+    }
+    const pins = trainPinsRef.current;
+    const list = showTrains ? trains : NO_TRAINS;
+    const seen = new Set<string>();
+    const now = performance.now();
+    let moving = false;
+    for (const t of list) {
+      const k = trainKey(t);
+      seen.add(k);
+      const to: [number, number] = [t.lon, t.lat];
+      const pin = pins.get(k);
+      if (!pin) {
+        const el = buildTrainPin(t);
+        el.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const cur = trainPinsRef.current.get(k);
+          if (cur) onTrainRef.current?.(cur.train);
+        });
+        el.addEventListener("mouseenter", () => {
+          const cur = trainPinsRef.current.get(k);
+          if (!cur) return;
+          hoverTrainRef.current = k;
+          trainTipRef.current?.setLngLat(cur.marker.getLngLat()).setHTML(cur.el.dataset.tip ?? "").addTo(map);
+        });
+        el.addEventListener("mouseleave", () => {
+          hoverTrainRef.current = null;
+          trainTipRef.current?.remove();
+        });
+        const marker = new maplibregl.Marker({ element: el, anchor: "center" }).setLngLat(to).addTo(map);
+        pins.set(k, { marker, el, train: t, from: to, to, start: now });
+      } else {
+        const cur = pin.marker.getLngLat();
+        if (cur.lng !== to[0] || cur.lat !== to[1]) {
+          pin.from = [cur.lng, cur.lat];
+          pin.to = to;
+          pin.start = now;
+          moving = true;
+        }
+        pin.train = t;
+      }
+      const p = pins.get(k)!;
+      const ttl = ttlOf(t);
+      updateTrainPin(p.el, t, ttl, k === selectedTrainKey);
+      p.el.dataset.tip = trainTooltipHtml(t, ttl);
+      if (hoverTrainRef.current === k) trainTipRef.current?.setHTML(p.el.dataset.tip);
+    }
+    for (const [k, p] of pins) {
+      if (seen.has(k)) continue;
+      p.marker.remove();
+      pins.delete(k);
+      if (hoverTrainRef.current === k) {
+        hoverTrainRef.current = null;
+        trainTipRef.current?.remove();
+      }
+    }
+    if (moving && tweenRef.current === null) {
+      const step = (ts: number) => {
+        let active = false;
+        for (const p of trainPinsRef.current.values()) {
+          const f = Math.min(1, (ts - p.start) / TRAIN_TWEEN_MS);
+          if (f < 1) active = true;
+          const e = f < 0.5 ? 2 * f * f : 1 - (-2 * f + 2) ** 2 / 2;
+          const at: [number, number] = [p.from[0] + (p.to[0] - p.from[0]) * e, p.from[1] + (p.to[1] - p.from[1]) * e];
+          p.marker.setLngLat(at);
+          if (hoverTrainRef.current === trainKey(p.train)) trainTipRef.current?.setLngLat(at);
+        }
+        tweenRef.current = active ? requestAnimationFrame(step) : null;
+      };
+      tweenRef.current = requestAnimationFrame(step);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, trains, trainTtl, showTrains, selectedTrainKey]);
+
+  // Macro (all Romania) keeps pins compact; the 100 m view gets full-size pins.
+  useEffect(() => {
+    const map = mapRef.current;
+    const box = containerRef.current;
+    if (!map || !ready || !box) return;
+    const sync = () => box.classList.toggle("trains-macro", map.getZoom() < MACRO_ZOOM_MAX);
+    sync();
+    map.on("zoom", sync);
+    return () => {
+      map.off("zoom", sync);
+    };
+  }, [ready]);
+
+  // Follow: keep the followed train centred as it moves (one gentle ease per poll).
+  const followed = followTrainKey ? trains.find((t) => trainKey(t) === followTrainKey) : undefined;
+  const followLon = followed?.lon;
+  const followLat = followed?.lat;
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || followLon === undefined || followLat === undefined) return;
+    map.easeTo({ center: [followLon, followLat], duration: TRAIN_TWEEN_MS, essential: true, padding: padding() });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, followTrainKey, followLon, followLat]);
 
   // Initial fit to Brazi–Buftea once data arrives.
   const fittedRef = useRef(false);

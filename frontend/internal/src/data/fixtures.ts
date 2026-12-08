@@ -8,11 +8,13 @@ import scheduleJson from "@fixtures/irn473_schedule_demo.json";
 import telemetryJson from "@fixtures/telemetry_demo.json";
 import hazardsJson from "@fixtures/hazards_demo.json";
 import corridorsJson from "@fixtures/corridors_demo.json";
+import nationalTrainsJson from "@fixtures/national_trains_demo.json";
 import type {
   AggregatedTrainTelemetry,
   CorridorCatalogEntry,
   HazardObservation,
   InternalTrainDetail,
+  NationalTrainsResponse,
   RailSegment,
   SegmentThermalObservation,
   TrainSchedule,
@@ -30,3 +32,6 @@ export const FIXTURE_HAZARDS = hazardsJson as unknown as HazardObservation[];
 
 /** Frozen D-46 corridor catalog (only M300 has offline segments). */
 export const FIXTURE_CORRIDORS = corridorsJson as unknown as CorridorCatalogEntry[];
+
+/** Frozen D-76 national fleet snapshot (10:15 on Demo Day, 5 trains incl. IRN 473 Demo Replay). */
+export const FIXTURE_NATIONAL_TRAINS = nationalTrainsJson as unknown as NationalTrainsResponse;

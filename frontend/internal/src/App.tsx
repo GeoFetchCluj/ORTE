@@ -27,6 +27,7 @@ import { FIXTURE_HAZARDS } from "./data/fixtures";
 import { HazardsTab } from "./components/HazardsTab";
 import { IconPanel } from "./components/icons";
 import { InspectTab } from "./components/InspectTab";
+import { FleetHud, TrainCard, TrainsPill, useNationalTrains, useTrainSelection } from "./components/LiveTrains";
 import { RouteTab } from "./components/RouteTab";
 import { Scoreboard } from "./components/Scoreboard";
 import { SimulateTab } from "./components/SimulateTab";
@@ -94,6 +95,7 @@ import {
   type RailMapMode,
 } from "./lib/liveRail";
 import { T_NEUTRAL_DEFAULT_C } from "./lib/physics";
+import { DEFAULT_SHOW_TRAINS, PEAK_TIME, isHhmm, trainKey, type TrainTimeMode } from "./lib/trains";
 import { buildRows, computeLocalKpis } from "./lib/scoreboard";
 import { anchorRange, anchorSegments, formatUtc } from "./lib/schedule";
 import type { SharpeningLoad } from "./lib/sharpening";
@@ -122,6 +124,7 @@ import type {
   HazardObservation,
   InternalTrainDetail,
   JuryScoreboardResponse,
+  NationalTrainPosition,
   PassType,
   RailSegment,
   SegmentThermalObservation,
@@ -198,6 +201,15 @@ export function App() {
   const [tNeutral, setTNeutral] = useState(T_NEUTRAL_DEFAULT_C);
   const [enabledLayers, setEnabledLayers] = useState<LayerId[]>(LAYERS.map((l) => l.id));
   const [hazardFilter, setHazardFilter] = useState<HazardFilter | null>(null);
+  // D-76 live trains: on by default; `10:15 Peak` previews IRN 473 on Brazi–Buftea at any hour.
+  const [showTrains, setShowTrains] = useState(DEFAULT_SHOW_TRAINS);
+  const [trainMode, setTrainMode] = useState<TrainTimeMode>(() => (isHhmm(params.get("trains_at") ?? "") ? "PEAK" : "NOW"));
+  const [trainTime, setTrainTime] = useState(() => {
+    const at = params.get("trains_at") ?? "";
+    return isHhmm(at) ? at : PEAK_TIME;
+  });
+  const fleet = useNationalTrains(trainMode, trainTime);
+  const trainSel = useTrainSelection();
   const [view, setView] = useState<"map" | "scoreboard">(() => (params.get("view") === "scoreboard" ? "scoreboard" : "map"));
   const [board, setBoard] = useState<
     | { state: "idle" | "loading" }
@@ -620,6 +632,31 @@ export function App() {
     [selectSegment],
   );
 
+  /** Train pin / HUD: fly to it, select its 100 m segment when on a deep corridor, open its card. */
+  const selectTrain = useCallback(
+    (t: NationalTrainPosition) => {
+      setView("map");
+      setStory(null);
+      trainSel.setSelectedKey(trainKey(t));
+      const seg = t.segment_id && allSegments.some((s) => s.segment_id === t.segment_id) ? t.segment_id : null;
+      if (seg) {
+        selectSegment(seg);
+        setTab("inspect");
+      }
+      mapRef.current?.flyToPoint([t.lon, t.lat], seg ? 12.5 : 8.2);
+    },
+    [allSegments, selectSegment, trainSel],
+  );
+  const selectedTrain = trainSel.selectedKey ? (fleet.trains.find((t) => trainKey(t) === trainSel.selectedKey) ?? null) : null;
+
+  // A bridged pin whose 120 s RAM TTL ran out is gone from the map: its card closes too.
+  const expiredKey = trainSel.selectedKey && fleet.fleet && !selectedTrain ? trainSel.selectedKey : null;
+  useEffect(() => {
+    if (!expiredKey) return;
+    trainSel.clear();
+    flash(`${expiredKey.split("|")[0]} is no longer on the map (bridged pin expired after 120 s, or the train finished its run).`);
+  }, [expiredKey, trainSel, flash]);
+
   /** From a macro card down to the 100 m corridor: nearest M300 segment, or Brazi–Buftea. */
   const deepInspect = useCallback(
     (macroId: string) => {
@@ -745,11 +782,12 @@ export function App() {
         setSelectedMacroId(null);
         setStory(null);
         setHazardFilter(null);
+        trainSel.clear();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [runStory, view]);
+  }, [runStory, view, trainSel]);
 
   const changeRole = (r: StaffRole) => {
     setApiRole(r);
@@ -825,6 +863,7 @@ export function App() {
         </nav>
 
         <div className="topbar-right">
+          <FleetHud state={fleet} onJump={selectTrain} />
           <details className="status-menu">
             <summary className={`status status-${statusTone}`}>
               <span className="dot" aria-hidden="true" />
@@ -854,6 +893,13 @@ export function App() {
                   {l.state === "unavailable" && <small>{l.reason} · no offline substitute</small>}
                 </div>
               ))}
+              <div className="menu-row">
+                <span>Train fleet</span>
+                <b className={fleet.origin === "LIVE_API" ? "t-live" : "t-off"}>
+                  {fleet.origin === null ? "loading…" : fleet.origin === "LIVE_API" ? "Live API" : "Offline fixture"}
+                </b>
+                {fleet.fallbackReason && <small>{fleet.fallbackReason}</small>}
+              </div>
               <div className="menu-row">
                 <span>Live weather &amp; seismic</span>
                 <b className={liveConditions.state === "ok" && liveConditions.data.live_status !== "OFFLINE" ? "t-live" : "t-off"}>
@@ -932,6 +978,13 @@ export function App() {
               rightInset={0}
               fitReady={segmentsLoad.state === "ok" && trainLoad.state !== "loading"}
               onSelectSegment={selectSegment}
+              trains={fleet.trains}
+              trainTtl={fleet.ttl}
+              showTrains={showTrains}
+              selectedTrainKey={trainSel.selectedKey}
+              followTrainKey={trainSel.followKey}
+              onSelectTrain={selectTrain}
+              onFollowCancel={() => trainSel.setFollowKey(null)}
             />
           )}
           {loading && <div className="map-loading" role="status">Loading corridor…</div>}
@@ -945,6 +998,19 @@ export function App() {
               <Prov tag={pill.provenance} />
               {pillDate && <span className="sp-date num">{pillDate}</span>}
             </div>
+          )}
+
+          {view === "map" && showTrains && selectedTrain && (
+            <TrainCard
+              train={selectedTrain}
+              ttl={fleet.ttl.get(trainKey(selectedTrain)) ?? null}
+              follow={trainSel.followKey === trainKey(selectedTrain)}
+              onFollow={(v) => trainSel.setFollowKey(v ? trainKey(selectedTrain) : null)}
+              onClose={trainSel.clear}
+              onInspectSegment={
+                selectedTrain.segment_id && allSegments.some((x) => x.segment_id === selectedTrain.segment_id) ? focusSegment : undefined
+              }
+            />
           )}
 
           {view === "scoreboard" && (
@@ -971,6 +1037,15 @@ export function App() {
 
           {view === "map" && (
             <div className="overlay-bl">
+              <TrainsPill
+                show={showTrains}
+                onShow={setShowTrains}
+                mode={trainMode}
+                time={trainTime}
+                onMode={setTrainMode}
+                onTime={setTrainTime}
+                state={fleet}
+              />
               <div className="pill controls-pill">
                 {macro ? (
                   <>
