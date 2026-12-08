@@ -15,7 +15,7 @@ Timetable positions (`TIMETABLE_INTERPOLATED` / `MODELED` / `SCHEDULE_ONLY`) are
 time between consecutive geo-positioned timing points (stops AND timed passes). A leg
 whose two ends lie on the same deep corridor is interpolated along the OSM track
 chainage (exact `segment_id` + `progress_m` metres into it); any other leg follows the
-shortest path on the national OSM rail graph (`rail_graph.py`, D-79), snapped onto the
+shortest path on the national OSM rail graph (`rail_graph.py`, D-80), snapped onto the
 nearest rail when no plausible path exists. Times are seconds after the origin day's local midnight,
 so an overnight trip is found on the next calendar day under its origin `service_date`
 (IRN 473 of 11 Dec passes Brazi - Buftea on the morning of 12 Dec). DST jumps are ignored.
@@ -218,7 +218,7 @@ def _full_catalog(path: str, _mtime_ns: int, _size: int) -> FleetCatalog:
             trains.append(_train(rows, points))
     if not trains:
         raise ValueError(f"{path} holds no positioned trains")
-    load_rail_graph()  # D-79: build the rail graph with the catalog, not on the first leg
+    load_rail_graph()  # D-80: build the rail graph with the catalog, not on the first leg
     return FleetCatalog("FULL_ROMANIA_CFR_XML", tuple(trains))
 
 
@@ -388,7 +388,7 @@ def timetable_position(
             "progress_m": round(fix.progress_m, 1),
         }
     else:
-        # D-79: along the national OSM rail graph, never a chord across open terrain.
+        # D-80: along the national OSM rail graph, never a chord across open terrain.
         lat, lon, bearing = rail_position((a.lat, a.lon), (b.lat, b.lon), fraction)
         geo = {"lat": lat, "lon": lon, "bearing_deg": bearing}
     geo["lat"], geo["lon"] = round(geo["lat"], 5), round(geo["lon"], 5)

@@ -524,7 +524,7 @@ def test_full_fleet_build_and_route(
     ir = _train(_get(client, at_local="10:15", service_date="2026-12-10"), "IR 9001")
     assert ir.corridor_id == "M300" and ir.prev_station == "Dârste Hm."
 
-    # 23:58 off-corridor: Cluj -> Apahida along the national rail graph (D-79), not a chord.
+    # 23:58 off-corridor: Cluj -> Apahida along the national rail graph (D-80), not a chord.
     r = _train(_get(client, at_local="23:58", service_date="2026-12-10"), "R 9002")
     assert r.corridor_id is None and r.segment_id is None and r.progress_m is None
     assert r.leg_progress_pct == 50.0 and r.next_arrival_local == "00:01"
@@ -577,7 +577,7 @@ def test_committed_fleet_parquet_serves_full_romania(monkeypatch: pytest.MonkeyP
 
 
 # ------------------------------------------------------------------------------
-# D-79: national pins stay on the rails (rail polyline graph, no straight chords)
+# D-80: national pins stay on the rails (rail polyline graph, no straight chords)
 # ------------------------------------------------------------------------------
 
 
