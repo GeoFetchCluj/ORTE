@@ -3,7 +3,7 @@
 **ROSPIN Satellite Data Processing Masterclass 2026** — *Enterprise Software Track*
 **Repository:** `GeoFetchCluj/ORTE` (`rospin-rail-resilience`)
 **Build Phase:** November 7 – December 11, 2026 | **Submission:** December 11, 2026 | **Demo Day:** December 12, 2026
-**Release Status:** **`COMPLETE_OFFLINE_BUNDLE`** (`data/processed/manifest.json`) · **235/235 automated tests passing** (`50/50` Python CI · `175/175` Internal Ops Console · `10/10` Passenger PWA) · **0 AIM Space leaks**
+**Release Status:** **`COMPLETE_OFFLINE_BUNDLE`** (`data/processed/manifest.json`) · **330/330 automated tests passing** (`99/99` Python CI · `221/221` Internal Ops Console · `10/10` Passenger PWA) · **13/14 live Scoreboard KPIs** · **0 AIM Space leaks**
 
 > **Submission & Demo Day Docs:** [`SUBMISSION.md`](SUBMISSION.md) (complete ROSPIN 2026 submission dossier & license/attribution appendix) · [`DEMO_SCRIPT.md`](DEMO_SCRIPT.md) (timed 4 min 45 s live demo choreography & Top 10 Jury Q&A) · [`PLAN.md`](PLAN.md) · [`DECISIONS.md`](DECISIONS.md)
 
@@ -39,7 +39,8 @@ Designed for infrastructure engineers, dispatch analysts, and inspection planner
 - **Decision-Support Simulators (Strictly Labeled `HYPOTHETICAL`):**
   - **Manual What-If Speed Cap Simulator:** Evaluates hypothetical travel-time delta across restricted corridor segments (e.g., 10 km capped from 100 km/h to 60 km/h adds `+4.0 min`). Never outputs automated safety orders.
   - **Schematic Single-Track DES Conflict Simulator:** Event-driven 3-station / 1-crossing-loop / 2-opposing-train Discrete Event Simulator with live space-time diagram illustrating single-track delay cascades (justified by CFR DRR 2026: 7,600 km of 10,615 km of the Romanian network is single track).
-- **Governance, Security & Evaluation:** Server-side JWT RBAC (`viewer` / `analyst` / `admin`), structured JSON audit logging, and an integrated **Jury Scoreboard** reporting coverage, observation age, shared-pixel counts, buffer sensitivity (`0.523 °C` at 100 m vs. 250 m), simulated delay metrics, offline reproducibility, and AIM Space firewall status.
+- **All-Romania Live Train Fleet, Corridor Profile, 15 km Lookahead & Printable Brief (`D-76`–`D-80`):** Live rail-snapped map of **1,230 official CFR Călători 2025–2026 trains** (`0.000 km` median rail error via A* T-junction graph over `12,126 km` + `1,870` OSM stations, zero Infofer scraping) with sub-pixel modern circular rail badges, Top-Bar Live Bridge HUD pulsing whenever App 2 GPS/Demo Replay crosses the Zone 2 → Zone 1 bridge (`120 s` GDPR TTL), interactive **Along-Track Corridor Profile Chart** (honest `< 50%` GRAY gaps + AGIFER `46 °C` / CFR `50 °C` lines), **"Next 15 km Ahead of Train"** lookahead with 1-click *"Simulate 60 km/h cap ahead"*, and 1-click printable offline **Dispatcher Inspection Brief**.
+- **Governance, Security & Evaluation:** Server-side JWT RBAC (`viewer` / `analyst` / `admin`), structured JSON audit logging, and an integrated **Jury Scoreboard** (**13/14 live KPIs**, reporting coverage, observation age, shared-pixel counts, `0.523 °C` buffer sensitivity at 100 m vs. 250 m, `4.00 %/hr` measured non-hotspot PWA battery drain, simulated delay metrics, offline reproducibility, and AIM Space firewall status).
 - **Isolated Local-Only AIM Space VHR Showcase:** Strictly local sandbox under `data/aim_space_private/` (gitignored and CI-blocked) demonstrating high-resolution inspection potential using 0.30 m Pleiades Neo, 0.55 m/2.2 m KOMPSAT-3A, 1.5 m SPOT 7, 1 m/4 m KOMPSAT-2 (Sighișoara), and Parcul Grozăvești's 661 digitized tree crowns with mandatory Section 13 credit overlays.
 
 ### App 2 — Public Passenger PWA *(Secondary, Isolated Mobile-First Web App — Port `8002` / UI `:5174`)*

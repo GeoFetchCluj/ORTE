@@ -10,9 +10,9 @@
 
 ## 1. Executive Summary
 
-**ORTE** is a two-zone, offline-reproducible Earth Observation (EO) and railway resilience decision-support platform built for Romanian railway infrastructure (**12,125.6 km** national synoptic layer + **592.171 km / 589 segments** across Romania's 3 flagship corridors **`M300`**, **`M800`**, and **`M500`**, anchored on **Brazi–Buftea** heatwave stress and **Predeal–Timișu de Sus** May 28, 2025 landslide monitoring, plus official CFR Călători trains **`IRN 473`**, **`IR 1581`**, and **`IR 1661`**).
+**ORTE** is a two-zone, offline-reproducible Earth Observation (EO) and railway resilience decision-support platform built for Romanian railway infrastructure (**12,125.6 km** national synoptic layer + **1,230 official CFR Călători trains** snapped to the curved rail network + **592.171 km / 589 segments** across Romania's 3 flagship corridors **`M300`**, **`M800`**, and **`M500`**, anchored on **Brazi–Buftea** heatwave stress and **Predeal–Timișu de Sus** May 28, 2025 landslide monitoring, plus flagship trains **`IRN 473`**, **`IR 1581`**, and **`IR 1661`**).
 
-Unlike black-box "risk index" prototypes, ORTE enforces **8 non-negotiable scientific, legal, and security guardrails** in frozen Pydantic/OpenAPI contracts and automated CI (**235/235 automated tests passing**):
+Unlike black-box "risk index" prototypes, ORTE enforces **8 non-negotiable scientific, legal, and security guardrails** in frozen Pydantic/OpenAPI contracts and automated CI (**330/330 automated tests passing**):
 - **Honest satellite physics:** Never labels corridor Land Surface Temperature (LST) as steel rail temperature (`0.14%` rail-head area fill in a `100 m` native Landsat 9 pixel); strictly enforces `< 50.0%` clear-sky **GRAY (`Insufficient Data`)** with zero cloud fabrication; discloses `shared_pixel_group` overlaps.
 - **Leak-free EO Machine Learning:** Benchmarks 5 models under **5-fold 10 km 2D Spatial Block Cross-Validation** on `25,000` paired open Copernicus/USGS pixels (`zero AIM Space data`) — a **2-layer residual MLP neural network** cuts `1 km → 100 m` Sentinel-3 thermal error by **`51.38%` (`2.846 °C → 1.384 °C` RMSE, `R² = 0.9648`)** across `581/589` segments (`98.6%`).
 - **Two-zone GDPR & NIS2 isolation:** Zone 1 Staff Operations (`:8001`/`:5173`, JWT RBAC + JSON audit log) is strictly isolated from Zone 2 Public Passenger PWA (`:8002`/`:5174`, RAM-only voluntary GPS with `60 s` window, `120 s` auto-expiry, zero disk/log PII, one-way `extra="forbid"` anonymized telemetry bridge).
@@ -39,8 +39,11 @@ Unlike black-box "risk index" prototypes, ORTE enforces **8 non-negotiable scien
 6. **Hypothetical Simulators (`HYPOTHETICAL`, `analyst | admin` RBAC):**
    - Manual What-If speed cap simulator (`10 km` at `100 → 60 km/h` = `+4.0 min`).
    - Schematic 3-station / 1-loop / 2-train single-track Discrete Event Simulator (`+10.0 min` secondary knock-on cascade on opposing train `R 3002`, justified by CFR DRR 2026: `7,600 / 10,615 km` single-track network).
-7. **Deterministic Jury Scoreboard (`GET /api/internal/scoreboard`):**
-   - Surfaces all 14 KPIs with provenance tags, methodology footnotes, live SHA-256 manifest verification (`offline_reproducible: true`), and zero-leak AIM Space audit (`aim_space_committed_files: 0`).
+7. **All-Romania Live Train Fleet, Corridor Profile, 15 km Lookahead & Printable Brief (`D-76`–`D-80`):**
+   - `GET /api/internal/national-trains` interpolates **1,230/1,256** official `OGL-ROU-1.0` CFR 2025–2026 trains (`25,324` timing points, `1,870` OSM stations) along an in-memory A* T-junction curved rail graph (`0.000 km` median distance to rails, `3.1 ms` warm poll), overlaying live RAM `telemetry_bridge` GPS/Demo Replay pins (`120 s` GDPR TTL) rendered with sub-pixel (`0.000–0.005 px`) modern circular rail badges and a Top-Bar Live Bridge HUD.
+   - Interactive **Along-Track Corridor Profile Chart** (100 m LST steps breaking honestly at `< 50%` hatched GRAY bands + UIC 60 full-sun rail °C + AGIFER `46 °C` / CFR `50 °C` lines + live train marker), **"Next 15 km Ahead of Train"** lookahead with 1-click *"Simulate 60 km/h cap ahead"* (`HYPOTHETICAL`), and 1-click self-contained offline printable **Dispatcher Inspection Brief**.
+8. **Deterministic Jury Scoreboard (`GET /api/internal/scoreboard`):**
+   - Surfaces all 14 KPIs (**13/14 live**, including `0.523 °C` 100 m vs. 250 m buffer sensitivity and **`4.00 %/hr`** field-measured non-hotspot foreground PWA battery drain with transparent hotspot disclosure, `D-79`), live SHA-256 manifest verification (`offline_reproducible: true`), and zero-leak AIM Space audit (`aim_space_committed_files: 0`).
 
 ### App 2 — Public Passenger PWA (Zone 2, Ports `8002` / `5174`)
 - **Zero coupling to Zone 1:** Statically verified in both Python AST and Vitest CI (`0` imports from `backend.internal_api`, `0` references to `:8001` / `internal_api` / `localStorage` / `sessionStorage` / `indexedDB` / `console.log`).
@@ -54,10 +57,10 @@ Unlike black-box "risk index" prototypes, ORTE enforces **8 non-negotiable scien
 | Gate / Test Suite | Command | Result |
 | :--- | :--- | :--- |
 | **Python Lint (Ruff)** | `uv run ruff check .` | **0 errors** |
-| **Python Contracts, Guardrails, Leak-Guard & E2E CI** | `uv run pytest -v` | **50/50 PASSED** (`0` xfail, `0` skipped) |
-| **App 1 Internal Ops Console (Vitest + TypeScript + Vite)** | `cd frontend/internal && npm test && npm run build` | **175/175 PASSED**, build clean |
+| **Python Contracts, Guardrails, Leak-Guard & E2E CI** | `uv run pytest -v` | **99/99 PASSED** (`0` xfail, `0` skipped) |
+| **App 1 Internal Ops Console (Vitest + TypeScript + Vite)** | `cd frontend/internal && npm test && npm run build` | **221/221 PASSED**, build clean |
 | **App 2 Passenger PWA (Vitest + TypeScript + Vite)** | `cd frontend/passenger && npm test && npm run build` | **10/10 PASSED**, build clean |
-| **Total Automated Suite** | — | **235/235 GREEN** |
+| **Total Automated Suite** | — | **330/330 GREEN** |
 | **Gate 4 Airplane-Mode Verification** | `OFFLINE_DEMO_MODE=true LIVE_CONDITIONS_DISABLE_NETWORK=true` | **100% PASSED** (both zones, `COMPLETE_OFFLINE_BUNDLE`) |
 | **AIM Space Leak-Guard (`git ls-files`)** | Automated CI + Scoreboard | **0 files tracked** |
 
@@ -128,9 +131,9 @@ BRIDGE_TARGET_URL=http://127.0.0.1:8001/api/internal/telemetry/aggregate BRIDGE_
 
 | Station | Owner | Core Deliverables |
 | :--- | :--- | :--- |
-| **P1** | `P1_Vlad` | System Architect, Lead Integrator, Frozen Contracts (`D-01`–`D-74`), CI & AIM Space Firewall, 2-Layer MLP Neural Thermal Sharpening (`D-52`/`D-54`/`D-62`), 12,126 km Interactive National Rail Layer (`D-56`), Physical Temperature Palette (`D-73`), Gate 4 Freeze & Submission Package |
-| **P2** | `P2_David` | Open EO Pipelines (`M300`, `M800`, `M500` — `592.2 km`), Landsat 9 `ST_B10`/`QA_PIXEL`, Sentinel-3 Backdrop, Audited UIC 60 `railtemp` Physics, 5-Layer Multi-Hazard ETL, 100 m vs. 250 m Buffer Sensitivity (`0.523 °C`), Daily Automated EO Puller (`pipeline/daily_refresh.py`), Local AIM Space VHR Sandbox |
-| **P3** | `P3_Radu` | Zone 1 FastAPI (`:8001`), JWT RBAC & Audit Log, Official CFR XML ETL (`IRN 473`, `IR 1581`, `IR 1661`), What-If & Single-Track DES Simulators, Calibrated Multi-Hazard Risk Engine, Deterministic Jury Scoreboard, Live Conditions & 589-Segment Live Rail Stress API |
-| **P4** | `P4_Gurita` | Zone 1 Staff Ops Console (`frontend/internal/` — React + TypeScript + MapLibre GL JS): Multi-Scale Zoom Map, 5 Story Presets, D-48 Confidence Pills, Sharpening & Rail Stress UI, DES Space-Time Visualizer, Jury Scoreboard, Epoch-Synced National/Corridor Views (`175` Vitest tests) |
+| **P1** | `P1_Vlad` | System Architect, Lead Integrator, Frozen Contracts (`D-01`–`D-76`), CI & AIM Space Firewall, 2-Layer MLP Neural Thermal Sharpening (`D-52`/`D-54`/`D-62`), 12,126 km Interactive National Rail Layer (`D-56`), Physical Temperature Palette (`D-73`), Gate 4 Freeze & Submission Package |
+| **P2** | `P2_David` | Open EO Pipelines (`M300`, `M800`, `M500` — `592.2 km`), Landsat 9 `ST_B10`/`QA_PIXEL`, Sentinel-3 Backdrop, Audited UIC 60 `railtemp` Physics, 5-Layer Multi-Hazard ETL, 100 m vs. 250 m Buffer Sensitivity (`0.523 °C`), Daily Automated EO Puller (`pipeline/daily_refresh.py`), 1,870-Station All-Romania OSM Index (`D-77`), Local AIM Space VHR Sandbox |
+| **P3** | `P3_Radu` | Zone 1 FastAPI (`:8001`), JWT RBAC & Audit Log, Official CFR XML ETL (`1,230` National Fleet + `IRN 473`/`IR 1581`/`IR 1661`), A* T-Junction Rail-Graph Snapping (`0.000 km` median, `D-80`), What-If & Single-Track DES Simulators, Calibrated Multi-Hazard Risk Engine, Deterministic Jury Scoreboard, Live Conditions & 589-Segment Live Rail Stress API |
+| **P4** | `P4_Gurita` | Zone 1 Staff Ops Console (`frontend/internal/` — React + TypeScript + MapLibre GL JS): Multi-Scale Zoom Map, 5 Story Presets, Live National Train Layer & Modern Circular Badges (`D-76a`/`D-76c`), Along-Track Profile Chart, 15 km Lookahead & Printable Inspection Brief (`D-76b`), Sharpening & Rail Stress UI, DES Visualizer, Jury Scoreboard (`221` Vitest tests) |
 | **P5** | `P5_Cici` | Zone 2 Isolated Public API (`:8002`), Schedule-First 3-Train Lookup, Authorized Infofer Worker, RAM-Only GDPR GPS Aggregator (`60 s` window, `120 s` expiry), One-Way Anonymized Bridge Client, Synthetic Demo Replay |
 | **P6** | `P6_Maria` | Zone 2 Mobile-First Passenger PWA (`frontend/passenger/` — React + TypeScript + MapLibre GL JS): 3-Corridor Train Switcher, Swiss-Rail Timetable, Explicit GDPR Consent Modal, Sticky `Stop Sharing` Bar & `120 s` Countdown, Demo Replay & QR Onboarding (`10` Vitest tests) |
