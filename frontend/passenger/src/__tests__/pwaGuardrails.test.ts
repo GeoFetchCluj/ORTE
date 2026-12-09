@@ -14,10 +14,12 @@ import {
   M500_SEGMENTS_CORRIDOR,
   M800_SEGMENTS_CORRIDOR,
   OFFLINE_INFOFER_SNAPSHOTS,
+  PUBLIC_LIVE_RADAR_FIXTURE,
   PUBLIC_TRAINS_FIXTURE,
   PUBLIC_TRAINS_SEARCH_FIXTURE,
   SEGMENTS_DEMO_FIXTURE,
   TELEMETRY_DEMO_FIXTURE,
+  buildOfflineLiveRadarResponse,
   buildScheduleFirstTelemetry,
   getOfflineScheduleForTrain,
   isDeepCorridor,
@@ -34,6 +36,7 @@ import {
   DEFAULT_PUBLIC_API_BASE,
   DemoReplayUnsupportedError,
   assertZone2PublicApiUrl,
+  fetchPublicLiveRadar,
   getCorridorSegments,
   postDemoReplay,
 } from "../services/publicApi";
@@ -44,14 +47,20 @@ import {
   STALENESS_EXPIRY_SEC,
   TRAIN_CATEGORY_META,
   buildPassengerHeadline,
+  findRadarPinForTrain,
   getCorridorRouteSummary,
+  getRadarProvenanceMeta,
   getTrainCategoryCode,
   isBraziBufteaHotspot,
   isDemoReplaySupported,
+  isValidPublicRadarTrain,
   projectLatLonToSegment,
   resolveEffectiveTelemetry,
   resolveTrainMarkerCoords,
+  sanitizeRadarTrains,
+  selectMyTrainRadarPosition,
 } from "../services/telemetryLogic";
+import type { PublicLiveRadarTrain } from "../types/contracts";
 
 function collectRuntimeSourceFiles(): string[] {
   const srcRoot = path.resolve(__dirname, "..");
@@ -473,5 +482,163 @@ describe("ORTE Passenger PWA Guardrails (Station P6)", () => {
     expect(mapSource).toContain("https://tile.openstreetmap.org/{z}/{x}/{y}.png");
     expect(mapSource).toContain('map.on("error", handleMapError)');
     expect(mapSource).toContain('window.addEventListener("offline", onOffline)');
+  });
+
+  it("validates D-86 Live Radar fixture & enforces strict 3-way provenance styling", () => {
+    expect(PUBLIC_LIVE_RADAR_FIXTURE.total_catalog_trains).toBe(1230);
+    expect(PUBLIC_LIVE_RADAR_FIXTURE.at_local).toBe("10:15");
+    expect(PUBLIC_LIVE_RADAR_FIXTURE.trains.length).toBe(5);
+    expect(sanitizeRadarTrains(PUBLIC_LIVE_RADAR_FIXTURE.trains)).toHaveLength(5);
+
+    const ir1581 = findRadarPinForTrain(PUBLIC_LIVE_RADAR_FIXTURE.trains, "IR 1581");
+    expect(ir1581).not.toBeNull();
+    expect(ir1581?.position_source).toBe("TIMETABLE_INTERPOLATED");
+    expect(ir1581?.provenance).toBe("MODELED");
+    const modeledMeta = getRadarProvenanceMeta(ir1581!);
+    expect(modeledMeta.color).toBe("#1D4ED8");
+    expect(modeledMeta.provenance).toBe("MODELED");
+    expect(modeledMeta.pulse).toBe(false);
+
+    const irn473 = findRadarPinForTrain(PUBLIC_LIVE_RADAR_FIXTURE.trains, "IRN 473");
+    expect(irn473).not.toBeNull();
+    expect(irn473?.position_source).toBe("GPS_AGGREGATED");
+    expect(irn473?.provenance).toBe("OBSERVED");
+    const observedMeta = getRadarProvenanceMeta(irn473!);
+    expect(observedMeta.color).toBe("#059669");
+    expect(observedMeta.provenance).toBe("OBSERVED");
+    expect(observedMeta.pulse).toBe(true);
+
+    const syntheticDemoPin: PublicLiveRadarTrain = {
+      ...irn473!,
+      position_source: "DEMO_REPLAY",
+      provenance: "HYPOTHETICAL",
+      confidence_class: "DEMO_REPLAY",
+      observation_age_sec: 15,
+      ttl_remaining_sec: 105,
+    };
+    expect(isValidPublicRadarTrain(syntheticDemoPin)).toBe(true);
+    const demoMeta = getRadarProvenanceMeta(syntheticDemoPin);
+    expect(demoMeta.color).toBe("#6D28D9");
+    expect(demoMeta.provenance).toBe("HYPOTHETICAL");
+    expect(demoMeta.pulse).toBe(true);
+  });
+
+  it("blocks LOW_SINGLE, DISCORDANT, and >120s TTL pins from ever rendering on Public Live Radar (Guardrail 6)", () => {
+    const baseGps = findRadarPinForTrain(PUBLIC_LIVE_RADAR_FIXTURE.trains, "IRN 473")!;
+    const lowSinglePin = {
+      ...baseGps,
+      confidence_class: "LOW_SINGLE",
+    } as unknown as PublicLiveRadarTrain;
+    const discordantPin = {
+      ...baseGps,
+      confidence_class: "DISCORDANT",
+    } as unknown as PublicLiveRadarTrain;
+    const expiredPin: PublicLiveRadarTrain = {
+      ...baseGps,
+      observation_age_sec: 125,
+      ttl_remaining_sec: 0,
+    };
+    const mislabeledTimetable: PublicLiveRadarTrain = {
+      ...findRadarPinForTrain(PUBLIC_LIVE_RADAR_FIXTURE.trains, "IR 1581")!,
+      provenance: "OBSERVED",
+    };
+
+    expect(isValidPublicRadarTrain(lowSinglePin)).toBe(false);
+    expect(isValidPublicRadarTrain(discordantPin)).toBe(false);
+    expect(isValidPublicRadarTrain(expiredPin)).toBe(false);
+    expect(isValidPublicRadarTrain(mislabeledTimetable)).toBe(false);
+
+    const cleaned = sanitizeRadarTrains([
+      baseGps,
+      lowSinglePin,
+      discordantPin,
+      expiredPin,
+      mislabeledTimetable,
+    ]);
+    expect(cleaned).toHaveLength(1);
+    expect(cleaned[0].train_number).toBe("IRN 473");
+  });
+
+  it("prioritizes GPS/Demo/Infofer over radar gliding in My Train mode and falls back cleanly offline (D-86)", async () => {
+    const ir1581Pin = findRadarPinForTrain(PUBLIC_LIVE_RADAR_FIXTURE.trains, "IR 1581")!;
+    const irn473GpsPin = findRadarPinForTrain(PUBLIC_LIVE_RADAR_FIXTURE.trains, "IRN 473")!;
+
+    // SCHEDULE mode glides continuously on TIMETABLE_INTERPOLATED both live and offline
+    const scheduleResolved = resolveEffectiveTelemetry(
+      buildScheduleFirstTelemetry(IR1581_OFFICIAL_FALLBACK),
+      0,
+      IR1581_OFFICIAL_FALLBACK,
+      null
+    );
+    expect(selectMyTrainRadarPosition(scheduleResolved, ir1581Pin, "LIVE_PUBLIC_API")).toEqual(
+      ir1581Pin
+    );
+    expect(
+      selectMyTrainRadarPosition(scheduleResolved, ir1581Pin, "OFFLINE_FIXTURE_FALLBACK")
+    ).toEqual(ir1581Pin);
+
+    // Offline fallback NEVER misrepresents a fixture GPS pin as live GPS in My Train mode
+    const irn473ScheduleResolved = resolveEffectiveTelemetry(
+      buildScheduleFirstTelemetry(IRN473_OFFICIAL_FALLBACK),
+      0,
+      IRN473_OFFICIAL_FALLBACK,
+      null
+    );
+    expect(
+      selectMyTrainRadarPosition(irn473ScheduleResolved, irn473GpsPin, "OFFLINE_FIXTURE_FALLBACK")
+    ).toBeNull();
+
+    // Active DEMO_REPLAY or local LOW_SINGLE GPS always takes priority over radar
+    const demoResolved = resolveEffectiveTelemetry(
+      DEMO_REPLAY_STEPS[0],
+      0,
+      IRN473_OFFICIAL_FALLBACK,
+      null
+    );
+    expect(selectMyTrainRadarPosition(demoResolved, irn473GpsPin, "LIVE_PUBLIC_API")).toBeNull();
+
+    const lowSingleResolved = resolveEffectiveTelemetry(
+      {
+        ...buildScheduleFirstTelemetry(IRN473_OFFICIAL_FALLBACK),
+        source_type: "GPS_AGGREGATED",
+        confidence_class: "LOW_SINGLE",
+        provenance: "OBSERVED",
+      },
+      0,
+      IRN473_OFFICIAL_FALLBACK,
+      null
+    );
+    expect(
+      selectMyTrainRadarPosition(lowSingleResolved, irn473GpsPin, "LIVE_PUBLIC_API")
+    ).toBeNull();
+
+    // Offline helper & live fetch gracefully fall back to the 10:15 snapshot when API is offline
+    const offlineResp = buildOfflineLiveRadarResponse("EXPRESS", "IC 531");
+    expect(offlineResp.active_train_count).toBe(5);
+    expect(offlineResp.trains.some((t) => t.train_number === "IC 531")).toBe(true);
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response("Not Found", { status: 404 })) as typeof fetch;
+    try {
+      const fallbackResult = await fetchPublicLiveRadar({
+        category: "EXPRESS",
+        atLocal: "10:15",
+        serviceDate: "2026-12-12",
+      });
+      expect(fallbackResult.mode).toBe("OFFLINE_FIXTURE_FALLBACK");
+      expect(fallbackResult.data.at_local).toBe("10:15");
+      expect(fallbackResult.data.trains).toHaveLength(5);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // D-76c + D-86 marker integrity: subpixelPositioning enabled & zero position: relative on marker root
+    const mapSource = fs.readFileSync(
+      path.resolve(__dirname, "..", "components", "CorridorMap.tsx"),
+      "utf-8"
+    );
+    expect(mapSource).toContain("subpixelPositioning: true");
+    expect(mapSource).toContain("ROMANIA_RADAR_BOUNDS");
   });
 });

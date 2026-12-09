@@ -15,6 +15,7 @@ import {
   DEMO_REPLAY_TRAIN,
   IRN473_OFFICIAL_FALLBACK,
   OFFLINE_INFOFER_SNAPSHOTS,
+  PUBLIC_LIVE_RADAR_FIXTURE,
   PUBLIC_TRAINS_FIXTURE,
   PUBLIC_TRAINS_SEARCH_FIXTURE,
   buildScheduleFirstTelemetry,
@@ -24,6 +25,8 @@ import {
 import { useForegroundGps } from "./hooks/useForegroundGps";
 import {
   fetchPublicHealth,
+  fetchPublicLiveRadar,
+  fetchPublicRailNetwork,
   fetchPublicTrains,
   fetchTrainPosition,
   fetchTrainSchedule,
@@ -32,18 +35,26 @@ import {
 } from "./services/publicApi";
 import {
   cleanStationName,
+  findRadarPinForTrain,
   formatDayOffset,
   isAnchorTrainNumber,
   isDemoReplaySupported,
   resolveEffectiveTelemetry,
+  selectMyTrainRadarPosition,
 } from "./services/telemetryLogic";
 import type {
   ActiveTab,
   AggregatedTrainTelemetry,
   ApiConnectionMode,
   InfoferTrainSnapshot,
+  MapViewMode,
+  PublicLiveRadarResponse,
+  PublicLiveRadarTrain,
+  PublicRailNetworkGeoJson,
   PublicTrainSearchItem,
   PublicTrainSummary,
+  RadarCategoryFilter,
+  RadarTimePreset,
   TrainSchedule,
 } from "./types/contracts";
 
@@ -55,6 +66,16 @@ export function App() {
   const [selectedTrain, setSelectedTrain] = useState<string>(DEMO_REPLAY_TRAIN);
   const [schedule, setSchedule] = useState<TrainSchedule>(IRN473_OFFICIAL_FALLBACK);
   const [apiMode, setApiMode] = useState<ApiConnectionMode>("OFFLINE_FIXTURE_FALLBACK");
+
+  // D-86 Live All-Romania Train Radar state (100% RAM-only, zero browser storage)
+  const [mapMode, setMapMode] = useState<MapViewMode>("my_train");
+  const [radarCategory, setRadarCategory] = useState<RadarCategoryFilter>("EXPRESS");
+  const [radarTimePreset, setRadarTimePreset] = useState<RadarTimePreset>("PEAK_1015");
+  const [radarResponse, setRadarResponse] = useState<PublicLiveRadarResponse>(
+    PUBLIC_LIVE_RADAR_FIXTURE
+  );
+  const [radarApiMode, setRadarApiMode] = useState<ApiConnectionMode>("OFFLINE_FIXTURE_FALLBACK");
+  const [railNetwork, setRailNetwork] = useState<PublicRailNetworkGeoJson | null>(null);
 
   // Universal Search Overlay & strictly RAM-only recent trains (ZERO browser storage!)
   const [searchOpen, setSearchOpen] = useState(false);
@@ -123,6 +144,57 @@ export function App() {
     []
   );
 
+  // Fetch public OSM rail network backdrop once when Romania Radar mode is opened
+  useEffect(() => {
+    if (mapMode !== "romania_radar" || railNetwork !== null) return;
+    let cancelled = false;
+    void fetchPublicRailNetwork().then((res) => {
+      if (!cancelled && res.data) {
+        setRailNetwork(res.data);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mapMode, railNetwork]);
+
+  // D-86 Live Radar polling: 5 s in Romania Radar mode, 10 s in My Train mode
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadRadar = async () => {
+      const options =
+        radarTimePreset === "PEAK_1015"
+          ? {
+              atLocal: "10:15",
+              serviceDate: "2026-12-12",
+              category: radarCategory,
+              trainNumber: selectedTrain,
+            }
+          : {
+              category: radarCategory,
+              trainNumber: selectedTrain,
+            };
+
+      const res = await fetchPublicLiveRadar(options);
+      if (cancelled) return;
+      setRadarResponse(res.data);
+      setRadarApiMode(res.mode);
+    };
+
+    void loadRadar();
+
+    const pollIntervalMs = mapMode === "romania_radar" ? 5_000 : 10_000;
+    const timer = window.setInterval(() => {
+      void loadRadar();
+    }, pollIntervalMs);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [mapMode, radarCategory, radarTimePreset, selectedTrain]);
+
   useEffect(() => {
     if (pendingDemoAfterSwitchRef.current && isDemoReplaySupported(selectedTrain)) {
       pendingDemoAfterSwitchRef.current = false;
@@ -187,7 +259,6 @@ export function App() {
       if (gpsState.status !== "idle") {
         void stopSharing(false);
       }
-      // Immediately populate offline schedule/corridor for instant zero-jank UI switch
       const immediateSched = getOfflineScheduleForTrain(nextTrain);
       const matchesImmediate =
         immediateSched.trip_key.train_number.toUpperCase() === nextTrain.trim().toUpperCase();
@@ -211,11 +282,36 @@ export function App() {
         return [item, ...deduped].slice(0, 4);
       });
       handleSelectTrain(item.train_number, item);
+      setMapMode("my_train");
       if (activeTab === "demo" && !isDemoReplaySupported(item.train_number)) {
         handleChangeTab("map");
       }
     },
     [activeTab, handleChangeTab, handleSelectTrain]
+  );
+
+  const handleTrackRadarTrain = useCallback(
+    (radarTrain: PublicLiveRadarTrain) => {
+      const searchHint: PublicTrainSearchItem = {
+        train_number: radarTrain.train_number,
+        train_category: radarTrain.train_category,
+        operator: radarTrain.operator,
+        origin: radarTrain.origin,
+        destination: radarTrain.destination,
+        departure_local: null,
+        arrival_local: null,
+        stop_count: 2,
+        corridor_id: radarTrain.corridor_id,
+        is_anchor_train: radarTrain.is_anchor_train,
+        supports_gps_crowdsourcing: radarTrain.supports_gps_crowdsourcing,
+        supports_demo_replay: isDemoReplaySupported(radarTrain.train_number),
+        source_license: "OGL-ROU-1.0",
+        provenance: "OBSERVED",
+      };
+      setMapMode("my_train");
+      handleSelectTrain(radarTrain.train_number, searchHint);
+    },
+    [handleSelectTrain]
   );
 
   // Gentle 15 s background refresh when connected live to :8002 on deep corridors
@@ -279,6 +375,12 @@ export function App() {
       ),
     [rawTelemetry, elapsedSinceFetchSec, schedule, infoferSnapshot]
   );
+
+  // D-86: Continuous gliding pin for My Train when present in radar feed & no GPS/Demo override
+  const myTrainRadarPin = useMemo(() => {
+    const matched = findRadarPinForTrain(radarResponse.trains, selectedTrain);
+    return selectMyTrainRadarPosition(resolvedTelemetry, matched, radarApiMode);
+  }, [radarApiMode, radarResponse.trains, resolvedTelemetry, selectedTrain]);
 
   const runDemoStep = useCallback(async (stepIdx: number) => {
     const normalized =
@@ -363,7 +465,6 @@ export function App() {
     }
 
     if (scenario === "STALENESS_EXPIRY") {
-      // Start at 114 s so presenter can watch live 114 -> 120 s countdown auto-revert
       const res = await postDemoReplay({
         train_number: DEMO_REPLAY_TRAIN,
         step_index: demoStepIndex,
@@ -408,7 +509,6 @@ export function App() {
     void runDemoStep(0);
   };
 
-  // Key upcoming stops per active corridor (or origin / midpoint / terminus on All Romania routes)
   const quickPeekStops = useMemo(() => {
     if (isAnchorTrainNumber(schedule.trip_key.train_number)) {
       const preferredByCorridor: Record<string, string[]> = {
@@ -446,7 +546,10 @@ export function App() {
           activeCorridorId={schedule.corridor_id}
           totalCatalogTrains={PUBLIC_TRAINS_SEARCH_FIXTURE.total_catalog_trains}
           searchQuery={searchQuery}
-          onSelectTrain={(trainNum) => handleSelectTrain(trainNum, null)}
+          onSelectTrain={(trainNum) => {
+            setMapMode("my_train");
+            handleSelectTrain(trainNum, null);
+          }}
           onOpenSearch={(q) => {
             if (typeof q === "string") setSearchQuery(q);
             setSearchOpen(true);
@@ -464,11 +567,15 @@ export function App() {
                 segments={segments}
                 resolved={resolvedTelemetry}
                 infoferSnapshot={infoferSnapshot}
+                myTrainRadarPin={myTrainRadarPin}
                 apiMode={apiMode}
                 isSharingGps={isSharingActive}
                 onRequestShareGps={() => setConsentOpen(true)}
                 onTryDemoReplay={handleTryDemoFromHero}
-                onSwitchToIrn473={() => handleSelectTrain(DEMO_REPLAY_TRAIN, null)}
+                onSwitchToIrn473={() => {
+                  setMapMode("my_train");
+                  handleSelectTrain(DEMO_REPLAY_TRAIN, null);
+                }}
                 onExitDemo={handleExitDemo}
               />
 
@@ -477,6 +584,17 @@ export function App() {
                 schedule={schedule}
                 segments={segments}
                 telemetry={resolvedTelemetry.effective}
+                mapMode={mapMode}
+                onChangeMapMode={setMapMode}
+                radarResponse={radarResponse}
+                radarApiMode={radarApiMode}
+                radarCategory={radarCategory}
+                onChangeRadarCategory={setRadarCategory}
+                radarTimePreset={radarTimePreset}
+                onChangeRadarTimePreset={setRadarTimePreset}
+                railNetwork={railNetwork}
+                myTrainRadarPin={myTrainRadarPin}
+                onTrackRadarTrain={handleTrackRadarTrain}
               />
 
               {/* Compact Quick-Peek Corridor / Route Stops Strip */}
@@ -552,7 +670,10 @@ export function App() {
                 onTriggerScenario={(scenario) => void handleTriggerScenario(scenario)}
                 onSwitchToIrn473AndDemo={() => void handleSwitchToIrn473AndDemo()}
                 onExitDemo={handleExitDemo}
-                onViewMap={() => handleChangeTab("map")}
+                onViewMap={() => {
+                  setMapMode("my_train");
+                  handleChangeTab("map");
+                }}
               />
 
               <QrOnboardingBanner trainNumber={selectedTrain} />

@@ -1,4 +1,5 @@
 import irn473ScheduleRaw from "@fixtures/irn473_schedule_demo.json";
+import publicLiveRadarRaw from "@fixtures/public_live_radar_demo.json";
 import publicTrainsSearchRaw from "@fixtures/public_trains_search_demo.json";
 import segmentsDemoRaw from "@fixtures/segments_demo.json";
 import telemetryDemoRaw from "@fixtures/telemetry_demo.json";
@@ -11,9 +12,12 @@ import m800SegmentsRaw from "./m800_segments.json";
 import type {
   AggregatedTrainTelemetry,
   InfoferTrainSnapshot,
+  PublicLiveRadarResponse,
+  PublicLiveRadarTrain,
   PublicTrainSearchItem,
   PublicTrainSearchResponse,
   PublicTrainSummary,
+  RadarCategoryFilter,
   RailSegment,
   TrainCategoryFilter,
   TrainSchedule,
@@ -27,6 +31,8 @@ export const SEGMENTS_DEMO_FIXTURE = segmentsDemoRaw as RailSegment[];
 export const TELEMETRY_DEMO_FIXTURE = telemetryDemoRaw as AggregatedTrainTelemetry;
 export const PUBLIC_TRAINS_SEARCH_FIXTURE =
   publicTrainsSearchRaw as PublicTrainSearchResponse;
+export const PUBLIC_LIVE_RADAR_FIXTURE =
+  publicLiveRadarRaw as PublicLiveRadarResponse;
 
 /**
  * Zone 2's 5-step Brazi–Buftea Demo Replay is configured exclusively for IRN 473 (M300) per D-63.
@@ -416,6 +422,36 @@ export function searchOfflineTrainCatalog(
     items: matched.slice(0, cappedLimit),
     source: PUBLIC_TRAINS_SEARCH_FIXTURE.source,
     provenance: "OBSERVED",
+  };
+}
+
+const EXPRESS_RADAR_CATEGORIES = new Set(["IC", "ICN", "IR", "IRN", "EC", "EN"]);
+
+/**
+ * Deterministic offline fallback for `GET /api/public/live-radar` (D-86) using the frozen
+ * 10:15 Romania snapshot (`contracts/fixtures/public_live_radar_demo.json`).
+ */
+export function buildOfflineLiveRadarResponse(
+  category: RadarCategoryFilter = "EXPRESS",
+  pinnedTrainNumber?: string
+): PublicLiveRadarResponse {
+  const pinnedNorm = pinnedTrainNumber ? normalizeTrainKey(pinnedTrainNumber) : null;
+  const trains: PublicLiveRadarTrain[] = PUBLIC_LIVE_RADAR_FIXTURE.trains.filter((t) => {
+    if (category === "ALL") return true;
+    if (t.is_anchor_train) return true;
+    if (t.position_source === "GPS_AGGREGATED" || t.position_source === "DEMO_REPLAY") return true;
+    if (pinnedNorm && normalizeTrainKey(t.train_number) === pinnedNorm) return true;
+    return EXPRESS_RADAR_CATEGORIES.has(t.train_category.toUpperCase().replace(/[^A-Z]/g, ""));
+  });
+
+  const liveGpsCount = trains.filter((t) => t.position_source === "GPS_AGGREGATED").length;
+
+  return {
+    ...PUBLIC_LIVE_RADAR_FIXTURE,
+    category_filter: category,
+    active_train_count: trains.length,
+    live_gps_count: liveGpsCount,
+    trains,
   };
 }
 

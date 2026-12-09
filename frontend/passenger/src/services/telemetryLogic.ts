@@ -7,10 +7,12 @@ import {
 } from "../data/fixtures";
 import type {
   AggregatedTrainTelemetry,
+  ApiConnectionMode,
   ConfidenceClass,
   InfoferTrainSnapshot,
   PositionSourceType,
   ProvenanceTag,
+  PublicLiveRadarTrain,
   RailSegment,
   TrainSchedule,
 } from "../types/contracts";
@@ -619,4 +621,145 @@ export function formatAgeSeconds(sec: number): string {
   const mins = Math.floor(sec / 60);
   const rem = sec % 60;
   return `${mins}m ${rem.toString().padStart(2, "0")}s`;
+}
+
+export interface RadarProvenanceMeta {
+  consumerLabel: string;
+  provenance: ProvenanceTag;
+  tone: "blue" | "emerald" | "violet";
+  color: string;
+  pulse: boolean;
+}
+
+/**
+ * Enforces D-86 / Guardrails 2 & 6 on every radar pin before rendering:
+ * - `TIMETABLE_INTERPOLATED` -> strictly `MODELED` / `SCHEDULE_ONLY`
+ * - `GPS_AGGREGATED` -> strictly `OBSERVED` / `HIGH_CONCORDANT` (`<= 120 s` TTL; NEVER `LOW_SINGLE`)
+ * - `DEMO_REPLAY` -> strictly `HYPOTHETICAL` / `DEMO_REPLAY` (`<= 120 s` TTL)
+ */
+export function isValidPublicRadarTrain(train: PublicLiveRadarTrain): boolean {
+  if (!Number.isFinite(train.lat) || !Number.isFinite(train.lon)) return false;
+  if (!Number.isFinite(train.bearing_deg)) return false;
+
+  if (train.position_source === "TIMETABLE_INTERPOLATED") {
+    return (
+      train.provenance === "MODELED" &&
+      train.confidence_class === "SCHEDULE_ONLY" &&
+      train.observation_age_sec === null &&
+      train.ttl_remaining_sec === null
+    );
+  }
+  if (train.position_source === "GPS_AGGREGATED") {
+    return (
+      train.provenance === "OBSERVED" &&
+      train.confidence_class === "HIGH_CONCORDANT" &&
+      typeof train.observation_age_sec === "number" &&
+      train.observation_age_sec >= 0 &&
+      train.observation_age_sec <= STALENESS_EXPIRY_SEC &&
+      typeof train.ttl_remaining_sec === "number" &&
+      train.ttl_remaining_sec >= 0 &&
+      train.ttl_remaining_sec <= STALENESS_EXPIRY_SEC
+    );
+  }
+  if (train.position_source === "DEMO_REPLAY") {
+    return (
+      train.provenance === "HYPOTHETICAL" &&
+      train.confidence_class === "DEMO_REPLAY" &&
+      typeof train.observation_age_sec === "number" &&
+      train.observation_age_sec >= 0 &&
+      train.observation_age_sec <= STALENESS_EXPIRY_SEC &&
+      typeof train.ttl_remaining_sec === "number" &&
+      train.ttl_remaining_sec >= 0 &&
+      train.ttl_remaining_sec <= STALENESS_EXPIRY_SEC
+    );
+  }
+  return false;
+}
+
+export function sanitizeRadarTrains(trains: PublicLiveRadarTrain[]): PublicLiveRadarTrain[] {
+  return trains.filter((t) => isValidPublicRadarTrain(t));
+}
+
+export function getRadarProvenanceMeta(train: PublicLiveRadarTrain): RadarProvenanceMeta {
+  if (train.position_source === "GPS_AGGREGATED") {
+    return {
+      consumerLabel: "Live Passenger GPS",
+      provenance: "OBSERVED",
+      tone: "emerald",
+      color: "#059669",
+      pulse: true,
+    };
+  }
+  if (train.position_source === "DEMO_REPLAY") {
+    return {
+      consumerLabel: "Demo Replay",
+      provenance: "HYPOTHETICAL",
+      tone: "violet",
+      color: "#6D28D9",
+      pulse: true,
+    };
+  }
+  return {
+    consumerLabel: "Timetable Est.",
+    provenance: "MODELED",
+    tone: "blue",
+    color: "#1D4ED8",
+    pulse: false,
+  };
+}
+
+function normalizeRadarTrainId(raw: string): string {
+  return raw.toUpperCase().replace(/[^0-9A-Z]/g, "");
+}
+
+/**
+ * Finds the matching radar pin for a given train number (case/whitespace insensitive).
+ */
+export function findRadarPinForTrain(
+  trains: PublicLiveRadarTrain[],
+  trainNumber: string
+): PublicLiveRadarTrain | null {
+  const target = normalizeRadarTrainId(trainNumber);
+  return trains.find((t) => normalizeRadarTrainId(t.train_number) === target) ?? null;
+}
+
+/**
+ * Resolves whether `My Train` should glide continuously using the radar feed (`D-86`)
+ * or stay on a higher-priority telemetry override (local/live GPS, Demo Replay, Infofer).
+ *
+ * Priority order:
+ * 1. `DEMO_REPLAY` (HYPOTHETICAL) -> keep Demo Replay
+ * 2. `GPS_AGGREGATED` (`LOW_SINGLE` / `DISCORDANT` / `HIGH_CONCORDANT`) -> keep GPS
+ * 3. `INFOFER_OPERATOR_GPS` / `INFOFER_IRIS_APPROX` -> keep Infofer
+ * 4. `SCHEDULE` -> use valid continuous radar pin (`TIMETABLE_INTERPOLATED` in offline mode,
+ *    or any valid live radar pin when connected to Zone 2 `:8002`)
+ */
+export function selectMyTrainRadarPosition(
+  resolved: ResolvedTelemetryState,
+  radarTrain: PublicLiveRadarTrain | null,
+  radarApiMode: ApiConnectionMode = "LIVE_PUBLIC_API"
+): PublicLiveRadarTrain | null {
+  if (!radarTrain || !isValidPublicRadarTrain(radarTrain)) {
+    return null;
+  }
+
+  const activeSource = resolved.effective.source_type;
+  if (
+    activeSource === "DEMO_REPLAY" ||
+    activeSource === "GPS_AGGREGATED" ||
+    activeSource === "INFOFER_OPERATOR_GPS" ||
+    activeSource === "INFOFER_IRIS_APPROX"
+  ) {
+    return null;
+  }
+
+  // Never misrepresent an offline 10:15 fixture GPS pin as live passenger GPS on My Train
+  if (
+    radarApiMode === "OFFLINE_FIXTURE_FALLBACK" &&
+    radarTrain.position_source !== "TIMETABLE_INTERPOLATED"
+  ) {
+    return null;
+  }
+
+  return radarTrain;
 }

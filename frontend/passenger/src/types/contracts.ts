@@ -31,6 +31,22 @@ export type StopType =
 
 export type ActiveTab = "map" | "timetable" | "demo";
 
+export type MapViewMode = "my_train" | "romania_radar";
+
+export type RadarPositionSource =
+  | "TIMETABLE_INTERPOLATED"
+  | "GPS_AGGREGATED"
+  | "DEMO_REPLAY";
+
+export type RadarConfidenceClass =
+  | "SCHEDULE_ONLY"
+  | "HIGH_CONCORDANT"
+  | "DEMO_REPLAY";
+
+export type RadarCategoryFilter = "EXPRESS" | "ALL";
+
+export type RadarTimePreset = "NOW" | "PEAK_1015";
+
 export interface GeoJsonLineString {
   type: "LineString";
   coordinates: [number, number][];
@@ -108,6 +124,62 @@ export interface PublicTrainSearchResponse {
   items: PublicTrainSearchItem[];
   source: string;
   provenance: "OBSERVED";
+}
+
+export interface PublicLiveRadarTrain {
+  train_number: string;
+  train_category: string;
+  operator: string;
+  service_date: string;
+  origin: string;
+  destination: string;
+  lat: number;
+  lon: number;
+  bearing_deg: number;
+  prev_station: string;
+  next_station: string;
+  leg_progress_pct: number;
+  corridor_id: string | null;
+  segment_id: string | null;
+  is_anchor_train: boolean;
+  supports_gps_crowdsourcing: boolean;
+  position_source: RadarPositionSource;
+  provenance: ProvenanceTag;
+  confidence_class: RadarConfidenceClass;
+  observation_age_sec: number | null;
+  ttl_remaining_sec: number | null;
+}
+
+export interface PublicLiveRadarResponse {
+  generated_at_utc: string;
+  service_date: string;
+  at_local: string;
+  category_filter: RadarCategoryFilter;
+  total_catalog_trains: number;
+  active_train_count: number;
+  live_gps_count: number;
+  trains: PublicLiveRadarTrain[];
+  source: string;
+  disclaimer: string;
+}
+
+export interface PublicRailNetworkFeature {
+  type: "Feature";
+  properties?: {
+    line_class?: string;
+    [key: string]: unknown;
+  };
+  geometry:
+    | GeoJsonLineString
+    | {
+        type: "MultiLineString";
+        coordinates: [number, number][][];
+      };
+}
+
+export interface PublicRailNetworkGeoJson {
+  type: "FeatureCollection";
+  features: PublicRailNetworkFeature[];
 }
 
 export interface InfoferTrainSnapshot {
