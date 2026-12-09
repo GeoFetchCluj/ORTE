@@ -40,6 +40,8 @@ from contracts.schemas import (
     LiveCorridorRailStressResponse,
     NationalTrainPosition,
     NationalTrainsResponse,
+    PublicLiveRadarResponse,
+    PublicLiveRadarTrain,
     PublicTrainSearchItem,
     PublicTrainSearchResponse,
     RailSegment,
@@ -1537,3 +1539,50 @@ def test_d81_public_train_search_contract_and_stop_coords() -> None:
     # Reject forbidden PII fields via extra="forbid"
     with pytest.raises(ValidationError):
         PublicTrainSearchItem.model_validate({**raw["items"][0], "user_id": "leak"})
+
+
+def test_d86_public_live_radar_contract_and_provenance_invariants() -> None:
+    """D-86: Validate Zone 2 All-Romania Passenger Live Radar contract, OpenAPI & GDPR guards."""
+    raw = json.loads((FIXTURES_DIR / "public_live_radar_demo.json").read_text(encoding="utf-8"))
+    resp = PublicLiveRadarResponse.model_validate(raw)
+    assert resp.total_catalog_trains == 1230
+    assert resp.active_train_count == len(resp.trains) == 5
+    assert resp.live_gps_count == 1
+    assert any(
+        t.train_number == "IRN 473"
+        and t.position_source == "GPS_AGGREGATED"
+        and t.provenance == "OBSERVED"
+        and t.ttl_remaining_sec == 108
+        for t in resp.trains
+    )
+    assert any(
+        t.train_number == "IC 531"
+        and t.position_source == "TIMETABLE_INTERPOLATED"
+        and t.provenance == "MODELED"
+        for t in resp.trains
+    )
+
+    openapi = yaml.safe_load(
+        (REPO_ROOT / "contracts" / "public_api.yaml").read_text(encoding="utf-8")
+    )
+    assert "/api/public/live-radar" in openapi["paths"]
+    assert "/api/public/rail-network" in openapi["paths"]
+
+    # Enforce strict provenance, <=120s GDPR TTL, and zero PII via extra="forbid"
+    base_tt = raw["trains"][1]
+    with pytest.raises(ValidationError):
+        PublicLiveRadarTrain.model_validate({**base_tt, "provenance": "OBSERVED"})
+    with pytest.raises(ValidationError):
+        PublicLiveRadarTrain.model_validate({**base_tt, "ttl_remaining_sec": 30})
+    with pytest.raises(ValidationError):
+        PublicLiveRadarTrain.model_validate({**base_tt, "raw_lat": 44.5})
+    with pytest.raises(ValidationError):
+        PublicLiveRadarTrain.model_validate({**base_tt, "ephemeral_token": "tok-leak"})
+
+    base_gps = raw["trains"][0]
+    with pytest.raises(ValidationError):
+        PublicLiveRadarTrain.model_validate({**base_gps, "confidence_class": "LOW_SINGLE"})
+    with pytest.raises(ValidationError):
+        PublicLiveRadarTrain.model_validate({**base_gps, "ttl_remaining_sec": 121})
+    with pytest.raises(ValidationError):
+        PublicLiveRadarTrain.model_validate({**base_gps, "provenance": "MODELED"})

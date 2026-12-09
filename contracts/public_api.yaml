@@ -55,6 +55,51 @@ paths:
           description: PublicTrainSearchResponse envelope (OBSERVED, OGL-ROU-1.0, zero PII)
         "422":
           description: Invalid category or limit out of bounds
+  /api/public/live-radar:
+    get:
+      summary: Live All-Romania passenger train radar — continuous curved-track positions across active CFR trains + RAM-only HIGH_CONCORDANT GPS / Demo Replay overrides (D-86, Zone 2 isolated, zero PII)
+      parameters:
+        - name: at_local
+          in: query
+          required: false
+          description: Optional Romania local time HH:MM (default current Europe/Bucharest time)
+          schema:
+            type: string
+            pattern: "^\\d{2}:\\d{2}$"
+        - name: service_date
+          in: query
+          required: false
+          description: Optional evaluated calendar date YYYY-MM-DD (default today or Demo Day 2026-12-12)
+          schema:
+            type: string
+            format: date
+        - name: category
+          in: query
+          required: false
+          description: Fleet filter — EXPRESS (IC/IRN/IR + live GPS/replay + anchor/pinned) or ALL
+          schema:
+            type: string
+            enum: [EXPRESS, ALL]
+            default: EXPRESS
+        - name: train_number
+          in: query
+          required: false
+          description: Optional pinned train number to always include if active even under EXPRESS filter
+          schema:
+            type: string
+      responses:
+        "200":
+          description: PublicLiveRadarResponse envelope (extra=forbid, zero PII, zero Zone 1 EO fields)
+        "422":
+          description: Invalid time, date, or category parameter
+  /api/public/rail-network:
+    get:
+      summary: Public OSM Romanian railway track geometry only (ODbL 1.0, strictly stripped of Zone 1 EO/thermal properties) for Zone 2 Live Radar map backdrop (D-86)
+      responses:
+        "200":
+          description: GeoJSON FeatureCollection of public railway LineStrings (geometry + line_class only)
+        "503":
+          description: Railway network GeoJSON unavailable
   /api/public/trains/{train_number}:
     get:
       summary: Schedule-first train lookup (works with 0 GPS contributors)
