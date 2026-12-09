@@ -44,6 +44,7 @@ from contracts.schemas import (
     ThermalSharpeningSummary,
 )
 from pipeline.eo_open import scale_landsat9_st_b10_to_celsius
+from pipeline.s3_backdrop import sign_planetary_computer_href
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PROCESSED_DIR = REPO_ROOT / "data" / "processed"
@@ -55,8 +56,12 @@ TARGET_CRS = "EPSG:3844"
 GRID_RES_M = 100.0  # Native Landsat 9 thermal pixel scale
 SPATIAL_BLOCK_SIZE_M = 10_000.0  # 10 km x 10 km geographic checkerboard blocks
 SPATIAL_FOLDS = 5
-MAX_TRAINING_PIXELS = 25_000
+MAX_TRAINING_PIXELS = 100_000
 RANDOM_SEED = 42
+
+# Solar geometry for July 9, 2024 09:02:30 UTC over Romania (45.0 N, 25.8 E)
+SOLAR_ELEVATION_DEG = 62.0
+SOLAR_AZIMUTH_DEG = 140.5
 
 # Same-day July 9, 2024 thermal pair (only 36 minutes apart!)
 SCENE_S3_ID = "S3A_SL_2_LST_20240709T082443_20240709T082743_0179_114_235_2160"
@@ -116,16 +121,18 @@ FEATURE_NAMES: tuple[str, ...] = (
     "albedo_proxy",
     "elev_m",
     "slope_deg",
+    "solar_hillshade",
     "ndvi_local_anom",
     "ndbi_local_anom",
+    "ndwi_local_anom",
+    "albedo_local_anom",
     "elev_local_anom",
+    "hillshade_local_anom",
+    "ndvi_300m",
+    "ndbi_300m",
+    "albedo_300m",
+    "s3_3km_anom",
 )
-
-
-def _fetch_sas_token(client: httpx.Client, collection: str) -> str:
-    resp = client.get(f"{PLANETARY_COMPUTER_SAS_BASE}/{collection}")
-    resp.raise_for_status()
-    return str(resp.json()["token"])
 
 
 def _fetch_stac_item(client: httpx.Client, collection: str, item_id: str) -> dict:
@@ -134,9 +141,8 @@ def _fetch_stac_item(client: httpx.Client, collection: str, item_id: str) -> dic
     return resp.json()
 
 
-def _signed_href(href: str, token: str) -> str:
-    sep = "&" if "?" in href else "?"
-    return f"{href}{sep}{token}"
+def _signed_href(client: httpx.Client, collection: str, href: str) -> str:
+    return sign_planetary_computer_href(client, href, collection=collection)
 
 
 def _read_warped_cog(
@@ -154,6 +160,10 @@ def _read_warped_cog(
     env_opts = {
         "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
         "CPL_VSIL_CURL_ALLOWED_EXTENSIONS": ".tif",
+        "GDAL_HTTP_TIMEOUT": "30",
+        "GDAL_HTTP_CONNECTTIMEOUT": "15",
+        "GDAL_HTTP_MAX_RETRY": "3",
+        "GDAL_HTTP_RETRY_DELAY": "2",
     }
     with rasterio.Env(**env_opts), rasterio.open(signed_url) as src:
         src_bounds = transform_bounds(TARGET_CRS, src.crs, *dst_bounds_3844, densify_pts=16)
@@ -267,7 +277,6 @@ def _mosaic_s2_indices(
     s2_items: tuple[str, ...] = S2_SUMMER_2024_ITEMS,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Fetch clear July 2024 Sentinel-2 L2A bands & compute SCL-masked NDVI, NDBI, NDWI, albedo."""
-    token = _fetch_sas_token(client, "sentinel-2-l2a")
     ndvi = np.full(dst_shape, np.nan, dtype=np.float32)
     ndbi = np.full(dst_shape, np.nan, dtype=np.float32)
     ndwi = np.full(dst_shape, np.nan, dtype=np.float32)
@@ -277,7 +286,7 @@ def _mosaic_s2_indices(
         item = _fetch_stac_item(client, "sentinel-2-l2a", item_id)
         assets = item["assets"]
         scl = _read_warped_cog(
-            _signed_href(assets["SCL"]["href"], token),
+            _signed_href(client, "sentinel-2-l2a", assets["SCL"]["href"]),
             dst_shape,
             dst_transform,
             dst_bounds,
@@ -292,7 +301,7 @@ def _mosaic_s2_indices(
         bands: dict[str, np.ndarray] = {}
         for key in ("B03", "B04", "B08", "B11"):
             raw = _read_warped_cog(
-                _signed_href(assets[key]["href"], token),
+                _signed_href(client, "sentinel-2-l2a", assets[key]["href"]),
                 dst_shape,
                 dst_transform,
                 dst_bounds,
@@ -336,14 +345,13 @@ def _mosaic_dem_elev_slope(
     dst_bounds: tuple[float, float, float, float],
     *,
     dem_items: tuple[str, ...] = DEM_ITEMS,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Fetch Copernicus DEM GLO-30 COGs onto the 100 m grid and compute terrain slope (deg)."""
-    token = _fetch_sas_token(client, "cop-dem-glo-30")
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Fetch Copernicus DEM GLO-30 COGs onto 100 m grid (elevation, slope, solar hillshade)."""
     elev = np.full(dst_shape, np.nan, dtype=np.float32)
     for item_id in dem_items:
         item = _fetch_stac_item(client, "cop-dem-glo-30", item_id)
         tile = _read_warped_cog(
-            _signed_href(item["assets"]["data"]["href"], token),
+            _signed_href(client, "cop-dem-glo-30", item["assets"]["data"]["href"]),
             dst_shape,
             dst_transform,
             dst_bounds,
@@ -357,8 +365,21 @@ def _mosaic_dem_elev_slope(
     filled = np.where(np.isfinite(elev), elev, np.nanmedian(elev))
     dy, dx = np.gradient(filled, GRID_RES_M)
     slope = np.degrees(np.arctan(np.hypot(dx, dy))).astype(np.float32)
+
+    # Solar incidence cosine (hillshade) at July 9, 2024 09:02 UTC (SE sun -> warmer SE slopes)
+    alt = math.radians(SOLAR_ELEVATION_DEG)
+    az = math.radians(SOLAR_AZIMUTH_DEG)
+    s_east = math.cos(alt) * math.sin(az)
+    s_north = math.cos(alt) * math.cos(az)
+    s_up = math.sin(alt)
+    inv_norm = 1.0 / np.sqrt(dx * dx + dy * dy + 1.0)
+    hillshade = np.clip((-dx * s_east + dy * s_north + s_up) * inv_norm, 0.0, 1.0).astype(
+        np.float32
+    )
+
     slope[np.isnan(elev)] = np.nan
-    return elev, slope
+    hillshade[np.isnan(elev)] = np.nan
+    return elev, slope, hillshade
 
 
 def _fetch_landsat9_100m(
@@ -368,12 +389,11 @@ def _fetch_landsat9_100m(
     dst_bounds: tuple[float, float, float, float],
 ) -> np.ndarray:
     """Fetch same-day July 9 Landsat 9 ST_B10 + nearest-neighbor QA_PIXEL on the 100 m grid."""
-    token = _fetch_sas_token(client, "landsat-c2-l2")
     item = _fetch_stac_item(client, "landsat-c2-l2", SCENE_L9_ID)
     assets = item["assets"]
     # Nearest-neighbor for QA_PIXEL bitmask (Guardrail 1!)
     qa = _read_warped_cog(
-        _signed_href(assets["qa_pixel"]["href"], token),
+        _signed_href(client, "landsat-c2-l2", assets["qa_pixel"]["href"]),
         dst_shape,
         dst_transform,
         dst_bounds,
@@ -382,7 +402,7 @@ def _fetch_landsat9_100m(
         fill_value=0,
     )
     st_dn = _read_warped_cog(
-        _signed_href(assets["lwir11"]["href"], token),
+        _signed_href(client, "landsat-c2-l2", assets["lwir11"]["href"]),
         dst_shape,
         dst_transform,
         dst_bounds,
@@ -394,15 +414,90 @@ def _fetch_landsat9_100m(
     return lst_c.astype(np.float32)
 
 
-def _local_1km_anomaly(arr: np.ndarray) -> np.ndarray:
-    """Compute sub-pixel contrast relative to a 1 km (10x10 pixel) neighborhood."""
+def _local_mean(arr: np.ndarray, size: int) -> np.ndarray:
+    """Compute finite-aware spatial neighborhood mean on the 100 m grid."""
     finite = np.isfinite(arr)
     vals = np.where(finite, arr, 0.0).astype(np.float64)
-    counts = uniform_filter(finite.astype(np.float64), size=10, mode="nearest")
-    sums = uniform_filter(vals, size=10, mode="nearest")
+    counts = uniform_filter(finite.astype(np.float64), size=size, mode="nearest")
+    sums = uniform_filter(vals, size=size, mode="nearest")
     with np.errstate(divide="ignore", invalid="ignore"):
-        local_mean = np.where(counts > 0.25, sums / counts, np.nan)
-    return (arr - local_mean).astype(np.float32)
+        out = np.where(counts > 0.25, sums / counts, np.nan)
+    return out.astype(np.float32)
+
+
+def _local_1km_anomaly(arr: np.ndarray) -> np.ndarray:
+    """Compute sub-pixel contrast relative to a 1 km (10x10 pixel) neighborhood."""
+    return (arr - _local_mean(arr, size=10)).astype(np.float32)
+
+
+def _build_feature_stack(
+    s3_grid: np.ndarray,
+    ndvi: np.ndarray,
+    ndbi: np.ndarray,
+    ndwi: np.ndarray,
+    albedo: np.ndarray,
+    elev: np.ndarray,
+    slope: np.ndarray,
+    hillshade: np.ndarray,
+) -> np.ndarray:
+    """Assemble the 18-feature open-data physical tensor (zero x/y coords, zero AIM Space)."""
+    return np.stack(
+        [
+            s3_grid,
+            ndvi,
+            ndbi,
+            ndwi,
+            albedo,
+            elev,
+            slope,
+            hillshade,
+            _local_1km_anomaly(ndvi),
+            _local_1km_anomaly(ndbi),
+            _local_1km_anomaly(ndwi),
+            _local_1km_anomaly(albedo),
+            _local_1km_anomaly(elev),
+            _local_1km_anomaly(hillshade),
+            _local_mean(ndvi, size=3),
+            _local_mean(ndbi, size=3),
+            _local_mean(albedo, size=3),
+            (s3_grid - _local_mean(s3_grid, size=30)).astype(np.float32),
+        ],
+        axis=-1,
+    )
+
+
+class _DeepMlpEnsemble:
+    """3-seed deep residual MLP ensemble (128 -> 64 -> 32) for low-variance neural sharpening."""
+
+    def __init__(self, seeds: tuple[int, ...] = (42, 137, 2026)) -> None:
+        self.seeds = seeds
+        self.members: list = []
+
+    def fit(self, x: np.ndarray, y: np.ndarray) -> _DeepMlpEnsemble:
+        self.members = []
+        for seed in self.seeds:
+            pipe = make_pipeline(
+                StandardScaler(),
+                MLPRegressor(
+                    hidden_layer_sizes=(128, 64, 32),
+                    activation="relu",
+                    alpha=0.02,
+                    batch_size=512,
+                    learning_rate="adaptive",
+                    learning_rate_init=1.5e-3,
+                    max_iter=350,
+                    early_stopping=True,
+                    n_iter_no_change=12,
+                    random_state=seed,
+                ),
+            )
+            pipe.fit(x, y)
+            self.members.append(pipe)
+        return self
+
+    def predict(self, x: np.ndarray) -> np.ndarray:
+        preds = np.stack([m.predict(x) for m in self.members], axis=0)
+        return np.mean(preds, axis=0)
 
 
 def _score_predictions(
@@ -449,16 +544,13 @@ def run_thermal_sharpening_pipeline(
         l9_grid = _fetch_landsat9_100m(client, dst_shape, dst_transform, dst_bounds)
         print("[D-52] Fetching July 8/13, 2024 Sentinel-2 L2A (NDVI/NDBI/NDWI/Albedo)...")
         ndvi, ndbi, ndwi, albedo = _mosaic_s2_indices(client, dst_shape, dst_transform, dst_bounds)
-        print("[D-52] Fetching Copernicus DEM GLO-30 (elevation + slope)...")
-        elev, slope = _mosaic_dem_elev_slope(client, dst_shape, dst_transform, dst_bounds)
+        print("[D-52] Fetching Copernicus DEM GLO-30 (elevation + slope + solar hillshade)...")
+        elev, slope, hillshade = _mosaic_dem_elev_slope(
+            client, dst_shape, dst_transform, dst_bounds
+        )
 
-    ndvi_anom = _local_1km_anomaly(ndvi)
-    ndbi_anom = _local_1km_anomaly(ndbi)
-    elev_anom = _local_1km_anomaly(elev)
-
-    feature_stack = np.stack(
-        [s3_grid, ndvi, ndbi, ndwi, albedo, elev, slope, ndvi_anom, ndbi_anom, elev_anom],
-        axis=-1,
+    feature_stack = _build_feature_stack(
+        s3_grid, ndvi, ndbi, ndwi, albedo, elev, slope, hillshade
     )
     valid_mask = np.isfinite(l9_grid) & np.all(np.isfinite(feature_stack), axis=-1)
     rows_idx, cols_idx = np.where(valid_mask)
@@ -502,8 +594,8 @@ def run_thermal_sharpening_pipeline(
 
     def _make_gbdt():
         return HistGradientBoostingRegressor(
-            max_depth=6,
-            max_iter=200,
+            max_depth=7,
+            max_iter=300,
             learning_rate=0.05,
             min_samples_leaf=40,
             l2_regularization=1.0,
@@ -511,20 +603,7 @@ def run_thermal_sharpening_pipeline(
         )
 
     def _make_mlp():
-        return make_pipeline(
-            StandardScaler(),
-            MLPRegressor(
-                hidden_layer_sizes=(64, 32),
-                activation="relu",
-                alpha=0.05,
-                batch_size=256,
-                learning_rate_init=1e-3,
-                max_iter=300,
-                early_stopping=True,
-                n_iter_no_change=10,
-                random_state=RANDOM_SEED,
-            ),
-        )
+        return _DeepMlpEnsemble()
 
     for fold in range(SPATIAL_FOLDS):
         va = fold_ids == fold
@@ -690,23 +769,11 @@ def run_thermal_sharpening_pipeline(
             e_ndvi, e_ndbi, e_ndwi, e_alb = _mosaic_s2_indices(
                 client, e_shape, e_transform, e_bounds, s2_items=extra_s2
             )
-            e_elev, e_slope = _mosaic_dem_elev_slope(
+            e_elev, e_slope, e_hillshade = _mosaic_dem_elev_slope(
                 client, e_shape, e_transform, e_bounds, dem_items=extra_dem
             )
-            e_stack = np.stack(
-                [
-                    e_s3,
-                    e_ndvi,
-                    e_ndbi,
-                    e_ndwi,
-                    e_alb,
-                    e_elev,
-                    e_slope,
-                    _local_1km_anomaly(e_ndvi),
-                    _local_1km_anomaly(e_ndbi),
-                    _local_1km_anomaly(e_elev),
-                ],
-                axis=-1,
+            e_stack = _build_feature_stack(
+                e_s3, e_ndvi, e_ndbi, e_ndwi, e_alb, e_elev, e_slope, e_hillshade
             )
             extra_rows: list[ThermalSharpeningSegmentRow] = []
             for _, seg in extra_segs.to_crs(TARGET_CRS).iterrows():
