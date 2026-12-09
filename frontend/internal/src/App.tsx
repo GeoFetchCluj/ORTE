@@ -579,18 +579,19 @@ export function App() {
   }, [fleet.trains, simTrain, trainSel.selectedKey]);
   const simCorridorId = simPosition ? simPosition.corridor_id : flagshipCorridor(simTrain);
   const simStretches = useMemo<SimStretches>(() => {
-    if (tab !== "simulate" || !simCorridorId) return { ahead: null, hot: null };
+    if (tab !== "simulate" || !simCorridorId) return { ahead: null, hot: null, profileRows: null };
     const segs = allSegments.filter((s) => s.corridor_id === simCorridorId);
-    if (!segs.length) return { ahead: null, hot: null };
+    if (!segs.length) return { ahead: null, hot: null, profileRows: null };
     const ordered = orderSegments(segs);
+    const rows = buildProfile(segs, sceneObs, railOnMicro ? railIndex : null);
+    const rowMap = new Map(rows.map((r) => [r.segment_id, r]));
     let ahead = null;
     if (simPosition?.segment_id && simPosition.corridor_id === simCorridorId) {
       const idx = ordered.findIndex((s) => s.segment_id === simPosition.segment_id);
       const slice = idx < 0 ? null : aheadSlice(ordered, simPosition.segment_id, travelDirection(ordered, idx, simPosition.bearing_deg), simPosition.progress_m);
-      ahead = slice ? toStretch(simCorridorId, slice.segments) : null;
+      ahead = slice ? toStretch(simCorridorId, slice.segments, rowMap) : null;
     }
-    const rows = buildProfile(segs, sceneObs, railOnMicro ? railIndex : null);
-    return { ahead, hot: hotStretch(simCorridorId, segs, new Map(rows.map((r) => [r.segment_id, r]))) };
+    return { ahead, hot: hotStretch(simCorridorId, segs, rowMap), profileRows: rowMap };
   }, [tab, simCorridorId, allSegments, simPosition, sceneObs, railOnMicro, railIndex]);
 
   const grayAnchorIds = useMemo(

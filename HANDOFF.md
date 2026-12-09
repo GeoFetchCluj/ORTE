@@ -7,6 +7,9 @@
 
 ## Latest Shift Handoff
 
+### Cross-Lane Coordination Note (2026-12-09 — `P1` → `P4`, `D-84` Simulator Reference Cap & Guide)
+- Per explicit user request right after `PR #62`, **`P1 (P1_Vlad)`** upgraded `SimulateTab` (`frontend/internal/src/lib/simLink.ts`, `components/SimulateTab.tsx`, `App.tsx`, `styles.css`, `__tests__/gate12_enterprise_ux_linked_sim.test.ts`) with: (1) non-binding `HYPOTHETICAL` reference scenario cap suggestion (`AGIFER 46 °C` `−20 km/h` / `CFR ≥ 50 °C` `−30 km/h`, never auto-applied, EU Reg. `402/2013` compliant); (2) 4-pill side-by-side delay trade-off strip; (3) clear `"✓ Auto-updates live"` + responsive `Re-run` feedback pulse; and (4) `? How this works` 4-step plain-English guide popover. Ongoing ownership of `frontend/internal/` remains with **`P4 (P4_Gurita)`**.
+
 ### Cross-Lane Coordination Note (2026-12-09 — `P1` → `P2`, Daily EO Actions SAS Fix)
 - Per explicit user request to make `.github/workflows/daily-refresh.yml` succeed & auto-push from GitHub Actions, **`P1 (P1_Vlad)`** added cached multi-endpoint Planetary Computer SAS signing (`sign_planetary_computer_href`: `/token/{account}/{container}` -> `/token/{collection}` -> `/sign?href=...`, plus `Ocp-Apim-Subscription-Key` & `User-Agent`) in `pipeline/s3_backdrop.py` and wired it into `pipeline/corridors_d46.py`. Ongoing ownership of `pipeline/` remains with **`P2 (P2_David)`**.
 
