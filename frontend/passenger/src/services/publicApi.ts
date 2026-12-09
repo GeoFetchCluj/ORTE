@@ -4,12 +4,13 @@ import {
   M300_SEGMENTS_CORRIDOR,
   OFFLINE_INFOFER_SNAPSHOTS,
   PUBLIC_TRAINS_FIXTURE,
+  buildOfflineLiveRadarResponse,
   buildScheduleFirstTelemetry,
   getOfflineScheduleForTrain,
   isDeepCorridor,
   searchOfflineTrainCatalog,
 } from "../data/fixtures";
-import { isDemoReplaySupported } from "./telemetryLogic";
+import { isDemoReplaySupported, sanitizeRadarTrains } from "./telemetryLogic";
 import type {
   AggregatedTrainTelemetry,
   ApiConnectionMode,
@@ -19,9 +20,12 @@ import type {
   LocationSessionResponse,
   PassengerObservationRequest,
   PublicHealthResponse,
+  PublicLiveRadarResponse,
+  PublicRailNetworkGeoJson,
   PublicTrainSearchItem,
   PublicTrainSearchResponse,
   PublicTrainSummary,
+  RadarCategoryFilter,
   RailSegment,
   TrainCategoryFilter,
   TrainSchedule,
@@ -187,6 +191,86 @@ export async function searchPublicTrains(
       data: searchOfflineTrainCatalog(query, category, cappedLimit),
       mode: "OFFLINE_FIXTURE_FALLBACK",
     };
+  }
+}
+
+export interface FetchLiveRadarOptions {
+  atLocal?: string;
+  serviceDate?: string;
+  category?: RadarCategoryFilter;
+  trainNumber?: string;
+}
+
+/**
+ * D-86 Live All-Romania Passenger Train Radar (`GET /api/public/live-radar`).
+ * Gracefully falls back to `contracts/fixtures/public_live_radar_demo.json`
+ * (honest 10:15 offline snapshot) when `:8002` is unreachable or predates P5's D-86 merge.
+ */
+export async function fetchPublicLiveRadar(
+  options: FetchLiveRadarOptions = {}
+): Promise<ApiResult<PublicLiveRadarResponse>> {
+  const base = getPublicApiBaseUrl();
+  const category: RadarCategoryFilter = options.category ?? "EXPRESS";
+  const params = new URLSearchParams({ category });
+  if (options.atLocal) params.set("at_local", options.atLocal);
+  if (options.serviceDate) params.set("service_date", options.serviceDate);
+  if (options.trainNumber) params.set("train_number", options.trainNumber);
+
+  try {
+    const data = await fetchJsonWithTimeout<PublicLiveRadarResponse>(
+      `${base}/api/public/live-radar?${params.toString()}`,
+      undefined,
+      4500
+    );
+    if (data && Array.isArray(data.trains)) {
+      const sanitized = sanitizeRadarTrains(data.trains);
+      return {
+        data: {
+          ...data,
+          trains: sanitized,
+          active_train_count: sanitized.length,
+          live_gps_count: sanitized.filter((t) => t.position_source === "GPS_AGGREGATED").length,
+        },
+        mode: "LIVE_PUBLIC_API",
+      };
+    }
+    return {
+      data: buildOfflineLiveRadarResponse(category, options.trainNumber),
+      mode: "OFFLINE_FIXTURE_FALLBACK",
+    };
+  } catch {
+    return {
+      data: buildOfflineLiveRadarResponse(category, options.trainNumber),
+      mode: "OFFLINE_FIXTURE_FALLBACK",
+    };
+  }
+}
+
+// RAM-only session cache for static public OSM railway geometry (zero browser storage!)
+let cachedPublicRailNetwork: PublicRailNetworkGeoJson | null = null;
+
+/**
+ * D-86 Public OSM Romanian Railway Track Backdrop (`GET /api/public/rail-network`, ODbL 1.0).
+ * Strictly stripped of internal EO/thermal properties; gracefully omitted if unavailable.
+ */
+export async function fetchPublicRailNetwork(): Promise<ApiResult<PublicRailNetworkGeoJson | null>> {
+  if (cachedPublicRailNetwork) {
+    return { data: cachedPublicRailNetwork, mode: "LIVE_PUBLIC_API" };
+  }
+  const base = getPublicApiBaseUrl();
+  try {
+    const data = await fetchJsonWithTimeout<PublicRailNetworkGeoJson>(
+      `${base}/api/public/rail-network`,
+      undefined,
+      6000
+    );
+    if (data && data.type === "FeatureCollection" && Array.isArray(data.features)) {
+      cachedPublicRailNetwork = data;
+      return { data, mode: "LIVE_PUBLIC_API" };
+    }
+    return { data: null, mode: "OFFLINE_FIXTURE_FALLBACK" };
+  } catch {
+    return { data: null, mode: "OFFLINE_FIXTURE_FALLBACK" };
   }
 }
 

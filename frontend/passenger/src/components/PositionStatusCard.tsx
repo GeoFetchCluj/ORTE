@@ -21,6 +21,7 @@ import {
   STALENESS_EXPIRY_SEC,
   TRAIN_CATEGORY_META,
   buildPassengerHeadline,
+  cleanStationName,
   formatAgeSeconds,
   getCorridorRouteSummary,
   getTrainCategoryCode,
@@ -30,6 +31,7 @@ import {
 import type {
   ApiConnectionMode,
   InfoferTrainSnapshot,
+  PublicLiveRadarTrain,
   RailSegment,
   TrainSchedule,
 } from "../types/contracts";
@@ -39,6 +41,7 @@ interface PositionStatusCardProps {
   segments: RailSegment[];
   resolved: ResolvedTelemetryState;
   infoferSnapshot: InfoferTrainSnapshot | null;
+  myTrainRadarPin?: PublicLiveRadarTrain | null;
   apiMode: ApiConnectionMode;
   isSharingGps: boolean;
   onRequestShareGps: () => void;
@@ -52,6 +55,7 @@ export function PositionStatusCard({
   segments,
   resolved,
   infoferSnapshot,
+  myTrainRadarPin = null,
   apiMode,
   isSharingGps,
   onRequestShareGps,
@@ -154,25 +158,85 @@ export function PositionStatusCard({
 
       {/* Plain-English 3-second clarity headline */}
       <div className="hero-status-block">
-        <p className="hero-headline">{headline}</p>
-        <p className="hero-subline">{subline}</p>
-      </div>
-
-      {/* Consistent Gate 4 Provenance & Confidence Pills */}
-      <div className="hero-pills" aria-label="Data source and provenance">
-        <span className={`pill pill--${effectiveSourceTone}`}>
-          <Radio size={12} aria-hidden="true" />
-          <span>{isLowSingle ? "Your Phone (Local)" : sourceMeta.consumerLabel}</span>
-        </span>
-        <span className={`pill pill--prov-${provMeta.tone}`}>
-          <span>{provMeta.label}</span>
-        </span>
-        {(isVolatileGps || effective.confidence_class !== "NONE") && (
-          <span className={`pill pill--conf-${confMeta.tone}`}>
-            <span>{confMeta.consumerLabel}</span>
-          </span>
+        {myTrainRadarPin && myTrainRadarPin.position_source === "TIMETABLE_INTERPOLATED" ? (
+          <>
+            <p className="hero-headline">
+              En route · {cleanStationName(myTrainRadarPin.prev_station)} →{" "}
+              {cleanStationName(myTrainRadarPin.next_station)} (
+              {Math.round(myTrainRadarPin.leg_progress_pct)}%)
+            </p>
+            <p className="hero-subline">{subline}</p>
+          </>
+        ) : (
+          <>
+            <p className="hero-headline">{headline}</p>
+            <p className="hero-subline">{subline}</p>
+          </>
         )}
       </div>
+
+      {/* Consistent Provenance & Confidence Pills */}
+      <div className="hero-pills" aria-label="Data source and provenance">
+        {myTrainRadarPin && myTrainRadarPin.position_source === "TIMETABLE_INTERPOLATED" ? (
+          <>
+            <span className="pill pill--radar-blue">
+              <Radio size={12} aria-hidden="true" />
+              <span>Timetable Est.</span>
+            </span>
+            <span className="pill pill--prov-indigo">
+              <span>MODELED</span>
+            </span>
+          </>
+        ) : (
+          <>
+            <span className={`pill pill--${effectiveSourceTone}`}>
+              <Radio size={12} aria-hidden="true" />
+              <span>{isLowSingle ? "Your Phone (Local)" : sourceMeta.consumerLabel}</span>
+            </span>
+            <span className={`pill pill--prov-${provMeta.tone}`}>
+              <span>{provMeta.label}</span>
+            </span>
+            {(isVolatileGps || effective.confidence_class !== "NONE") && (
+              <span className={`pill pill--conf-${confMeta.tone}`}>
+                <span>{confMeta.consumerLabel}</span>
+              </span>
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Continuous Timetable Gliding Leg Progress Strip (D-86) */}
+      {myTrainRadarPin && myTrainRadarPin.position_source === "TIMETABLE_INTERPOLATED" && (
+        <div className="hero-leg-progress">
+          <div className="hero-leg-progress-top tabular-nums">
+            <span>
+              {cleanStationName(myTrainRadarPin.prev_station)} →{" "}
+              {cleanStationName(myTrainRadarPin.next_station)}
+            </span>
+            <strong>{Math.round(myTrainRadarPin.leg_progress_pct)}%</strong>
+          </div>
+          <div
+            className="radar-progress-track"
+            role="progressbar"
+            aria-valuenow={Math.round(myTrainRadarPin.leg_progress_pct)}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label="Estimated timetable leg progress"
+          >
+            <div
+              className="radar-progress-fill radar-progress-fill--blue"
+              style={{
+                width: `${Math.max(4, Math.min(100, myTrainRadarPin.leg_progress_pct))}%`,
+              }}
+            />
+          </div>
+          {isCorridor && !isSharingGps && (
+            <p className="hero-gps-upgrade-hint">
+              Tap <strong>Share My Location</strong> below to upgrade to Live Passenger GPS.
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Live 120 s freshness countdown bar when GPS or Demo Replay is active */}
       {isVolatileGps && (
