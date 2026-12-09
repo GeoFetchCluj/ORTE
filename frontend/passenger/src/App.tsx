@@ -27,6 +27,7 @@ import {
   fetchPublicHealth,
   fetchPublicLiveRadar,
   fetchPublicRailNetwork,
+  fetchPublicTrainRoute,
   fetchPublicTrains,
   fetchTrainPosition,
   fetchTrainSchedule,
@@ -54,7 +55,6 @@ import type {
   PublicTrainSearchItem,
   PublicTrainSummary,
   RadarCategoryFilter,
-  RadarTimePreset,
   TrainSchedule,
 } from "./types/contracts";
 
@@ -67,15 +67,15 @@ export function App() {
   const [schedule, setSchedule] = useState<TrainSchedule>(IRN473_OFFICIAL_FALLBACK);
   const [apiMode, setApiMode] = useState<ApiConnectionMode>("OFFLINE_FIXTURE_FALLBACK");
 
-  // D-86 Live All-Romania Train Radar state (100% RAM-only, zero browser storage)
-  const [mapMode, setMapMode] = useState<MapViewMode>("my_train");
+  // D-86/D-87 Live All-Romania Train Radar state (map-first hero, live now, 100% RAM-only)
+  const [mapMode, setMapMode] = useState<MapViewMode>("romania_radar");
   const [radarCategory, setRadarCategory] = useState<RadarCategoryFilter>("EXPRESS");
-  const [radarTimePreset, setRadarTimePreset] = useState<RadarTimePreset>("PEAK_1015");
   const [radarResponse, setRadarResponse] = useState<PublicLiveRadarResponse>(
     PUBLIC_LIVE_RADAR_FIXTURE
   );
   const [radarApiMode, setRadarApiMode] = useState<ApiConnectionMode>("OFFLINE_FIXTURE_FALLBACK");
   const [railNetwork, setRailNetwork] = useState<PublicRailNetworkGeoJson | null>(null);
+  const [curvedRouteCoords, setCurvedRouteCoords] = useState<[number, number][] | null>(null);
 
   // Universal Search Overlay & strictly RAM-only recent trains (ZERO browser storage!)
   const [searchOpen, setSearchOpen] = useState(false);
@@ -158,25 +158,29 @@ export function App() {
     };
   }, [mapMode, railNetwork]);
 
-  // D-86 Live Radar polling: 5 s in Romania Radar mode, 10 s in My Train mode
+  // Fetch curved OSM route geometry for the selected train (D-87, RAM-cached, offline-safe)
+  useEffect(() => {
+    let cancelled = false;
+    setCurvedRouteCoords(null);
+    void fetchPublicTrainRoute(selectedTrain).then((coords) => {
+      if (!cancelled) {
+        setCurvedRouteCoords(coords);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedTrain]);
+
+  // D-86/D-87 Live Radar polling (always live Romania time): 5 s in Radar mode, 10 s in My Train
   useEffect(() => {
     let cancelled = false;
 
     const loadRadar = async () => {
-      const options =
-        radarTimePreset === "PEAK_1015"
-          ? {
-              atLocal: "10:15",
-              serviceDate: "2026-12-12",
-              category: radarCategory,
-              trainNumber: selectedTrain,
-            }
-          : {
-              category: radarCategory,
-              trainNumber: selectedTrain,
-            };
-
-      const res = await fetchPublicLiveRadar(options);
+      const res = await fetchPublicLiveRadar({
+        category: radarCategory,
+        trainNumber: selectedTrain,
+      });
       if (cancelled) return;
       setRadarResponse(res.data);
       setRadarApiMode(res.mode);
@@ -193,7 +197,7 @@ export function App() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [mapMode, radarCategory, radarTimePreset, selectedTrain]);
+  }, [mapMode, radarCategory, selectedTrain]);
 
   useEffect(() => {
     if (pendingDemoAfterSwitchRef.current && isDemoReplaySupported(selectedTrain)) {
@@ -562,6 +566,23 @@ export function App() {
         <main ref={mainScrollRef} className="app-main">
           {activeTab === "map" && (
             <div className="tab-stack">
+              <CorridorMap
+                corridorId={schedule.corridor_id}
+                schedule={schedule}
+                segments={segments}
+                curvedRouteCoords={curvedRouteCoords}
+                telemetry={resolvedTelemetry.effective}
+                mapMode={mapMode}
+                onChangeMapMode={setMapMode}
+                radarResponse={radarResponse}
+                radarApiMode={radarApiMode}
+                radarCategory={radarCategory}
+                onChangeRadarCategory={setRadarCategory}
+                railNetwork={railNetwork}
+                myTrainRadarPin={myTrainRadarPin}
+                onTrackRadarTrain={handleTrackRadarTrain}
+              />
+
               <PositionStatusCard
                 schedule={schedule}
                 segments={segments}
@@ -577,24 +598,6 @@ export function App() {
                   handleSelectTrain(DEMO_REPLAY_TRAIN, null);
                 }}
                 onExitDemo={handleExitDemo}
-              />
-
-              <CorridorMap
-                corridorId={schedule.corridor_id}
-                schedule={schedule}
-                segments={segments}
-                telemetry={resolvedTelemetry.effective}
-                mapMode={mapMode}
-                onChangeMapMode={setMapMode}
-                radarResponse={radarResponse}
-                radarApiMode={radarApiMode}
-                radarCategory={radarCategory}
-                onChangeRadarCategory={setRadarCategory}
-                radarTimePreset={radarTimePreset}
-                onChangeRadarTimePreset={setRadarTimePreset}
-                railNetwork={railNetwork}
-                myTrainRadarPin={myTrainRadarPin}
-                onTrackRadarTrain={handleTrackRadarTrain}
               />
 
               {/* Compact Quick-Peek Corridor / Route Stops Strip */}

@@ -44,7 +44,6 @@ import type {
   PublicLiveRadarTrain,
   PublicRailNetworkGeoJson,
   RadarCategoryFilter,
-  RadarTimePreset,
   RailSegment,
   TrainSchedule,
 } from "../types/contracts";
@@ -53,6 +52,7 @@ interface CorridorMapProps {
   corridorId: string;
   schedule: TrainSchedule;
   segments: RailSegment[];
+  curvedRouteCoords?: [number, number][] | null;
   telemetry: AggregatedTrainTelemetry;
   mapMode: MapViewMode;
   onChangeMapMode: (mode: MapViewMode) => void;
@@ -60,8 +60,6 @@ interface CorridorMapProps {
   radarApiMode: ApiConnectionMode;
   radarCategory: RadarCategoryFilter;
   onChangeRadarCategory: (cat: RadarCategoryFilter) => void;
-  radarTimePreset: RadarTimePreset;
-  onChangeRadarTimePreset: (preset: RadarTimePreset) => void;
   railNetwork: PublicRailNetworkGeoJson | null;
   myTrainRadarPin: PublicLiveRadarTrain | null;
   onTrackRadarTrain: (train: PublicLiveRadarTrain) => void;
@@ -253,6 +251,7 @@ export function CorridorMap({
   corridorId,
   schedule,
   segments,
+  curvedRouteCoords,
   telemetry,
   mapMode,
   onChangeMapMode,
@@ -260,8 +259,6 @@ export function CorridorMap({
   radarApiMode,
   radarCategory,
   onChangeRadarCategory,
-  radarTimePreset,
-  onChangeRadarTimePreset,
   railNetwork,
   myTrainRadarPin,
   onTrackRadarTrain,
@@ -367,8 +364,11 @@ export function CorridorMap({
     if (!useFullScheduleRoute && isCorridor && segments.length >= 2) {
       return segments.map((s) => [s.center_lon, s.center_lat]);
     }
+    if (curvedRouteCoords && curvedRouteCoords.length >= 2) {
+      return curvedRouteCoords;
+    }
     return anchors.map((s) => [s.lon, s.lat]);
-  }, [anchors, isCorridor, segments, useFullScheduleRoute]);
+  }, [anchors, curvedRouteCoords, isCorridor, segments, useFullScheduleRoute]);
 
   const corridorBounds = useMemo(() => computeCoordBounds(routeCoords), [routeCoords]);
 
@@ -1303,30 +1303,6 @@ export function CorridorMap({
                   onClick={() => onChangeRadarCategory("ALL")}
                 >
                   All
-                </button>
-              </div>
-
-              {/* Now | 10:15 Peak */}
-              <div className="radar-seg-group" role="group" aria-label="Select radar time">
-                <button
-                  type="button"
-                  aria-pressed={radarTimePreset === "NOW"}
-                  className={`radar-seg-btn ${
-                    radarTimePreset === "NOW" ? "radar-seg-btn--active" : ""
-                  }`}
-                  onClick={() => onChangeRadarTimePreset("NOW")}
-                >
-                  Now
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={radarTimePreset === "PEAK_1015"}
-                  className={`radar-seg-btn ${
-                    radarTimePreset === "PEAK_1015" ? "radar-seg-btn--active" : ""
-                  }`}
-                  onClick={() => onChangeRadarTimePreset("PEAK_1015")}
-                >
-                  10:15 Peak
                 </button>
               </div>
 
