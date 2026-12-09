@@ -22,22 +22,26 @@ import {
   DEFAULT_CUSTOM_KM,
   DEFAULT_SIM_CAP_KMH,
   FLAGSHIP_SIM_TRAINS,
-  SIM_CAP_CHOICES,
   baselineSpeedFor,
   buildWhatIfRequest,
+  compareCapScenarios,
   defaultOpposingTrain,
   defaultStretchMode,
+  effectiveBaselineKmh,
   linkedDesRequest,
   presetStretch,
+  suggestReferenceCap,
   type DesLinkMode,
   type SegmentStretch,
   type Step1Link,
   type StretchMode,
   type WhatIfForm,
 } from "../lib/simLink";
+import type { ProfileRow } from "../lib/profile";
 import { trainStyle } from "../lib/trains";
 import { compactIds } from "../lib/thermal";
 import type { DesSimulationRequest, DesSimulationResult, NationalTrainPosition, WhatIfRequest, WhatIfResult } from "../types/contracts";
+import { Popover } from "./Popover";
 import { Callout, Prov, SourceChip, fmt } from "./ui";
 
 /** D-76 lookahead pre-fill: the exact hot segments ahead of a corridor train (HYPOTHETICAL). */
@@ -55,6 +59,8 @@ export interface SimStretches {
   ahead: SegmentStretch | null;
   /** Corridor segments with MODELED full-sun rail ≥ 46 °C (AGIFER reference). */
   hot: SegmentStretch | null;
+  /** Corridor thermal profile rows (for computing peak modeled rail °C on lookahead presets). */
+  profileRows?: ReadonlyMap<string, ProfileRow> | null;
 }
 
 interface SimulateTabProps {
@@ -89,27 +95,42 @@ const AUTO_RUN_MS = 350;
 function useAutoRun<Q, T>(req: Q | null, run: (q: Q) => Promise<SimSourced<T>>, role: StaffRole) {
   const key = req ? JSON.stringify(req) : "";
   const [state, setState] = useState<Run<T>>({ state: "idle" });
+  const [justUpdated, setJustUpdated] = useState(false);
+  const pulseTimer = useRef<number | null>(null);
   const reqRef = useRef(req);
   reqRef.current = req;
   const seq = useRef(0);
-  const fire = () => {
+  const fire = (manual = false) => {
     const q = reqRef.current;
     if (!q) return;
     const my = ++seq.current;
     const k = JSON.stringify(q);
     setState((cur) => ({ state: "running", prev: cur.state === "done" ? { out: cur.out, key: cur.key } : cur.state === "running" ? cur.prev : undefined }));
     run(q)
-      .then((out) => my === seq.current && setState({ state: "done", out, key: k }))
+      .then((out) => {
+        if (my !== seq.current) return;
+        setState({ state: "done", out, key: k });
+        if (manual) {
+          setJustUpdated(true);
+          if (pulseTimer.current !== null) window.clearTimeout(pulseTimer.current);
+          pulseTimer.current = window.setTimeout(() => setJustUpdated(false), 1600);
+        }
+      })
       .catch((e) => my === seq.current && setState({ state: "error", message: refusal(e) }));
   };
   useEffect(() => {
+    return () => {
+      if (pulseTimer.current !== null) window.clearTimeout(pulseTimer.current);
+    };
+  }, []);
+  useEffect(() => {
     if (!key) return;
-    const id = window.setTimeout(fire, AUTO_RUN_MS);
+    const id = window.setTimeout(() => fire(false), AUTO_RUN_MS);
     return () => window.clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, role]);
   const shown = state.state === "done" ? state : state.state === "running" ? (state.prev ?? null) : null;
-  return { state, shown, stale: shown ? shown.key !== key : false, running: state.state === "running", fire };
+  return { state, shown, stale: shown ? shown.key !== key : false, running: state.state === "running", justUpdated, fire };
 }
 
 const kmLabel = (km: number) => `${fmt(km)} km`;
@@ -148,7 +169,10 @@ export function SimulateTab(p: SimulateTabProps) {
   }, [presetNonce]);
 
   const preset = p.preset && p.preset.req.train_number === p.simTrain ? p.preset : null;
-  const presetSt = useMemo(() => (preset ? presetStretch(preset.req) : null), [preset]);
+  const presetSt = useMemo(
+    () => (preset ? presetStretch(preset.req, p.stretches.profileRows ?? undefined) : null),
+    [preset, p.stretches.profileRows],
+  );
   const available: Record<StretchMode, boolean> = {
     PRESET: !!presetSt,
     AHEAD: !!p.stretches.ahead,
@@ -157,6 +181,15 @@ export function SimulateTab(p: SimulateTabProps) {
   };
   const eff: StretchMode = available[mode] ? mode : defaultStretchMode(p.stretches.ahead, p.stretches.hot);
   const stretch = eff === "PRESET" ? presetSt : eff === "AHEAD" ? p.stretches.ahead : eff === "HOT46" ? p.stretches.hot : null;
+  const effBaseline = useMemo(() => effectiveBaselineKmh(stretch, form.baseline_kmh), [stretch, form.baseline_kmh]);
+  const suggestion = useMemo(
+    () => suggestReferenceCap(stretch?.peakRailSunC ?? null, effBaseline),
+    [stretch, effBaseline],
+  );
+  const comparisons = useMemo(
+    () => compareCapScenarios(p.simTrain, stretch, form, p.customSegmentId, suggestion.suggestedCapKmh),
+    [p.simTrain, stretch, form, p.customSegmentId, suggestion.suggestedCapKmh],
+  );
   const whatIfReq = useMemo(
     () => buildWhatIfRequest(p.simTrain, stretch, form, p.customSegmentId),
     [p.simTrain, stretch, form, p.customSegmentId],
@@ -167,14 +200,17 @@ export function SimulateTab(p: SimulateTabProps) {
 
   const link: Step1Link = {
     train_number: p.simTrain,
-    baseline_kmh: form.baseline_kmh,
+    baseline_kmh: effBaseline,
     cap_kmh: form.cap_kmh,
     added_delay_min: r1 ? r1.added_delay_min : null,
   };
 
   return (
     <div className="tab-body">
-      <p className="lede">Pick any train, cap its speed, then see who else waits. Hypothetical scenarios, never operational orders.</p>
+      <div className="sim-lede-row">
+        <p className="lede">Pick any train, test a speed cap, and see who else waits. Hypothetical scenarios, never operational orders.</p>
+        <SimGuidePopover />
+      </div>
       {p.role === "viewer" && (
         <Callout tone="warn">
           Viewer role: the simulators need <b>analyst</b> or <b>admin</b>. The API answers 403, shown as-is below.
@@ -252,14 +288,36 @@ export function SimulateTab(p: SimulateTabProps) {
           )}
         </p>
 
+        {/* D-84 non-binding reference scenario cap card (never auto-selected) */}
+        <div className={`sim-ref sim-ref-${suggestion.tier.toLowerCase()}`} aria-label="Non-binding reference speed cap suggestion">
+          <div className="sim-ref-head">
+            <span className="sim-ref-badge">{suggestion.badge}</span>
+            <div className="sim-ref-tags">
+              {suggestion.peakRailSunC !== null && <Prov tag="MODELED" />}
+              <Prov tag="HYPOTHETICAL" />
+            </div>
+          </div>
+          <p className="sim-ref-headline">{suggestion.headline}</p>
+          <p className="sim-ref-note muted small">{suggestion.rationale}</p>
+          {suggestion.suggestedCapKmh !== null && (
+            <div className="sim-ref-actions">
+              <button
+                type="button"
+                className={`btn-ref${form.cap_kmh === suggestion.suggestedCapKmh ? " is-active" : ""}`}
+                onClick={() => setForm({ ...form, cap_kmh: suggestion.suggestedCapKmh! })}
+              >
+                {form.cap_kmh === suggestion.suggestedCapKmh
+                  ? `✓ Testing ${suggestion.suggestedCapKmh} km/h`
+                  : `Use ${suggestion.suggestedCapKmh} km/h reference cap`}
+              </button>
+              <span className="muted small">Never auto-applied</span>
+            </div>
+          )}
+        </div>
+
         <div className="sim-field">
-          <span className="sim-k">Scenario cap</span>
-          <div className="presets" role="radiogroup" aria-label="Scenario speed cap">
-            {SIM_CAP_CHOICES.map((c) => (
-              <StretchBtn key={c} on={form.cap_kmh === c} onClick={() => setForm({ ...form, cap_kmh: c })}>
-                {c} km/h
-              </StretchBtn>
-            ))}
+          <div className="row-between">
+            <span className="sim-k">Scenario cap · delay trade-off</span>
             <label className="inline-num">
               <input
                 type="number"
@@ -272,6 +330,31 @@ export function SimulateTab(p: SimulateTabProps) {
               km/h
             </label>
           </div>
+          {comparisons.length > 0 && (
+            <div className="cap-strip" role="radiogroup" aria-label="Scenario speed cap comparison">
+              {comparisons.map((row) => {
+                const active = form.cap_kmh === row.capKmh;
+                return (
+                  <button
+                    key={row.capKmh}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    className={`cap-pill${active ? " on" : ""}${row.isSuggested ? " is-ref" : ""}`}
+                    onClick={() => setForm({ ...form, cap_kmh: row.capKmh })}
+                    title={`Test ${row.capKmh} km/h hypothetical cap (+${fmt(row.addedDelayMin)} min lower-bound delay)`}
+                  >
+                    <span className="cap-pill-top">
+                      <b className="num">{row.capKmh}</b>
+                      <small>km/h</small>
+                    </span>
+                    <span className="cap-pill-delay num">+{fmt(row.addedDelayMin)} min</span>
+                    {row.isSuggested && <span className="cap-pill-ref">Ref</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {whatIfInvalid && <p className="field-error">{whatIfInvalid}</p>}
@@ -282,27 +365,121 @@ export function SimulateTab(p: SimulateTabProps) {
             result={step1.shown.out.data}
             train={p.simTrain}
             stale={step1.stale || step1.running}
+            flash={step1.justUpdated}
             live={step1.shown.out.origin === "LIVE_API"}
             reason={step1.shown.out.fallbackReason}
           />
         )}
         {!step1.shown && step1.state.state !== "error" && !whatIfInvalid && <p className="muted small">Running…</p>}
 
-        <div className="row-between">
-          <button type="button" className="btn-primary btn-sm" disabled={!!whatIfInvalid || step1.running} onClick={step1.fire}>
-            {step1.running ? "Running…" : "Run"}
-          </button>
-          {p.preset && p.onClearPreset && (
-            <button type="button" className="link" onClick={p.onClearPreset}>
-              Clear lookahead preset
+        <div className="row-between sim-run-row">
+          <span className={`sim-auto-status${step1.justUpdated ? " is-updated" : ""}`} aria-live="polite">
+            {step1.running
+              ? "Recalculating…"
+              : step1.justUpdated
+                ? "✓ Recalculated just now"
+                : "✓ Auto-updates live on every change"}
+          </span>
+          <div className="sim-run-actions">
+            {p.preset && p.onClearPreset && (
+              <button type="button" className="link" onClick={p.onClearPreset}>
+                Clear preset
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-ghost btn-sm"
+              disabled={!!whatIfInvalid || step1.running}
+              onClick={() => step1.fire(true)}
+              title="Force a fresh calculation against the simulator API"
+            >
+              {step1.running ? "Running…" : "Re-run"}
             </button>
-          )}
+          </div>
         </div>
       </section>
 
       {/* ---------------------------------------------------------------- Step 2 */}
       <DesStep role={p.role} link={link} step1Ready={r1 !== null} />
     </div>
+  );
+}
+
+/** D-84 plain-English step-by-step explainer for the entire 2-step simulator + reference cap. */
+function SimGuidePopover() {
+  return (
+    <Popover
+      label={
+        <>
+          <span className="sim-q-mark" aria-hidden="true">?</span>
+          <span>How this works</span>
+        </>
+      }
+      buttonClass="btn-guide"
+      panelClass="sim-guide-pop"
+      align="right"
+      title="Step-by-step explanation of what this simulator predicts, how it calculates delay, and how the reference speed cap works"
+      ariaLabel="How this simulation works"
+    >
+      {(close) => (
+        <div className="sim-guide-body">
+          <div className="sim-guide-head">
+            <h4>How this simulation works</h4>
+            <button type="button" className="tc-close" aria-label="Close guide" onClick={close}>
+              ×
+            </button>
+          </div>
+          <ol className="sim-guide-steps">
+            <li>
+              <div className="sim-guide-step-title">
+                <b>1. Hot track from satellite + physics</b>
+                <Prov tag="OBSERVED" />
+                <Prov tag="MODELED" />
+              </div>
+              <p>
+                Landsat 9 thermal passes (<b>100 m native</b> on a 30 m grid) plus local weather feed the Piloto et al. UIC 60 steel rail model (full sun).
+                Cloudy segments (<code>&lt; 50%</code> clear sky) stay <b>GRAY</b> and are never guessed.
+              </p>
+            </li>
+            <li>
+              <div className="sim-guide-step-title">
+                <b>2. Reference speed cap suggestion</b>
+                <Prov tag="HYPOTHETICAL" />
+              </div>
+              <p>
+                When peak modeled rail hits <b>46 °C</b> (AGIFER Sîrca 2022 buckling incident), ORTE highlights a non-binding <b>−20 km/h</b> test cap; at{" "}
+                <b>≥ 50 °C</b> (CFR's 24 Jun 2025 summer measure), <b>−30 km/h</b>. It is <b>never auto-applied</b> — you choose which cap to test or compare
+                caps side by side.
+              </p>
+            </li>
+            <li>
+              <div className="sim-guide-step-title">
+                <b>3. Step 1 · Added travel time</b>
+                <Prov tag="HYPOTHETICAL" />
+              </div>
+              <p>
+                Sums <code>length ÷ capped speed − length ÷ line speed</code> across each segment's own speed limit. Because braking and re-acceleration are
+                omitted, this is a constant-speed <b>lower bound</b>. Everything auto-recalculates live as you click.
+              </p>
+            </li>
+            <li>
+              <div className="sim-guide-step-title">
+                <b>4. Step 2 · Single-track knock-on</b>
+                <Prov tag="HYPOTHETICAL" />
+              </div>
+              <p>
+                <b>72%</b> of Romania's network is single track. A 3-station passing-siding simulator takes Step 1's delay and checks whether an opposing
+                train must wait at the siding — turning one train's slow-down into a cascade.
+              </p>
+            </li>
+          </ol>
+          <p className="sim-guide-foot">
+            <b>Decision support only:</b> strictly <code>HYPOTHETICAL</code> delay sensitivity — never an operational speed order or automated safety directive
+            (EU Reg. 402/2013 CSM-RA).
+          </p>
+        </div>
+      )}
+    </Popover>
   );
 }
 
@@ -402,10 +579,24 @@ function TrainPicker(p: SimulateTabProps & { options: NationalTrainPosition[] })
 // Step 1 result
 // ------------------------------------------------------------------------------------------
 
-function BeforeAfter({ result: r, train, stale, live, reason }: { result: WhatIfResult; train: string; stale: boolean; live: boolean; reason?: string }) {
+function BeforeAfter({
+  result: r,
+  train,
+  stale,
+  flash,
+  live,
+  reason,
+}: {
+  result: WhatIfResult;
+  train: string;
+  stale: boolean;
+  flash: boolean;
+  live: boolean;
+  reason?: string;
+}) {
   const maxMin = Math.max(r.baseline_travel_min, r.scenario_travel_min, 0.001);
   return (
-    <div className={`result before-after${stale ? " is-stale" : ""}`} aria-live="polite">
+    <div className={`result before-after${stale ? " is-stale" : ""}${flash ? " ba-flash" : ""}`} aria-live="polite">
       <div className="ba-grid">
         <div className="ba-cell">
           <span className="ba-k">Normal running time</span>

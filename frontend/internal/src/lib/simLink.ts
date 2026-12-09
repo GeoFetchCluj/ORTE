@@ -12,8 +12,11 @@
  */
 import { AGIFER_BUCKLING_REFERENCE_C } from "./physics";
 import { orderSegments, type ProfileRow } from "./profile";
-import { DES_DEFAULT_REQUEST } from "./simulators";
+import { DES_DEFAULT_REQUEST, localWhatIf } from "./simulators";
 import type { DesSimulationRequest, RailSegment, WhatIfRequest } from "../types/contracts";
+
+/** CFR published June 24, 2025 summer heat-measure reference (not a physical buckling floor). */
+export const CFR_HEAT_REFERENCE_C = 50;
 
 export interface FlagshipSimTrain {
   train_number: string;
@@ -76,12 +79,28 @@ export interface SegmentStretch {
   corridor_id: string;
   segments: StretchSegment[];
   km: number;
+  /** Peak MODELED UIC 60 full-sun rail temperature on this stretch (never satellite LST). */
+  peakRailSunC?: number | null;
 }
 
 const round3 = (v: number) => Math.round(v * 1000) / 1000;
 const round1 = (v: number) => Math.round(v * 10) / 10;
 
-export function toStretch(corridorId: string, segments: RailSegment[]): SegmentStretch | null {
+function peakRailOn(segments: ReadonlyArray<{ segment_id: string }>, rows?: ReadonlyMap<string, ProfileRow>): number | null {
+  if (!rows) return null;
+  let peak: number | null = null;
+  for (const s of segments) {
+    const t = rows.get(s.segment_id)?.railSun;
+    if (t != null && Number.isFinite(t) && (peak === null || t > peak)) peak = t;
+  }
+  return peak === null ? null : round1(peak);
+}
+
+export function toStretch(
+  corridorId: string,
+  segments: RailSegment[],
+  rows?: ReadonlyMap<string, ProfileRow>,
+): SegmentStretch | null {
   const list = segments
     .map((s) => ({
       segment_id: s.segment_id,
@@ -90,7 +109,12 @@ export function toStretch(corridorId: string, segments: RailSegment[]): SegmentS
     }))
     .filter((s) => s.length_km > 0 && s.baseline_kmh > 0);
   if (!list.length) return null;
-  return { corridor_id: corridorId, segments: list, km: round3(list.reduce((a, s) => a + s.length_km, 0)) };
+  return {
+    corridor_id: corridorId,
+    segments: list,
+    km: round3(list.reduce((a, s) => a + s.length_km, 0)),
+    peakRailSunC: peakRailOn(list, rows),
+  };
 }
 
 /** Corridor segments whose MODELED full-sun rail temperature reaches the AGIFER 46 °C reference. */
@@ -99,7 +123,7 @@ export function hotStretch(corridorId: string, segments: RailSegment[], rows: Re
     const r = rows.get(s.segment_id);
     return r?.railSun != null && r.railSun >= AGIFER_BUCKLING_REFERENCE_C;
   });
-  return toStretch(corridorId, hot);
+  return toStretch(corridorId, hot, rows);
 }
 
 export interface WhatIfForm {
@@ -143,16 +167,149 @@ export function buildWhatIfRequest(
 }
 
 /** A D-76 lookahead preset as a Step 1 stretch (its own segment lengths and line speeds). */
-export function presetStretch(req: WhatIfRequest): SegmentStretch | null {
+export function presetStretch(req: WhatIfRequest, rows?: ReadonlyMap<string, ProfileRow>): SegmentStretch | null {
   if (!req.restrictions.length) return null;
   const segments = req.restrictions.map((r) => ({ segment_id: r.segment_id, length_km: r.length_km, baseline_kmh: r.baseline_speed_kmh }));
   const corridor = /^(M\d{3})_SEG_/.exec(segments[0].segment_id)?.[1] ?? "";
-  return { corridor_id: corridor, segments, km: round3(segments.reduce((a, s) => a + s.length_km, 0)) };
+  return {
+    corridor_id: corridor,
+    segments,
+    km: round3(segments.reduce((a, s) => a + s.length_km, 0)),
+    peakRailSunC: peakRailOn(segments, rows),
+  };
 }
 
 /** First stretch available for a newly picked train: ahead, then hot, then a custom distance. */
 export function defaultStretchMode(ahead: SegmentStretch | null, hot: SegmentStretch | null): StretchMode {
   return ahead ? "AHEAD" : hot ? "HOT46" : "CUSTOM";
+}
+
+// --- D-84 non-binding reference scenario cap & delay trade-off strip (HYPOTHETICAL) ----------------
+
+export type ReferenceCapTier = "UNMODELED" | "NORMAL" | "AGIFER_WATCH" | "CFR_HEAT";
+
+export interface ReferenceCapSuggestion {
+  tier: ReferenceCapTier;
+  /** Non-binding HYPOTHETICAL scenario cap to test (never auto-applied, never an operational order). */
+  suggestedCapKmh: number | null;
+  peakRailSunC: number | null;
+  effectiveBaselineKmh: number;
+  badge: string;
+  headline: string;
+  rationale: string;
+}
+
+export interface CapComparisonRow {
+  capKmh: number;
+  baselineMin: number;
+  scenarioMin: number;
+  addedDelayMin: number;
+  isSuggested: boolean;
+}
+
+const round10 = (v: number) => Math.round(v / 10) * 10;
+
+/** Effective line speed (km/h) for a stretch (harmonic mean weighted by length, rounded to 10 km/h). */
+export function effectiveBaselineKmh(stretch: SegmentStretch | null, fallbackBaselineKmh: number): number {
+  const safeFallback = Math.max(10, Math.round(fallbackBaselineKmh));
+  if (!stretch || !stretch.segments.length) return safeFallback;
+  const totalHr = stretch.segments.reduce((a, s) => a + s.length_km / Math.max(1, s.baseline_kmh), 0);
+  if (totalHr <= 0) return safeFallback;
+  return Math.max(40, round10(stretch.km / totalHr));
+}
+
+/**
+ * Non-binding HYPOTHETICAL reference scenario cap derived from peak MODELED UIC 60 full-sun rail
+ * temperature and published Romanian summer references (AGIFER 46 °C Sîrca 2022; CFR 50 °C
+ * 24 Jun 2025 −20 to −30 km/h practice). Strictly decision support — NEVER auto-selected and
+ * NEVER an operational speed order (Guardrail 3 / EU Reg. 402/2013).
+ */
+export function suggestReferenceCap(
+  peakRailSunC: number | null | undefined,
+  baselineKmh: number,
+): ReferenceCapSuggestion {
+  const base = Math.max(40, round10(baselineKmh));
+  if (peakRailSunC == null || !Number.isFinite(peakRailSunC)) {
+    return {
+      tier: "UNMODELED",
+      suggestedCapKmh: null,
+      peakRailSunC: null,
+      effectiveBaselineKmh: base,
+      badge: "Custom / off-corridor",
+      headline: "No modeled rail temperature on this stretch",
+      rationale: "Choose any hypothetical cap below (e.g. 80, 60, or 40 km/h) to test delay sensitivity.",
+    };
+  }
+  const peak = round1(peakRailSunC);
+  if (peak < AGIFER_BUCKLING_REFERENCE_C) {
+    return {
+      tier: "NORMAL",
+      suggestedCapKmh: null,
+      peakRailSunC: peak,
+      effectiveBaselineKmh: base,
+      badge: "Below 46 °C reference",
+      headline: `Peak modeled rail ${peak.toFixed(1)} °C — no summer heat-cap trigger modeled`,
+      rationale: `Below AGIFER's ${AGIFER_BUCKLING_REFERENCE_C} °C watch reference and CFR's ${CFR_HEAT_REFERENCE_C} °C summer threshold. You can still test any hypothetical cap manually.`,
+    };
+  }
+  if (peak < CFR_HEAT_REFERENCE_C) {
+    const cap = Math.min(base, Math.max(40, round10(base - 20)));
+    return {
+      tier: "AGIFER_WATCH",
+      suggestedCapKmh: cap,
+      peakRailSunC: peak,
+      effectiveBaselineKmh: base,
+      badge: `AGIFER ≥ ${AGIFER_BUCKLING_REFERENCE_C} °C watch`,
+      headline: `Reference test cap: ${cap} km/h (peak modeled rail ${peak.toFixed(1)} °C)`,
+      rationale: `AGIFER Sîrca–Podu Iloaiei (2022) recorded buckling at ${AGIFER_BUCKLING_REFERENCE_C} °C after recent track works. Non-binding −20 km/h scenario from ${base} km/h line speed.`,
+    };
+  }
+  const cap = Math.min(base, Math.max(40, round10(base - 30)));
+  return {
+    tier: "CFR_HEAT",
+    suggestedCapKmh: cap,
+    peakRailSunC: peak,
+    effectiveBaselineKmh: base,
+    badge: `CFR ≥ ${CFR_HEAT_REFERENCE_C} °C heat reference`,
+    headline: `Reference test cap: ${cap} km/h (peak modeled rail ${peak.toFixed(1)} °C)`,
+    rationale: `CFR's 24 Jun 2025 summer measure lowers speeds by 20–30 km/h once rail reaches ≥ ${CFR_HEAT_REFERENCE_C} °C. Non-binding −30 km/h scenario from ${base} km/h line speed.`,
+  };
+}
+
+/**
+ * Pure local constant-speed lower-bound delay comparison across up to 4 candidate caps so the
+ * dispatcher can compare the delay trade-off side by side before clicking a cap (HYPOTHETICAL).
+ */
+export function compareCapScenarios(
+  trainNumber: string,
+  stretch: SegmentStretch | null,
+  form: WhatIfForm,
+  customSegmentId: string,
+  suggestedCapKmh?: number | null,
+): CapComparisonRow[] {
+  const maxBase = stretch
+    ? Math.max(...stretch.segments.map((s) => s.baseline_kmh))
+    : Math.max(1, form.baseline_kmh);
+  const pool = maxBase >= 140 ? [120, 100, 80, 60] : [80, 70, 60, 40];
+  const set = new Set<number>();
+  if (suggestedCapKmh != null && suggestedCapKmh > 0 && suggestedCapKmh < maxBase) {
+    set.add(suggestedCapKmh);
+  }
+  for (const c of pool) {
+    if (c < maxBase && set.size < 4) set.add(c);
+  }
+  const caps = [...set].sort((a, b) => b - a);
+  return caps.map((capKmh) => {
+    const req = buildWhatIfRequest(trainNumber, stretch, { ...form, cap_kmh: capKmh }, customSegmentId);
+    const out = localWhatIf(req);
+    return {
+      capKmh,
+      baselineMin: out.baseline_travel_min,
+      scenarioMin: out.scenario_travel_min,
+      addedDelayMin: out.added_delay_min,
+      isSuggested: suggestedCapKmh != null && capKmh === suggestedCapKmh,
+    };
+  });
 }
 
 // --- Step 2 auto-link ------------------------------------------------------------------------------

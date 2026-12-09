@@ -18,12 +18,15 @@ import {
   FLAGSHIP_SIM_TRAINS,
   baselineSpeedFor,
   buildWhatIfRequest,
+  compareCapScenarios,
   defaultOpposingTrain,
   defaultStretchMode,
+  effectiveBaselineKmh,
   flagshipCorridor,
   hotStretch,
   linkedDesRequest,
   presetStretch,
+  suggestReferenceCap,
   toStretch,
 } from "../lib/simLink";
 import { DES_DEFAULT_REQUEST, localDes, localWhatIf, validateDes, validateWhatIf } from "../lib/simulators";
@@ -339,5 +342,91 @@ describe("D-83 (c) enterprise navigation, Case Studies and decluttered map", () 
     expect(tab).not.toMatch(/<details className="disclose obs-details" open/);
     expect(tab).toContain("L9 100 m native");
     expect(tab).toContain('["Thermal resolution", formatThermalResolution(obs.source_sensor, obs.native_resolution_m)]');
+  });
+});
+
+// --- D-84 non-binding reference scenario cap, trade-off strip & step-by-step guide ---------------
+
+describe("D-84 reference scenario cap suggestion, delay trade-off strip & guide popover", () => {
+  const src = (f: string) => readFileSync(path.resolve(__dirname, f), "utf8");
+  const sim = src("../components/SimulateTab.tsx");
+  const FORBIDDEN = /certified safe speed|measured rail temperature|speed restriction order|dispatch command|optimal safe speed/i;
+
+  it("suggestReferenceCap obeys AGIFER 46 °C (−20 km/h) and CFR 50 °C (−30 km/h) references without forbidden claims", () => {
+    const unmodeled = suggestReferenceCap(null, 100);
+    expect(unmodeled.tier).toBe("UNMODELED");
+    expect(unmodeled.suggestedCapKmh).toBeNull();
+
+    const cool = suggestReferenceCap(43.4, 100);
+    expect(cool.tier).toBe("NORMAL");
+    expect(cool.suggestedCapKmh).toBeNull();
+
+    const agifer100 = suggestReferenceCap(47.8, 100);
+    expect(agifer100.tier).toBe("AGIFER_WATCH");
+    expect(agifer100.suggestedCapKmh).toBe(80);
+
+    const agifer160 = suggestReferenceCap(48.1, 160);
+    expect(agifer160.tier).toBe("AGIFER_WATCH");
+    expect(agifer160.suggestedCapKmh).toBe(140);
+
+    const cfr100 = suggestReferenceCap(52.3, 100);
+    expect(cfr100.tier).toBe("CFR_HEAT");
+    expect(cfr100.suggestedCapKmh).toBe(70);
+
+    const cfr160 = suggestReferenceCap(51.0, 160);
+    expect(cfr160.tier).toBe("CFR_HEAT");
+    expect(cfr160.suggestedCapKmh).toBe(130);
+
+    for (const s of [unmodeled, cool, agifer100, agifer160, cfr100, cfr160]) {
+      expect(`${s.badge} ${s.headline} ${s.rationale}`).not.toMatch(FORBIDDEN);
+    }
+  });
+
+  it("compareCapScenarios computes monotonic lower-bound delays and flags the reference cap", () => {
+    const rows = compareCapScenarios(
+      "IRN 473",
+      null,
+      { baseline_kmh: 100, cap_kmh: 60, custom_km: 10 },
+      "M300_SEG_128",
+      70,
+    );
+    expect(rows.map((r) => r.capKmh)).toEqual([80, 70, 60, 40]);
+    expect(rows.find((r) => r.capKmh === 70)?.isSuggested).toBe(true);
+    expect(rows.find((r) => r.capKmh === 60)?.addedDelayMin).toBeCloseTo(4.0, 6);
+    for (let i = 1; i < rows.length; i++) {
+      expect(rows[i].addedDelayMin).toBeGreaterThan(rows[i - 1].addedDelayMin);
+    }
+  });
+
+  it("toStretch computes peakRailSunC while ignoring null/cloud segments and computes harmonic baseline", () => {
+    const segs = [seg(0, 100), seg(1, 100), seg(2, 160)];
+    const o = (i: number, tRail: number | null): SegmentThermalObservation =>
+      ({
+        segment_id: id(i),
+        valid_coverage_pct: tRail == null ? 15 : 95,
+        lst_median_c: tRail == null ? null : 44,
+        lst_anomaly_c: tRail == null ? null : 5,
+        t_rail_est_sun_c: tRail,
+        acq_time_utc: "2024-07-09T09:02:00Z",
+      }) as SegmentThermalObservation;
+    const idx = new Map([
+      [id(0), o(0, 44.2)],
+      [id(1), o(1, 51.64)],
+      [id(2), o(2, null)],
+    ]);
+    const rows = new Map(buildProfile(segs, idx, null).map((r) => [r.segment_id, r]));
+    const st = toStretch("M800", segs, rows)!;
+    expect(st.peakRailSunC).toBe(51.6);
+    expect(effectiveBaselineKmh(st, 100)).toBe(110); // 3 km / (1/100 + 1/100 + 1/160) = 114.3 → 110 km/h
+  });
+
+  it("SimulateTab exposes the How-this-works guide popover, manual-only reference cap button, and auto-update status", () => {
+    expect(sim).toContain("How this works");
+    expect(sim).toContain("How this simulation works");
+    expect(sim).toContain("Never auto-applied");
+    expect(sim).toContain("Auto-updates live on every change");
+    expect(sim).toContain("Recalculated just now");
+    expect(sim).toContain("EU Reg. 402/2013");
+    expect(sim).not.toMatch(FORBIDDEN);
   });
 });
