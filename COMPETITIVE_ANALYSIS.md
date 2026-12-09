@@ -16,11 +16,13 @@ The global railway resilience and passenger-tracking market is currently **fragm
 
 ## 2. European & Global Competitive Landscape (5 Silos)
 
-### Silo 1 — Commercial Satellite EO Rail Monitoring
+### Silo 1 — Direct EO Rail-Thermal Benchmark & Commercial Satellite Rail Monitors
+- **SPATRA** *(Serbia / Germany — EU-funded project led by **OHB Digital Services** + **University of Niš**, piloted on **22 km** of the Niš–Svrljig line)*: **Closest direct European EO benchmark to ORTE.** Combined Copernicus Sentinel-3 LST + Sentinel-2/Landsat + ML (XGBoost/ANN) + *in-situ* track sensors to predict rail temperatures and buckling risk. **Independent market validation:** cut unnecessary blanket slow-speed hours by **~45%**.
+  - *Gap vs. ORTE:* Remained a **22 km single-hazard R&D pilot** relying on local *in-situ* calibration sensors on that stretch — **no** full-country (`12,126 km`) zero-hardware deployment, **no** 6-layer multi-hazard or winter tensile cracking monitoring, **no** live 1,230-train fleet or single-track knock-on delay simulator, and **no** GDPR passenger app.
 - **LiveEO** *(Germany — 33,000 km Deutsche Bahn contract)*: Uses commercial VHR optical/stereo satellites for **tree/vegetation fall-in** risk and SAR for ground deformation.
 - **SatSense** *(UK — multi-million-pound Network Rail contract)* & **TRE ALTAMIRA** *(Italy / CLS Group — SNCF & CNES)*: Industry leaders in **InSAR millimeter subsidence & landslide tracking** (`Sentinel-1`, `TerraSAR-X`).
 - **Altametris** *(France — SNCF subsidiary)*: Captive drone + LiDAR + satellite corridor analytics built for France’s Tier-1 network.
-- **Gap vs. ORTE:** Multi-million-euro commercial imagery contracts; single-modality focus (vegetation or slow ground motion). **None** model continuous welded steel rail thermal stress (`UIC 60`), **none** sharpen free daily 1 km thermal satellites to 100 m, **none** simulate single-track knock-on delays across national timetables, and **none** include a passenger crowdsourcing app.
+- **Gap vs. ORTE (Commercial EO Players):** Multi-million-euro commercial imagery contracts; single-modality focus (vegetation or slow ground motion). **None** model continuous welded steel rail thermal stress (`UIC 60`), **none** sharpen free daily 1 km thermal satellites to 100 m, **none** simulate single-track knock-on delays across national timetables, and **none** include a passenger crowdsourcing app.
 
 ### Silo 2 — Upstream Commercial Thermal Satellite Constellations (NewSpace)
 - **SatelliteVu** *(UK, ~3.5 m MWIR)*, **Constellr** *(Germany, high-accuracy LWIR)*, **OroraTech** *(Germany, wildfire TIR)*.
@@ -46,18 +48,17 @@ The global railway resilience and passenger-tracking market is currently **fragm
 
 ---
 
-## 3. Side-by-Side Comparison Matrix
+## 3. Side-by-Side Comparison Matrix (Most Similar Competitors vs. ORTE)
 
-| Capability | LiveEO / SatSense (EO) | Dual Inventive / KONUX (IoT) | ENSCO / MetDesk (Weather) | *Where Is My Train* / Moovit | **ORTE** |
+| Capability | **SPATRA** *(Serbia / OHB Pilot)* | **LiveEO / SatSense** *(DB / Network Rail)* | **Dual Inventive / KONUX** *(Track IoT)* | **ENSCO / MetDesk + *Where Is My Train*** | **ORTE** *(Romania / EU)* |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Full-network coverage (0 track hardware)** | Paid VHR / SAR | No (point sensors) | Coarse weather grid | Crowdsourced | **Yes (`12,126 km`, `$0` EO data)** |
-| **100 m Thermal + UIC 60 Steel Rail Physics** | No | Direct at sensor only | Weather grid only | No | **Yes (Summer buckling + Winter cracking)** |
-| **Open-Data AI Thermal Sharpening (`1 km → 100 m`)** | No | No | No | No | **Yes (`−59.9%` error, `1.14 °C` RMSE, `R²=0.976`)** |
-| **Independent Multi-Hazard (Zero Black-Box Score)** | Single-hazard | Single-asset | Weather-only | No | **Yes (6 native layers + `≥ 2` filter)** |
-| **Single-Track Knock-On Delay Simulator** | No | No | No | No | **Yes (Any of `1,230` trains, 2 clicks)** |
-| **GDPR RAM-Only Passenger App → Ops Bridge** | No | No | No | No (tracks users, no Ops bridge) | **Yes (NIS2 isolated, `120 s` TTL, `4.0%/hr`)** |
-| **Honest Cloud Mask & EU Reg. 402/2013 Boundary** | Partial | Certified hardware | Partial | N/A | **Built-in (`< 50%` GRAY, 3-way provenance)** |
-| **100% Airplane-Mode Offline Reproducible** | No | No | No | Timetable only | **Yes (SHA-256 locked bundle)** |
+| **Scale & Track Hardware** | 22 km R&D pilot (*in-situ* sensors) | National (paid VHR/SAR) | Point sensors (high Capex) | Regional weather / crowd app | **Full 12,126 km (`$0` EO data, 0 track hardware)** |
+| **100 m Thermal + UIC 60 Rail Physics** | Summer buckling (22 km) | No (trees / InSAR only) | Direct at sensor only | Coarse 5–25 km weather grid | **Yes — Summer buckling + Winter cracking (`+MPa`)** |
+| **Open-Data AI Sharpening (`1 km → 100 m`)** | ML fusion on 22 km | No | No | No | **Yes (`−59.9%` error, `1.14 °C` RMSE, `R²=0.976`)** |
+| **Multi-Hazard (Zero Black-Box Score)** | Heat only | Single hazard | Single asset | Weather only | **Yes (6 native layers + `≥ 2` active filter)** |
+| **Live National Trains + Single-Track DES** | No | No | No | No | **Yes (`1,230` rail-snapped trains + knock-on DES)** |
+| **GDPR RAM-Only Passenger App → Ops Bridge** | No | No | No | Ad/data app (no Ops bridge) | **Yes (NIS2 isolated, `120 s` TTL, `4.0%/hr`)** |
+| **Cloud Honesty, EU 402/2013 & Offline Ops** | Research deliverable | Partial | Certified hardware | Partial | **Built-in (`< 50%` GRAY, `378` tests, 100% offline)** |
 
 ---
 
@@ -74,6 +75,8 @@ The global railway resilience and passenger-tracking market is currently **fragm
 
 ## 5. Exact Jury Q&A Rebuttals (Copy-Ready)
 
+- **"Isn’t this like the SPATRA project in Serbia?"**
+  > *"Yes — we studied the OHB / University of Niš **SPATRA** pilot on 22 km in Serbia, which independently validated that space-based rail thermal screening cuts unnecessary slow-speed hours by ~45%. ORTE takes that proven EO concept from a 22 km single-hazard research pilot into a full 12,126 km, 6-hazard, dual-season enterprise platform — adding 1,230 live-routed trains, single-track knock-on delay simulation, strict cloud-honesty & EU Reg. 402/2013 guardrails, and a NIS2-isolated, GDPR RAM-only passenger app."*
 - **"Why wouldn’t CFR SA just buy LiveEO or SatSense?"**
   > *"LiveEO focuses on commercial VHR tree-fall monitoring for Deutsche Bahn, and SatSense sells InSAR subsidence to Network Rail — multi-million-euro contracts with zero rail thermal stress, zero single-track delay simulation, and zero passenger layer. ORTE gives CFR full 12,126 km thermal + multi-hazard screening today using 100% free open satellites and under €100/month of compute."*
 - **"Why wouldn’t they just install Dual Inventive rail thermometers?"**

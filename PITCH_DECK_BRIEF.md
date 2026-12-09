@@ -3,8 +3,8 @@
 > **What this is:** Complete slide-by-slide storytelling content (headline, on-screen visual, color progression, and spoken script) + 2-minute video demo storyboard + Q&A backup slides + honesty checklist. Ready to hand to your team or paste straight into a slide generator (`Claude Opus + pptx` / PowerPoint / Figma / Canva).
 >
 > **Time Budget (`7:00` Total):**
-> - **PowerPoint Presentation:** **`5:00` hard limit** → **12 slides paced to `4:40`** (`20 s` natural breathing buffer).
-> - **Recorded / Live Video Demo:** **`2:00` separate slot** (plays seamlessly either **right after Slide 4** on the red heatwave transition *or* **right after Slide 12** — check organizer preference).
+> - **PowerPoint Presentation:** **`5:00` hard limit** → **13 slides paced to `4:45`** (`15 s` natural breathing buffer).
+> - **Recorded / Live Video Demo:** **`2:00` separate slot** (plays seamlessly either **right after Slide 4** on the red heatwave transition *or* **right after Slide 13** — check organizer preference).
 >
 > **Story & Color Spine:** One real Romanian summer day, hour by hour — **Pale Morning Yellow (`06:00`) → Warm Orange (`14:00 · 46 °C`) → Deep Alert Red (`17:20`) → Crisp White (`ORTE Engine & AI`) → Sudden Cloud GRAY Break (`Honesty`) → Clean Enterprise White (`Proof & Business`) → December Frost Blue (`Winter Close`)**.
 >
@@ -12,9 +12,9 @@
 
 ---
 
-## Part 1 — The 5-Minute Presentation (12 Slides · `4:40` Scripted + `0:20` Buffer)
+## Part 1 — The 5-Minute Presentation (13 Slides · `4:45` Scripted + `0:15` Buffer)
 
-### ACT I · THE REAL SUMMER DAY (`0:00 – 1:15`)
+### ACT I · THE REAL SUMMER DAY (`0:00 – 1:10`)
 
 ---
 
@@ -26,7 +26,7 @@
 
 ---
 
-#### Slide 2 · `14:00 · 46 °C` (`0:20`) — *Background: Warm Orange-Red*
+#### Slide 2 · `14:00 · 46 °C` (`0:15`) — *Background: Warm Orange-Red*
 - **Headline:** `The air is 34 °C. The steel is 46.`
 - **On screen:** Heat-haze track photo/illustration. Just two huge numbers side by side: **`34 °C` air** → **`46 °C` rail**. Clock pill: `14:00`.
 - **Say:** *"An ordinary summer afternoon for us. For the steel, twenty-three degrees above the temperature it was laid at — building invisible compressive force inside the curve."*
@@ -50,11 +50,11 @@
 
 ---
 
-### ACT II · HOW ORTE SEES (`1:15 – 2:55`)
+### ACT II · HOW ORTE SEES (`1:10 – 2:45`)
 
 ---
 
-#### Slide 5 · Architecture (`0:25`) — *Background: Crisp White (Red Accent)*
+#### Slide 5 · Architecture (`0:20`) — *Background: Crisp White (Red Accent)*
 - **Headline:** `From space to the people who need it.`
 - **On screen:** Ultra-clean 3-tier visual diagram (no tiny text):
   ```text
@@ -100,11 +100,11 @@
 
 ---
 
-### ACT III · PROOF, BUSINESS & WINTER CLOSE (`2:55 – 4:40`)
+### ACT III · PROOF, COMPETITION, BUSINESS & WINTER CLOSE (`2:45 – 4:45`)
 
 ---
 
-#### Slide 9 · Back to the Two People — Built & Verified (`0:25`) — *Background: Crisp White*
+#### Slide 9 · Back to the Two People — Built & Verified (`0:20`) — *Background: Crisp White*
 - **Headline:** `Now they can see — and it already runs today.`
 - **On screen:** The **same two illustrated characters** from Slide 4, now holding their apps:
   - **Dispatcher:** *"I see the next 15 km ahead of every train, across 12,126 km of track."*
@@ -114,11 +114,27 @@
 
 ---
 
-#### Slide 10 · Business — Who Pays & Why (`0:30`) — *Background: Crisp White*
+#### Slide 10 · Competitive Edge — Why ORTE Wins (`0:25`) — *Background: Crisp White*
+- **Headline:** `Others solve one slice at Tier-1 prices. ORTE unifies the whole chain on open data.`
+- **On screen:** Ultra-clean 4-column comparison table (checkmarks / short tags — zero dense prose):
+
+| | **SPATRA** *(Serbia / OHB)* | **LiveEO / SatSense** *(DB / UK)* | **Dual Inventive** *(Track IoT)* | **ORTE** |
+| :--- | :---: | :---: | :---: | :---: |
+| **Coverage & Cost** | 22 km R&D pilot | Multi-M€ VHR/SAR | Point sensors (high Capex) | **12,126 km · `$0` EO data** |
+| **Rail Thermal + Multi-Hazard** | Summer heat only | Trees / InSAR only | Contact temp at sensor | **Summer + Winter · 6 layers** |
+| **Trains & Single-Track Delay** | No | No | No | **1,230 trains + DES cascade** |
+| **GDPR Passenger App → Ops** | No | No | No | **Yes (RAM-only · NIS2)** |
+
+- **Callout pill:** *Serbia’s EU **SPATRA** pilot proved satellite thermal screening cuts unnecessary slow-speed hours by **~45%** — ORTE scales that validated concept nationwide with zero track hardware.*
+- **Say:** *"We aren’t guessing the market. Serbia’s EU SPATRA pilot proved satellite thermal screening cuts unnecessary slow orders by 45 percent — on 22 kilometres. LiveEO monitors trees for Deutsche Bahn; Dual Inventive bolts costly thermometers to individual curves. ORTE is the only zero-hardware platform uniting national 100-metre AI rail physics, six hazards, single-track delay simulation, and a GDPR passenger app — and we tell operators which 20 curves out of 12,126 kilometres actually deserve physical sensors."*
+
+---
+
+#### Slide 11 · Business — Who Pays & Why (`0:25`) — *Background: Crisp White*
 - **Headline:** `Prevention costs less than one derailment.`
 - **On screen:** Clean 2-column business card:
   - **Customers:**
-    - **Infrastructure Managers** (`CFR Infrastructură`, then EU networks: `ÖBB`, `DB InfraGO`) → **Zone 1 Ops Console** (annual subscription per km of network).
+    - **Infrastructure Managers** (`CFR Infrastructură`, then Central/Eastern & EU networks) → **Zone 1 Ops Console** (annual subscription per km of network).
     - **Train Operators** (`CFR Călători`, private operators) → **Zone 2 Passenger PWA** (white-label passenger-info add-on).
   - **Why It Scales Cheaply:**
     - **Zero trackside hardware** to buy or maintain.
@@ -127,7 +143,7 @@
 
 ---
 
-#### Slide 11 · Roadmap — The Sîrca Lesson (`0:25`) — *Background: Clean White → Pale Cool Tint*
+#### Slide 12 · Roadmap — The Sîrca Lesson (`0:25`) — *Background: Clean White → Pale Cool Tint*
 - **Headline:** `Next summer, we want to be watching.`
 - **On screen:** Crisp 2-horizon timeline:
   - **Next 6 Months (Ready for Summer 2027):**
@@ -136,12 +152,12 @@
     - Calibrate rail model against trackside thermometers + connect official authorized live train feeds & EU EGMS ground motion.
   - **Scale Across Europe:**
     - Formal **EU Regulation 402/2013** safety assessment (required before operational dispatch use).
-    - All of Romania at 100 m + multi-season AI + European corridor rollout.
+    - All of Romania at 100 m + optional Tier 2 commercial thermal/IoT feeds (`Constellr`/`Dual Inventive`) + European rollout.
 - **Say:** *"Sîrca happened right after track maintenance. Connecting maintenance records to satellite heat is the very first thing we build next — starting with a Bucharest–Brașov pilot ahead of summer 2027."*
 
 ---
 
-#### Slide 12 · The Close (`0:25`) — *Background COOLS to December Frost Blue*
+#### Slide 13 · The Close (`0:25`) — *Background COOLS to December Frost Blue*
 - **Headline:** `Summer bends the rails. Winter cracks them. Satellites see both.`
 - **On screen:** Map visibly flips from **July heatwave red** to our live **December 3 frost-blue** national Sentinel-3 pass (plus live winter tensile stress `+MPa`).
 - **Big Center Line:** **`ORTE makes sure someone is looking.`**
@@ -181,13 +197,13 @@
 | **B6** | **Simulators & Fleet** | All **`1,230`** official CFR 2025–2026 XML trains (`OGL-ROU-1.0`, zero CAPTCHA scraping) across `1,870` OSM stations snapped via A* graph (**`0.000 km` median error**). Step 1 What-If: `10 km @ 100→60 km/h = +4.0 min`; non-binding AGIFER `46 °C` (`−20 km/h`) & CFR `50 °C` (`−30 km/h`) reference caps + 4-cap trade-off strip. Step 2 Single-Track DES (`72%` of RO): `IRN 473` capped + `10 min` late → **`+10.0 min` knock-on** on `R 3002`. Strictly `HYPOTHETICAL` (EU Reg. `402/2013`). |
 | **B7** | **Open Data & Licences** | Copernicus Sentinel-3 / Sentinel-2 / DEM (Free & Open), USGS Landsat 9 C2 L2SP (Public Domain), OpenStreetMap (`ODbL-1.0`), CFR Călători XML via `data.gov.ro` (`OGL-ROU-1.0`), Open-Meteo / ERA5-Land / EMSC-CSEM (`CC BY 4.0`). **AIM Space VHR:** strictly local educational sandbox (`data/aim_space_private/`), `0` files committed, Section 13 attribution, hard purge **31 January 2027**, **never used in AI training or commercial claims**. |
 | **B8** | **Team & Architecture Ownership** | `P1 (Vlad)` System Architect, Contracts, CI, Integration & AI Upgrade · `P2 (David)` EO Pipelines, Rail Physics, Hazards & Stations · `P3 (Radu)` Zone 1 FastAPI, RBAC, Simulators, Rail-Graph Snapping & Scoreboard · `P4 (Gurita)` App 1 Internal Ops Console · `P5 (Cici)` Zone 2 Public API, Infofer Hygiene & RAM GPS Bridge · `P6 (Maria)` App 2 Passenger PWA & Mobile UX. |
-| **B9** | **Market & Competitors** | Market is split across 5 expensive silos: **EO** (`LiveEO`/DB trees, `SatSense`/Network Rail InSAR, `TRE ALTAMIRA`/SNCF — no thermal rail physics or delay sim), **NewSpace TIR** (`SatVu`/`Constellr`/`OroraTech` — commercial sensors, future Tier 2 partners), **Track IoT** (`Dual Inventive`/`KONUX`/`Siemens Railigent X` — point sensors, huge Capex across 12,126 km), **Weather** (`ENSCO PRTS`/`MetDesk`/`DTN` — coarse 5–25 km grids missing 100 m heat traps), **Passenger** (`Where Is My Train`/Moovit — ad/data apps, no GDPR RAM-only 120 s TTL or NIS2 Ops bridge). **ORTE = only unified 100% open-data, zero-hardware Space → 100 m AI → Rail Physics → Single-Track DES → GDPR Passenger platform (`< €100/mo` compute).** Full matrix: `COMPETITIVE_ANALYSIS.md`. |
+| **B9** | **Market & Competitors** | Direct benchmark: **SPATRA** *(Serbia / OHB + Univ. of Niš, 22 km Niš–Svrljig pilot — validated `~45%` fewer unnecessary slow-speed hours, but 22 km R&D single-hazard pilot with local sensors, no fleet/DES/passenger app)*. Broader silos: **EO** (`LiveEO`/DB trees, `SatSense`/Network Rail InSAR, `TRE ALTAMIRA`/SNCF — multi-M€, no thermal rail physics), **NewSpace TIR** (`SatVu`/`Constellr`/`OroraTech` — commercial sensors, future Tier 2 partners), **Track IoT** (`Dual Inventive`/`KONUX`/`Siemens Railigent X` — point sensors, huge Capex across 12,126 km), **Weather** (`ENSCO PRTS`/`MetDesk`/`DTN` — coarse 5–25 km grids missing 100 m heat traps), **Passenger** (`Where Is My Train`/Moovit — ad/data apps, no GDPR RAM-only 120 s TTL or NIS2 Ops bridge). **ORTE = only unified 100% open-data, zero-hardware Space → 100 m AI → Rail Physics → Single-Track DES → GDPR Passenger platform (`< €100/mo` compute).** Full matrix: `COMPETITIVE_ANALYSIS.md`. |
 
 ---
 
 ## Part 4 — Pre-Rehearsal Honesty Checklist (Read Out Loud Before Presenting!)
 
-- [ ] **Never say ORTE would have prevented Sîrca.** The root cause was skipped stress relief after track repairs (plus freight overspeed), which ORTE doesn’t see yet. Say *"ORTE shows where to look first"* and connect **maintenance logs** as the #1 roadmap item on Slide 11.
+- [ ] **Never say ORTE would have prevented Sîrca.** The root cause was skipped stress relief after track repairs (plus freight overspeed), which ORTE doesn’t see yet. Say *"ORTE shows where to look first"* and connect **maintenance logs** as the #1 roadmap item on Slide 12.
 - [ ] **Geographic accuracy:** Sîrca is on Pașcani–Iași — visible on our **12,126 km national Sentinel-3 map**, not one of the three 100 m corridors (`M300`, `M800`, `M500`).
 - [ ] **Never exaggerate passenger danger at Sîrca:** Say *"it was an empty freight train and nobody was hurt, but 13 passenger trains were delayed 1,418 minutes behind it."*
 - [ ] **Illustrative characters only** on Slides 4 & 9 (no real names or faces).
