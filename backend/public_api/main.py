@@ -13,15 +13,17 @@ ISOLATION & GDPR LAW (AGENTS.md):
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from functools import cache
 from itertools import groupby
 from math import isfinite
 from os import getenv
 from pathlib import Path
+from threading import Lock
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo
 
@@ -33,8 +35,10 @@ from fastapi.responses import JSONResponse
 from pyarrow.parquet import read_table
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool
 
-from backend.public_api.gps_aggregator import InMemoryGpsAggregator
+from backend.public_api.gps_aggregator import STALENESS_EXPIRY_SEC, InMemoryGpsAggregator
 from backend.public_api.infofer_worker import InfoferWorker, load_cached_infofer_snapshot
+from backend.public_api.live_radar import RadarCategory, build_live_radar, load_radar_tracks
+from backend.public_api.rail_graph import load_public_rail_network, load_rail_graph
 from backend.public_api.telemetry_bridge import TelemetryBridge
 from backend.public_api.train_catalog import (
     DEEP_CORRIDORS,
@@ -46,6 +50,7 @@ from backend.public_api.train_catalog import (
 )
 from contracts.schemas import (
     AggregatedTrainTelemetry,
+    PublicLiveRadarResponse,
     PublicTrainSearchResponse,
     TrainSchedule,
     TrainScheduleStop,
@@ -56,6 +61,7 @@ PROCESSED_DIR = Path(__file__).resolve().parents[2] / "data" / "processed"
 SCHEDULE_PARQUET = PROCESSED_DIR / "irn473_schedule.parquet"
 ANCHOR_SCHEDULE_PARQUET = PROCESSED_DIR / "anchor_trains_schedule.parquet"
 FLEET_PARQUET = PROCESSED_DIR / "romania_trains_fleet.parquet"
+RAIL_NETWORK_GEOJSON = PROCESSED_DIR / "romania_rail_network.geojson"
 SEGMENTS_PARQUET = PROCESSED_DIR / "segments_m300.parquet"
 INFOFER_SNAPSHOT_PARQUET = PROCESSED_DIR / "infofer_snapshot.parquet"
 DAYTIME_DEMO_SERVICE_DATE = date(2026, 12, 12)
@@ -76,12 +82,30 @@ DEMO_REPLAY_STEPS = (
 )
 
 gps_aggregator = InMemoryGpsAggregator()
+_demo_replay_lock = Lock()
+_latest_demo_replay: AggregatedTrainTelemetry | None = None
 
 
-async def _expire_idle_gps() -> None:
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _current_demo_replay(now: datetime) -> AggregatedTrainTelemetry | None:
+    global _latest_demo_replay
+    with _demo_replay_lock:
+        if _latest_demo_replay is not None and (
+            now - _latest_demo_replay.window_end_utc > timedelta(seconds=STALENESS_EXPIRY_SEC)
+        ):
+            _latest_demo_replay = None
+        return _latest_demo_replay
+
+
+async def _expire_ephemeral_telemetry() -> None:
     while True:
         await asyncio.sleep(1)
-        gps_aggregator.expire(datetime.now(UTC))
+        now = _utc_now()
+        gps_aggregator.expire(now)
+        _current_demo_replay(now)
 
 
 @asynccontextmanager
@@ -89,7 +113,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     worker = InfoferWorker.from_env(snapshot_parquet_path=INFOFER_SNAPSHOT_PARQUET)
     async with httpx.AsyncClient(trust_env=False) as client:
         application.state.telemetry_bridge = TelemetryBridge.from_env(client)
-        tasks = [asyncio.create_task(_expire_idle_gps())]
+        tasks = [asyncio.create_task(_expire_ephemeral_telemetry())]
         if worker is not None:
             tasks.append(asyncio.create_task(worker.run()))
         try:
@@ -372,6 +396,61 @@ async def health(response: Response) -> dict[str, str | bool | int]:
     }
 
 
+@app.get("/api/public/live-radar", tags=["trains"])
+def live_radar(
+    response: Response,
+    at_local: Annotated[str | None, Query(pattern=r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")] = None,
+    service_date: Annotated[
+        str | None,
+        Query(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$", json_schema_extra={"format": "date"}),
+    ] = None,
+    category: RadarCategory = "EXPRESS",
+    train_number: str | None = None,
+) -> PublicLiveRadarResponse:
+    response.headers["Cache-Control"] = "no-store"
+    try:
+        evaluated_date = date.fromisoformat(service_date) if service_date is not None else None
+    except ValueError:
+        raise HTTPException(status_code=422) from None
+    catalog = _fleet_catalog()
+    graph = None
+    with suppress(OSError, ValueError):
+        graph = load_rail_graph(RAIL_NETWORK_GEOJSON)
+    tracks = load_radar_tracks(
+        tuple(_segment_path(corridor) for corridor in sorted(DEEP_CORRIDORS))
+    )
+    now = _utc_now()
+    positions = gps_aggregator.recent_positions(now)
+    replay = _current_demo_replay(now)
+    if replay is not None:
+        positions += (replay,)
+    return build_live_radar(
+        catalog,
+        at_local=time.fromisoformat(at_local) if at_local is not None else None,
+        service_date=evaluated_date,
+        category=category,
+        train_number=train_number,
+        now_utc=now,
+        overrides=positions,
+        graph=graph,
+        tracks=tracks,
+    )
+
+
+@cache
+def _rail_network_payload(path: Path) -> bytes:
+    return json.dumps(load_public_rail_network(path), separators=(",", ":")).encode("utf-8")
+
+
+@app.get("/api/public/rail-network", tags=["trains"], response_class=Response)
+def rail_network() -> Response:
+    try:
+        payload = _rail_network_payload(RAIL_NETWORK_GEOJSON)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="Railway network unavailable") from exc
+    return Response(content=payload, media_type="application/geo+json")
+
+
 @app.get("/api/public/trains", tags=["trains"])
 def list_trains() -> list[PublicTrainSummary]:
     return [
@@ -424,7 +503,7 @@ def train_position(train_number: str, response: Response) -> AggregatedTrainTele
     schedule, fleet_train = _find_schedule(train_number)
     if fleet_train is not None and not fleet_train.service_date_verified:
         response.headers[SERVICE_DATE_STATUS_HEADER] = "TIMETABLE_REFERENCE"
-    now = datetime.now(UTC)
+    now = _utc_now()
     gps = gps_aggregator.aggregate(trip_key=schedule.trip_key, now_utc=now)
     if gps.confidence_class == "HIGH_CONCORDANT":
         return gps
@@ -493,7 +572,7 @@ def location_session(body: LocationSessionRequest, response: Response) -> Locati
 
     schedule, _ = _find_schedule(body.train_number)
     trip_key = schedule.trip_key
-    now = datetime.now(UTC)
+    now = _utc_now()
     if body.action == "start":
         if schedule.corridor_id not in DEEP_CORRIDORS:
             raise HTTPException(status_code=422)
@@ -519,7 +598,7 @@ def location_session(body: LocationSessionRequest, response: Response) -> Locati
 
 async def _push_current_gps(bridge: TelemetryBridge, trip_key: TrainTripKey) -> None:
     # Recheck in the background in case consent was withdrawn after queuing the send.
-    await bridge.push(gps_aggregator.aggregate(trip_key=trip_key, now_utc=datetime.now(UTC)))
+    await bridge.push(gps_aggregator.aggregate(trip_key=trip_key, now_utc=_utc_now()))
 
 
 @app.post("/api/passenger/observations", status_code=202, tags=["passenger"])
@@ -549,7 +628,7 @@ def passenger_observation(
             segment_id=body.segment_id,
             progress_m=body.progress_m,
             observed_at_utc=body.observed_at_utc,
-            now_utc=datetime.now(UTC),
+            now_utc=_utc_now(),
         )
     except ValueError:
         raise HTTPException(status_code=422) from None
@@ -566,13 +645,14 @@ def passenger_observation(
 def demo_replay(
     body: DemoReplayRequest, request: Request, response: Response, background_tasks: BackgroundTasks
 ) -> AggregatedTrainTelemetry:
+    global _latest_demo_replay
     response.headers["Cache-Control"] = "no-store"
     schedule, _ = _find_schedule(body.train_number)
     trip_key = schedule.trip_key
     if trip_key.train_number != DEMO_REPLAY_TRAIN:
         raise HTTPException(status_code=422)
     segment_id, progress_m = DEMO_REPLAY_STEPS[body.step_index % len(DEMO_REPLAY_STEPS)]
-    observed_at = datetime.now(UTC) - timedelta(seconds=body.observation_age_sec)
+    observed_at = _utc_now() - timedelta(seconds=body.observation_age_sec)
     telemetry = AggregatedTrainTelemetry(
         trip_key=trip_key,
         segment_id=segment_id,
@@ -584,6 +664,10 @@ def demo_replay(
         confidence_class=body.confidence_class,
         provenance="HYPOTHETICAL",
     )
+    with _demo_replay_lock:
+        _latest_demo_replay = (
+            telemetry if body.observation_age_sec <= STALENESS_EXPIRY_SEC else None
+        )
     bridge = getattr(request.app.state, "telemetry_bridge", None)
     if bridge is not None:
         background_tasks.add_task(bridge.push, telemetry)

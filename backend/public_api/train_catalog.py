@@ -43,6 +43,10 @@ def normalize_search_text(value: str) -> str:
 class FleetTrain:
     schedule: TrainSchedule
     stop_sequences: tuple[int, ...]
+    calendars: tuple[tuple[date, date, int], ...]
+    arrival_seconds: tuple[int | None, ...]
+    departure_seconds: tuple[int | None, ...]
+    stop_chainages: tuple[float | None, ...]
     service_date_verified: bool
     search_item: PublicTrainSearchItem
     _number_key: str
@@ -107,15 +111,23 @@ class FleetCatalog:
         )
 
 
-def _service_date(train_number: str, calendar_json: str) -> date | None:
+def _service_calendars(calendar_json: str) -> tuple[tuple[date, date, int], ...]:
+    return tuple(
+        (
+            max(date.fromisoformat(calendar["DeLa"]), _EDITION_START),
+            date.fromisoformat(calendar["PinaLa"]),
+            int(calendar["Zile"]),
+        )
+        for calendar in json.loads(calendar_json)
+        if calendar["Tip"] == "Da"
+    )
+
+
+def _service_date(train_number: str, calendars: tuple[tuple[date, date, int], ...]) -> date | None:
     cutoff = _DEMO_DAY - timedelta(days=1) if train_number == "IRN 473" else _DEMO_DAY
     latest = None
-    for calendar in json.loads(calendar_json):
-        if calendar["Tip"] != "Da":
-            continue
-        start = max(date.fromisoformat(calendar["DeLa"]), _EDITION_START)
-        end = min(date.fromisoformat(calendar["PinaLa"]), cutoff)
-        weekdays = int(calendar["Zile"])
+    for start, calendar_end, weekdays in calendars:
+        end = min(calendar_end, cutoff)
         for offset in range(7):
             candidate = end - timedelta(days=offset)
             if candidate < start:
@@ -183,7 +195,8 @@ def _corridor_and_direction(rows: list[dict[str, Any]]) -> tuple[str, Literal["U
 def _fleet_train(rows: list[dict[str, Any]], metadata: dict[str, str]) -> FleetTrain:
     head = rows[0]
     number = head["train_number"]
-    verified_date = _service_date(number, head["calendar_json"])
+    calendars = _service_calendars(head["calendar_json"])
+    verified_date = _service_date(number, calendars)
     corridor_id, direction = _corridor_and_direction(rows)
     schedule = TrainSchedule(
         trip_key=TrainTripKey(
@@ -203,6 +216,10 @@ def _fleet_train(rows: list[dict[str, Any]], metadata: dict[str, str]) -> FleetT
     return FleetTrain(
         schedule=schedule,
         stop_sequences=tuple(row["seq"] for row in rows),
+        calendars=calendars,
+        arrival_seconds=tuple(row["arrival_abs_sec"] for row in rows),
+        departure_seconds=tuple(row["departure_abs_sec"] for row in rows),
+        stop_chainages=tuple(row["chainage_m"] for row in rows),
         service_date_verified=verified_date is not None,
         search_item=PublicTrainSearchItem(
             train_number=number,
