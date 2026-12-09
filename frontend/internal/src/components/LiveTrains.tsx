@@ -1,6 +1,6 @@
 /**
- * D-76 live train fleet UI: polling hook, map pill (toggle + time of day + legend), compact
- * Train Card (follow + 120 s GDPR TTL bar) and the Top-Bar Live Bridge HUD.
+ * D-76 live train fleet UI: polling hook, map Layers trains section (toggle + D-83 Express/All filter
+ * + time of day + legend), compact Train Card (follow + 120 s GDPR TTL bar) and the Top-Bar Live Bridge HUD.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { fetchNationalTrains, type DataOrigin } from "../api/client";
@@ -20,12 +20,15 @@ import {
   ttlLeft,
   ttlPct,
   visibleTrains,
+  type FleetCounts,
+  type FleetFilter,
   type FleetSummary,
   type TrainTimeMode,
   type TtlClock,
 } from "../lib/trains";
 import type { NationalTrainPosition, NationalTrainsResponse } from "../types/contracts";
 import { TRAIN_GLYPH_SVG } from "../lib/trainIcon";
+import { Popover } from "./Popover";
 import { Info, Prov } from "./ui";
 
 /** Small static copy of the map's circular train badge (legend + train card). Markup is a constant. */
@@ -117,33 +120,24 @@ export function useNationalTrains(mode: TrainTimeMode, time: string): FleetState
   }, [load, clock, now]);
 }
 
-// --- map pill --------------------------------------------------------------------------------------
+// --- shared controls -----------------------------------------------------------------------------
 
-export function TrainsPill({
-  show,
-  onShow,
+/** `Now | 10:15 Peak` + preview time (Romania local). */
+export function TrainTimeControls({
   mode,
   time,
+  at,
   onMode,
   onTime,
-  state,
 }: {
-  show: boolean;
-  onShow: (v: boolean) => void;
   mode: TrainTimeMode;
   time: string;
+  at: string | undefined;
   onMode: (m: TrainTimeMode) => void;
   onTime: (t: string) => void;
-  state: FleetState;
 }) {
-  const at = state.fleet?.at_local;
-  const offline = state.origin === "OFFLINE_FIXTURE";
   return (
-    <div className="pill trains-pill" aria-label="Live trains">
-      <label className="pill-toggle" title="Show active CFR trains on the map">
-        <input type="checkbox" checked={show} onChange={(e) => onShow(e.target.checked)} />
-        Trains
-      </label>
+    <div className="tt-controls">
       <div className="seg" role="radiogroup" aria-label="Train time of day">
         <button type="button" role="radio" aria-checked={mode === "NOW"} className={mode === "NOW" ? "on" : ""} onClick={() => onMode("NOW")}>
           Now
@@ -173,28 +167,131 @@ export function TrainsPill({
           onMode("PEAK");
         }}
       />
-      {show && (
-        <>
-          <span className="pill-sep" />
-          {(Object.keys(TRAIN_STYLE) as (keyof typeof TRAIN_STYLE)[]).map((src) => (
-            <span className="lg-item" key={src}>
-              <TrainBadge cls={TRAIN_STYLE[src].cls} color={TRAIN_STYLE[src].color} />
-              {TRAIN_STYLE[src].legend} <Prov tag={TRAIN_STYLE[src].provenance} />
-            </span>
-          ))}
-        </>
-      )}
-      <span className="pill-sep" />
-      <span className={`lg-item tp-src ${offline ? "t-off" : "t-live"}`} title={state.fallbackReason}>
-        {state.origin === null ? "connecting…" : offline ? `Offline fixture · ${at ?? PEAK_TIME} snapshot` : `Live · ${at ?? ""}`}
-      </span>
-      <Info label="About the live train layer">
-        {state.fleet?.disclaimer ??
-          "Timetable positions are MODELED from official OGL-ROU-1.0 CFR schedules; bridged pins expire after 120 s."}{" "}
-        Pins show where trains are, for inspection planning context only: they are not dispatch instructions and never
-        replace CFR operational systems. Offline, the frozen 10:15 Demo Day fixture is shown and labelled as such.
-      </Info>
     </div>
+  );
+}
+
+/** D-83 `Express | All (N)`: one click from the clean express map to every regional train. */
+export function FleetFilterToggle({
+  filter,
+  onFilter,
+  counts,
+  long = false,
+}: {
+  filter: FleetFilter;
+  onFilter: (f: FleetFilter) => void;
+  counts: FleetCounts;
+  long?: boolean;
+}) {
+  const n = (v: number) => v.toLocaleString("en-US");
+  return (
+    <div className={`seg seg-fleet${long ? " seg-fleet-long" : ""}`} role="radiogroup" aria-label="Train fleet filter">
+      <button
+        type="button"
+        role="radio"
+        aria-checked={filter === "EXPRESS"}
+        className={filter === "EXPRESS" ? "on" : ""}
+        onClick={() => onFilter("EXPRESS")}
+        title={`Long-distance IC / IRN / IR trains (${n(counts.express)}). Live-bridged and anchor trains always stay on the map.`}
+      >
+        {long ? "Express (IC/IRN/IR)" : "Express"}
+      </button>
+      <button
+        type="button"
+        role="radio"
+        aria-checked={filter === "ALL"}
+        className={filter === "ALL" ? "on" : ""}
+        onClick={() => onFilter("ALL")}
+        title={`Every active train, regional R / RE / RM included (${n(counts.all)})`}
+      >
+        {long ? "All trains (incl. R)" : "All"} <span className="num seg-n">{n(counts.all)}</span>
+      </button>
+    </div>
+  );
+}
+
+function SourceLine({ state }: { state: FleetState }) {
+  const at = state.fleet?.at_local;
+  const offline = state.origin === "OFFLINE_FIXTURE";
+  return (
+    <span className={`lg-item tp-src ${offline ? "t-off" : "t-live"}`} title={state.fallbackReason}>
+      {state.origin === null ? "connecting…" : offline ? `Offline fixture · ${at ?? PEAK_TIME} snapshot` : `Live · ${at ?? ""}`}
+    </span>
+  );
+}
+
+function TrainLegend() {
+  return (
+    <ul className="tp-legend" aria-label="Train position provenance">
+      {(Object.keys(TRAIN_STYLE) as (keyof typeof TRAIN_STYLE)[]).map((src) => (
+        <li className="lg-item" key={src}>
+          <TrainBadge cls={TRAIN_STYLE[src].cls} color={TRAIN_STYLE[src].color} />
+          {TRAIN_STYLE[src].legend} <Prov tag={TRAIN_STYLE[src].provenance} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+// --- map Layers popover: trains section -------------------------------------------------------------
+
+export function TrainsPill({
+  show,
+  onShow,
+  mode,
+  time,
+  onMode,
+  onTime,
+  state,
+  filter,
+  onFilter,
+  counts,
+  shown,
+}: {
+  show: boolean;
+  onShow: (v: boolean) => void;
+  mode: TrainTimeMode;
+  time: string;
+  onMode: (m: TrainTimeMode) => void;
+  onTime: (t: string) => void;
+  state: FleetState;
+  filter: FleetFilter;
+  onFilter: (f: FleetFilter) => void;
+  counts: FleetCounts;
+  /** Pins on the map after the filter. */
+  shown: number;
+}) {
+  return (
+    <section className="layers-sec" aria-label="Live trains">
+      <div className="layers-row">
+        <label className="pill-toggle" title="Show active CFR trains on the map">
+          <input type="checkbox" checked={show} onChange={(e) => onShow(e.target.checked)} />
+          Trains
+        </label>
+        <span className="muted small num">
+          {show ? `${shown.toLocaleString("en-US")} of ${counts.all.toLocaleString("en-US")} on map` : "hidden"}
+        </span>
+      </div>
+      <FleetFilterToggle filter={filter} onFilter={onFilter} counts={counts} long />
+      <p className="layers-note">
+        Express keeps the national map clean. Live-bridged and anchor trains always show; the 100 m corridor view shows
+        every train on the open corridor.
+      </p>
+      <div className="layers-row">
+        <span className="layers-k">Time</span>
+        <TrainTimeControls mode={mode} time={time} at={state.fleet?.at_local} onMode={onMode} onTime={onTime} />
+      </div>
+      <TrainLegend />
+      <div className="layers-row">
+        <SourceLine state={state} />
+        <Info label="About the live train layer">
+          {state.fleet?.disclaimer ??
+            "Timetable positions are MODELED from official OGL-ROU-1.0 CFR schedules; bridged pins expire after 120 s."}{" "}
+          Pins show where trains are, for inspection planning context only: they are not dispatch instructions and never
+          replace CFR operational systems. Offline, the frozen 10:15 Demo Day fixture is shown and labelled as such.
+        </Info>
+      </div>
+    </section>
   );
 }
 
@@ -280,35 +377,77 @@ export function TrainCard({
 
 // --- top-bar HUD -------------------------------------------------------------------------------------
 
-export function FleetHud({ state, onJump }: { state: FleetState; onJump: (t: NationalTrainPosition) => void }) {
+/**
+ * Top-bar fleet group: `N trains ▾` (time-of-day popover), the live-bridge chip (jumps to the
+ * freshest bridged pin) and the `Express | All (N)` toggle, always one click away.
+ */
+export function FleetHud({
+  state,
+  onJump,
+  filter,
+  onFilter,
+  counts,
+  mode,
+  time,
+  onMode,
+  onTime,
+}: {
+  state: FleetState;
+  onJump: (t: NationalTrainPosition) => void;
+  filter: FleetFilter;
+  onFilter: (f: FleetFilter) => void;
+  counts: FleetCounts;
+  mode: TrainTimeMode;
+  time: string;
+  onMode: (m: TrainTimeMode) => void;
+  onTime: (t: string) => void;
+}) {
   const { summary, fleet, origin } = state;
   const focus = summary.focus;
   const live = summary.bridged > 0 && focus !== null;
-  const label = live
-    ? `${summary.active} trains active, ${summary.bridged} bridged live. Jump to ${focus!.train_number}`
-    : `${summary.active} trains active${origin === "OFFLINE_FIXTURE" ? " (offline fixture)" : ""}`;
+  const scope = fleet
+    ? `${fleet.fleet_scope === "FULL_ROMANIA_CFR_XML" ? "All Romania" : "Anchor corridors only"} · ${fleet.total_catalog_trains} trains in the CFR catalog · at ${fleet.at_local}${origin === "OFFLINE_FIXTURE" ? " · offline fixture" : ""}`
+    : "Train fleet loading";
   return (
-    <button
-      type="button"
-      className={`fleet-hud${live ? " is-live" : ""}`}
-      aria-label={label}
-      title={
-        fleet
-          ? `${fleet.fleet_scope === "FULL_ROMANIA_CFR_XML" ? "All Romania" : "Anchor corridors only"} · ${fleet.total_catalog_trains} trains in the CFR catalog · at ${fleet.at_local}`
-          : "Train fleet loading"
-      }
-      disabled={!live}
-      onClick={() => focus && onJump(focus)}
-    >
-      <span className="fh-count num">{fleet ? summary.active : "—"}</span>
-      <span className="fh-label">trains</span>
+    <div className="fleet-group" role="group" aria-label="Live train fleet">
+      <Popover
+        buttonClass="fleet-hud"
+        ariaLabel="Train time of day"
+        title={scope}
+        label={
+          <>
+            <span className="fh-count num">{fleet ? summary.active.toLocaleString("en-US") : "—"}</span>
+            <span className="fh-label">trains</span>
+            <span className="fh-at num">{mode === "PEAK" ? time : (fleet?.at_local ?? "")}</span>
+            <span className="caret" aria-hidden="true" />
+          </>
+        }
+      >
+        {() => (
+          <div className="fh-pop">
+            <div className="menu-title">Train positions at</div>
+            <TrainTimeControls mode={mode} time={time} at={fleet?.at_local} onMode={onMode} onTime={onTime} />
+            <SourceLine state={state} />
+            <TrainLegend />
+            <p className="layers-note">{scope}. Inspection planning context only, never dispatch instructions.</p>
+          </div>
+        )}
+      </Popover>
       {live && (
-        <span className={`fh-live fh-${trainStyle(focus!).cls}`}>
+        <button
+          type="button"
+          className={`fh-live fh-${trainStyle(focus!).cls}`}
+          aria-label={`${summary.bridged} bridged live. Jump to ${focus!.train_number}`}
+          title={`${trainStyle(focus!).label}: jump to ${focus!.train_number}`}
+          onClick={() => onJump(focus!)}
+        >
           <span className="fh-dot" aria-hidden="true" />
-          {summary.bridged} live · {focus!.train_number}
-        </span>
+          <span className="fh-live-k">Live Bridge · </span>
+          {focus!.train_number}
+        </button>
       )}
-    </button>
+      <FleetFilterToggle filter={filter} onFilter={onFilter} counts={counts} />
+    </div>
   );
 }
 

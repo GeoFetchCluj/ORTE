@@ -13,12 +13,16 @@ export const LANDSLIDE_POINT: [number, number] = [25.583, 45.53];
 export type StoryId = 1 | 2 | 3 | 4 | 5;
 export const SCOREBOARD_STORY: StoryId = 5;
 
-export const STORIES: { id: StoryId; label: string; short: string; hint: string }[] = [
-  { id: 1, label: "Romania overview", short: "Romania", hint: "Whole rail network on the 1 km Sentinel-3 heat map (9 July 2024)" },
-  { id: 2, label: "Brazi–Buftea heatwave", short: "Heatwave", hint: "Clear 9 July 2024 Landsat 9 scene · 100 m corridor + neural sharpening" },
-  { id: 3, label: "Cloud honesty", short: "Clouds", hint: "Cloudy 25 July 2024 scene · < 50 % clear sky shows GRAY, never guessed" },
-  { id: 4, label: "Predeal hazards", short: "Hazards", hint: "Predeal–Timișu de Sus · independent hazard layers, counted not averaged" },
-  { id: 5, label: "Jury scoreboard", short: "Scoreboard", hint: "Deterministic KPIs with methodology notes" },
+/**
+ * Demo Day case studies (keys 1–5). D-83: they live in the top bar's `Case Studies ▾` menu
+ * (`menu` label); the primary navigation is National Map · M300 · M800 · M500 · Metrics & Audit.
+ */
+export const STORIES: { id: StoryId; label: string; short: string; menu: string; hint: string }[] = [
+  { id: 1, label: "Romania overview", short: "Romania", menu: "Romania Overview", hint: "Whole rail network on the 1 km Sentinel-3 heat map (9 July 2024)" },
+  { id: 2, label: "Brazi–Buftea heatwave", short: "Heatwave", menu: "Brazi–Buftea Heatwave (9 Jul 2024)", hint: "Clear 9 July 2024 Landsat 9 scene · 100 m corridor + neural sharpening" },
+  { id: 3, label: "Cloud honesty", short: "Clouds", menu: "Cloud-Masked Honesty (25 Jul 2024)", hint: "Cloudy 25 July 2024 scene · < 50 % clear sky shows GRAY, never guessed" },
+  { id: 4, label: "Predeal hazards", short: "Hazards", menu: "Predeal Multi-Hazard (May 2025)", hint: "Predeal–Timișu de Sus · independent hazard layers, counted not averaged" },
+  { id: 5, label: "Jury scoreboard", short: "Scoreboard", menu: "Scoreboard & Verification", hint: "Deterministic KPIs with methodology notes" },
 ];
 
 /** The wanted scene if loaded, else the clearest / cloudiest available scene. */

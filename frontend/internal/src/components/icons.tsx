@@ -38,3 +38,14 @@ export function IconArrowRight() {
     </svg>
   );
 }
+
+/** Map layers: three stacked sheets. */
+export function IconLayers() {
+  return (
+    <svg {...base}>
+      <path d="M8 2.5L14 5.5L8 8.5L2 5.5Z" />
+      <path d="M2 8.25L8 11.25L14 8.25" />
+      <path d="M2 11L8 14L14 11" />
+    </svg>
+  );
+}

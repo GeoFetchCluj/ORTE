@@ -290,8 +290,14 @@ export function InspectTab(p: InspectTabProps) {
       </div>
 
       {obs && (
-        <details className="disclose">
-          <summary>Observation details</summary>
+        <details className="disclose obs-details">
+          <summary>
+            Observation details
+            <span className="obs-chip num">
+              {obs.source_sensor === "LANDSAT9_TIRS2" ? "L9 100 m native" : formatThermalResolution(obs.source_sensor, obs.native_resolution_m)} ·{" "}
+              {fmt(obs.valid_coverage_pct, 0)} % clear
+            </span>
+          </summary>
           <Kv
             rows={[
               ["Sensor", SENSOR_LABEL[obs.source_sensor]],
