@@ -747,3 +747,97 @@ class PublicTrainSearchResponse(BaseModel):
         default='data.gov.ro SNTFC "CFR Calatori" 2025-2026 XML (OGL-ROU-1.0)'
     )
     provenance: Literal["OBSERVED"] = "OBSERVED"
+
+
+class PublicLiveRadarTrain(BaseModel):
+    """Single live train pin on the Zone 2 All-Romania Passenger Live Radar (D-86).
+
+    Strictly public & anonymous (extra="forbid", zero PII, zero Zone 1 EO fields).
+    Distinguishes continuous curved-track timetable interpolation (`MODELED`) from
+    voluntary >=3-rider passenger GPS (`OBSERVED`, <=120s GDPR TTL) and synthetic
+    Demo Replay (`HYPOTHETICAL`).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    train_number: str = Field(..., min_length=1, description="e.g., IRN 473, IC 531, IR 1581")
+    train_category: str = Field(..., min_length=1, description="CFR rank (IC, IRN, IR, R, RE)")
+    operator: str = Field(default="CFR Călători", min_length=1)
+    service_date: date = Field(..., description="Origin circulation date of this train run")
+    origin: str = Field(..., min_length=1)
+    destination: str = Field(..., min_length=1)
+    lat: float = Field(..., ge=43.0, le=49.0)
+    lon: float = Field(..., ge=20.0, le=30.5)
+    bearing_deg: float = Field(..., ge=0.0, le=360.0)
+    prev_station: str = Field(..., min_length=1)
+    next_station: str = Field(..., min_length=1)
+    leg_progress_pct: float = Field(..., ge=0.0, le=100.0)
+    corridor_id: str | None = Field(default=None)
+    segment_id: str | None = Field(default=None)
+    is_anchor_train: bool = Field(default=False)
+    supports_gps_crowdsourcing: bool = Field(default=False)
+    position_source: Literal["TIMETABLE_INTERPOLATED", "GPS_AGGREGATED", "DEMO_REPLAY"]
+    provenance: Literal["OBSERVED", "MODELED", "HYPOTHETICAL"]
+    confidence_class: Literal["SCHEDULE_ONLY", "HIGH_CONCORDANT", "DEMO_REPLAY"]
+    observation_age_sec: int | None = Field(default=None, ge=0, le=120)
+    ttl_remaining_sec: int | None = Field(default=None, ge=0, le=120)
+
+    @model_validator(mode="after")
+    def _validate_public_radar_provenance_and_ttl(self) -> PublicLiveRadarTrain:
+        if self.position_source == "TIMETABLE_INTERPOLATED":
+            if self.provenance != "MODELED":
+                raise ValueError(
+                    "TIMETABLE_INTERPOLATED radar pins must have provenance='MODELED'."
+                )
+            if self.confidence_class != "SCHEDULE_ONLY":
+                raise ValueError(
+                    "TIMETABLE_INTERPOLATED radar pins must have confidence_class='SCHEDULE_ONLY'."
+                )
+            if self.observation_age_sec is not None or self.ttl_remaining_sec is not None:
+                raise ValueError("TIMETABLE_INTERPOLATED pins must not carry GPS age/TTL.")
+        elif self.position_source == "GPS_AGGREGATED":
+            if self.provenance != "OBSERVED":
+                raise ValueError("GPS_AGGREGATED radar pins must have provenance='OBSERVED'.")
+            if self.confidence_class != "HIGH_CONCORDANT":
+                raise ValueError(
+                    "Guardrail 6: only HIGH_CONCORDANT (>=3 riders) GPS may appear on public radar."
+                )
+            if self.observation_age_sec is None or self.ttl_remaining_sec is None:
+                raise ValueError("GPS_AGGREGATED radar pins must report age & <=120s GDPR TTL.")
+        elif self.position_source == "DEMO_REPLAY":
+            if self.provenance != "HYPOTHETICAL":
+                raise ValueError("DEMO_REPLAY radar pins must have provenance='HYPOTHETICAL'.")
+            if self.confidence_class != "DEMO_REPLAY":
+                raise ValueError("DEMO_REPLAY radar pins must have confidence_class='DEMO_REPLAY'.")
+            if self.observation_age_sec is None or self.ttl_remaining_sec is None:
+                raise ValueError("DEMO_REPLAY radar pins must report age & <=120s TTL.")
+        return self
+
+
+class PublicLiveRadarResponse(BaseModel):
+    """Envelope returned by `GET /api/public/live-radar` (Zone 2, D-86)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    generated_at_utc: datetime
+    service_date: date
+    at_local: str = Field(..., pattern=r"^\d{2}:\d{2}$", description="Evaluated Romania time HH:MM")
+    category_filter: Literal["EXPRESS", "ALL"] = "EXPRESS"
+    total_catalog_trains: int = Field(..., ge=0)
+    active_train_count: int = Field(..., ge=0)
+    live_gps_count: int = Field(..., ge=0)
+    trains: list[PublicLiveRadarTrain] = Field(default_factory=list)
+    source: str = Field(
+        default=(
+            'data.gov.ro SNTFC "CFR Calatori" 2025-2026 XML (OGL-ROU-1.0) + '
+            "OSM Romania Rail Network (ODbL 1.0) + Zone 2 RAM-Only GPS Aggregator"
+        )
+    )
+    disclaimer: str = Field(
+        default=(
+            "Continuous rail-following positions default to official OGL-ROU-1.0 timetable "
+            "interpolation (MODELED, zero Infofer CAPTCHA scraping) and upgrade automatically "
+            "to Live Passenger GPS (OBSERVED) when >=3 consenting riders share in RAM (auto-erased "
+            "after 120 s, zero PII stored)."
+        )
+    )
