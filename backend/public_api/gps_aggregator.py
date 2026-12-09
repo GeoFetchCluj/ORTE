@@ -227,6 +227,22 @@ class InMemoryGpsAggregator:
 
         return self._telemetry(trip_key, now_utc, confidence, position)
 
+    def recent_positions(self, now_utc: datetime) -> tuple[AggregatedTrainTelemetry, ...]:
+        """Snapshot only anonymous high-concordance fixes for the public radar."""
+        now_utc = _as_utc(now_utc)
+        fixes = []
+        with self._lock:
+            self._expire_all(now_utc)
+            for trip_id in self._positions.keys() | self._pings.keys():
+                confidence, position = self._resolve(trip_id, now_utc)
+                if confidence == "HIGH_CONCORDANT" and position is not None:
+                    fixes.append(
+                        self._telemetry(
+                            TrainTripKey.model_validate_json(trip_id), now_utc, confidence, position
+                        )
+                    )
+        return tuple(fixes)
+
     @staticmethod
     def _telemetry(
         trip_key: TrainTripKey,
