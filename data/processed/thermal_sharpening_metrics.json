@@ -3,7 +3,7 @@
   "scene_l9_id": "LC09_L2SP_183029_20240709_02_T1",
   "acq_time_s3_utc": "2024-07-09T08:26:13.232267Z",
   "acq_time_l9_utc": "2024-07-09T09:02:30.188952Z",
-  "training_pixel_count": 25000,
+  "training_pixel_count": 100000,
   "cv_strategy": "2D_SPATIAL_BLOCK_CV_10KM_CHECKERBOARD",
   "spatial_blocks": 5,
   "features": [
@@ -14,60 +14,68 @@
     "albedo_proxy",
     "elev_m",
     "slope_deg",
+    "solar_hillshade",
     "ndvi_local_anom",
     "ndbi_local_anom",
-    "elev_local_anom"
+    "ndwi_local_anom",
+    "albedo_local_anom",
+    "elev_local_anom",
+    "hillshade_local_anom",
+    "ndvi_300m",
+    "ndbi_300m",
+    "albedo_300m",
+    "s3_3km_anom"
   ],
   "winning_model": "MLP_NEURAL_RESIDUAL",
-  "baseline_s3_rmse_c": 2.846,
-  "winning_model_rmse_c": 1.384,
-  "rmse_reduction_c": 1.462,
-  "rmse_reduction_pct": 51.38,
+  "baseline_s3_rmse_c": 2.845,
+  "winning_model_rmse_c": 1.142,
+  "rmse_reduction_c": 1.703,
+  "rmse_reduction_pct": 59.85,
   "models": [
     {
       "model_name": "RAW_S3_1KM",
       "model_family": "BASELINE",
-      "rmse_c": 2.846,
-      "mae_c": 2.28,
-      "r2": 0.8511,
-      "bias_c": -0.353,
+      "rmse_c": 2.845,
+      "mae_c": 2.279,
+      "r2": 0.8512,
+      "bias_c": -0.318,
       "rmse_improvement_vs_s3_pct": 0.0
     },
     {
       "model_name": "S3_SOLAR_BIAS_36MIN",
       "model_family": "BASELINE",
-      "rmse_c": 2.825,
-      "mae_c": 2.287,
-      "r2": 0.8532,
+      "rmse_c": 2.828,
+      "mae_c": 2.286,
+      "r2": 0.853,
       "bias_c": -0.001,
-      "rmse_improvement_vs_s3_pct": 0.73
+      "rmse_improvement_vs_s3_pct": 0.59
     },
     {
       "model_name": "TSHARP_RIDGE_RESIDUAL",
       "model_family": "LINEAR_TSHARP",
-      "rmse_c": 1.553,
-      "mae_c": 1.181,
-      "r2": 0.9556,
+      "rmse_c": 1.406,
+      "mae_c": 1.05,
+      "r2": 0.9636,
       "bias_c": -0.002,
-      "rmse_improvement_vs_s3_pct": 45.42
+      "rmse_improvement_vs_s3_pct": 50.57
     },
     {
       "model_name": "HIST_GBDT_RESIDUAL",
       "model_family": "TREE_GBDT",
-      "rmse_c": 1.395,
-      "mae_c": 1.056,
-      "r2": 0.9642,
+      "rmse_c": 1.224,
+      "mae_c": 0.91,
+      "r2": 0.9725,
       "bias_c": 0.002,
-      "rmse_improvement_vs_s3_pct": 50.96
+      "rmse_improvement_vs_s3_pct": 56.98
     },
     {
       "model_name": "MLP_NEURAL_RESIDUAL",
       "model_family": "NEURAL_MLP",
-      "rmse_c": 1.384,
-      "mae_c": 1.048,
-      "r2": 0.9648,
-      "bias_c": -0.024,
-      "rmse_improvement_vs_s3_pct": 51.38
+      "rmse_c": 1.142,
+      "mae_c": 0.85,
+      "r2": 0.976,
+      "bias_c": -0.008,
+      "rmse_improvement_vs_s3_pct": 59.85
     }
   ],
   "aim_space_used": false,

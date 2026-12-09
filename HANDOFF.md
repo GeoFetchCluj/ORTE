@@ -7,6 +7,9 @@
 
 ## Latest Shift Handoff
 
+### Cross-Lane Coordination Note (2026-12-09 — `P1` → `P2`, `D-85` Physics-Informed Neural Thermal Sharpening Upgrade)
+- Per explicit user request (`Option A`), **`P1 (P1_Vlad)`** upgraded `pipeline/thermal_sharpening.py` (18 coordinate-free open-EO features including July 9 09:02 UTC solar hillshade, `albedo`/`ndwi` 1 km anomalies, 300 m neighborhood context, `100,000` paired pixels, 3-seed `(128, 64, 32)` deep residual MLP ensemble, cached Planetary Computer SAS signing + 30 s GDAL HTTP timeouts) and regenerated `thermal_sharpening_{metrics.json,m300.parquet,m800.parquet,m500.parquet}` + updated their SHA-256 hashes in `data/processed/manifest.json`: 5-fold `10×10 km` Spatial Block CV RMSE dropped from **`1.384 °C` (`+51.38%`) → `1.142 °C` (`+59.85%`, `MAE = 0.850 °C`, `R² = 0.9760`, zero AIM Space)**. Ongoing ownership of `pipeline/` remains with **`P2 (P2_David)`**.
+
 ### Cross-Lane Coordination Note (2026-12-09 — `P1` → `P4`, `D-84` Simulator Reference Cap & Guide)
 - Per explicit user request right after `PR #62`, **`P1 (P1_Vlad)`** upgraded `SimulateTab` (`frontend/internal/src/lib/simLink.ts`, `components/SimulateTab.tsx`, `App.tsx`, `styles.css`, `__tests__/gate12_enterprise_ux_linked_sim.test.ts`) with: (1) non-binding `HYPOTHETICAL` reference scenario cap suggestion (`AGIFER 46 °C` `−20 km/h` / `CFR ≥ 50 °C` `−30 km/h`, never auto-applied, EU Reg. `402/2013` compliant); (2) 4-pill side-by-side delay trade-off strip; (3) clear `"✓ Auto-updates live"` + responsive `Re-run` feedback pulse; and (4) `? How this works` 4-step plain-English guide popover. Ongoing ownership of `frontend/internal/` remains with **`P4 (P4_Gurita)`**.
 
