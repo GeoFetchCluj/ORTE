@@ -497,6 +497,40 @@ def train_schedule(train_number: str, response: Response) -> TrainSchedule:
     return schedule
 
 
+@app.get("/api/public/trains/{train_number}/route", tags=["trains"])
+def train_route_geometry(train_number: str, response: Response) -> dict[str, object]:
+    """Curved OSM railway GeoJSON LineString for any official CFR train (D-87, zero EO fields)."""
+    response.headers["Cache-Control"] = "public, max-age=3600"
+    schedule, fleet_train = _find_schedule(train_number)
+    if fleet_train is None:
+        schedule = _anchor_with_coordinates(schedule)
+    geo_stops = [
+        (stop.lat, stop.lon)
+        for stop in schedule.stops
+        if stop.lat is not None and stop.lon is not None
+    ]
+    if len(geo_stops) < 2:
+        raise HTTPException(status_code=404, detail="Route geometry unavailable")
+    graph = None
+    with suppress(OSError, ValueError):
+        graph = load_rail_graph(RAIL_NETWORK_GEOJSON)
+    if graph is not None:
+        coords = graph.route_coordinates(geo_stops)
+    else:
+        coords = [[round(lon, 5), round(lat, 5)] for lat, lon in geo_stops]
+    return {
+        "type": "Feature",
+        "properties": {
+            "train_number": schedule.trip_key.train_number,
+            "corridor_id": schedule.corridor_id,
+        },
+        "geometry": {
+            "type": "LineString",
+            "coordinates": coords,
+        },
+    }
+
+
 @app.get("/api/public/trains/{train_number}/position", tags=["trains"])
 def train_position(train_number: str, response: Response) -> AggregatedTrainTelemetry:
     response.headers["Cache-Control"] = "no-store"

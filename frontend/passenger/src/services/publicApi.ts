@@ -248,6 +248,46 @@ export async function fetchPublicLiveRadar(
 
 // RAM-only session cache for static public OSM railway geometry (zero browser storage!)
 let cachedPublicRailNetwork: PublicRailNetworkGeoJson | null = null;
+const cachedTrainRoutes = new Map<string, [number, number][]>();
+
+/**
+ * D-87 Curved OSM railway LineString for any official CFR train (`GET /api/public/trains/{n}/route`).
+ * Matches the exact A* rail-graph path used by `/api/public/live-radar` so train pins sit on the route.
+ */
+export async function fetchPublicTrainRoute(
+  trainNumber: string
+): Promise<[number, number][] | null> {
+  const key = trainNumber.trim().toUpperCase();
+  const cached = cachedTrainRoutes.get(key);
+  if (cached) return cached;
+  const base = getPublicApiBaseUrl();
+  try {
+    const data = await fetchJsonWithTimeout<{
+      geometry?: { type?: string; coordinates?: unknown };
+    }>(`${base}/api/public/trains/${encodeURIComponent(trainNumber)}/route`, undefined, 5000);
+    const raw = data?.geometry?.type === "LineString" ? data.geometry.coordinates : null;
+    if (!Array.isArray(raw) || raw.length < 2) return null;
+    const coords: [number, number][] = [];
+    for (const pair of raw) {
+      if (
+        Array.isArray(pair) &&
+        pair.length >= 2 &&
+        typeof pair[0] === "number" &&
+        typeof pair[1] === "number" &&
+        Number.isFinite(pair[0]) &&
+        Number.isFinite(pair[1])
+      ) {
+        coords.push([pair[0], pair[1]]);
+      }
+    }
+    if (coords.length < 2) return null;
+    if (cachedTrainRoutes.size >= 64) cachedTrainRoutes.clear();
+    cachedTrainRoutes.set(key, coords);
+    return coords;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * D-86 Public OSM Romanian Railway Track Backdrop (`GET /api/public/rail-network`, ODbL 1.0).

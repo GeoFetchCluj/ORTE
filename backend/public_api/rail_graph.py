@@ -154,6 +154,27 @@ class RailGraph:
         leg = self._route(_project(lat1, lon1), _project(lat2, lon2))
         return None if leg is None else leg.at(max(0.0, min(fraction, 1.0)))
 
+    def route_coordinates(
+        self, stops: tuple[tuple[float, float], ...] | list[tuple[float, float]]
+    ) -> list[list[float]]:
+        """Return curved GeoJSON [lon, lat] coordinates following the rail graph between stops."""
+        coords: list[list[float]] = []
+
+        def _append(lon: float, lat: float) -> None:
+            pair = [round(lon, 5), round(lat, 5)]
+            if not coords or coords[-1] != pair:
+                coords.append(pair)
+
+        for (lat1, lon1), (lat2, lon2) in pairwise(stops):
+            leg = self._route(_project(lat1, lon1), _project(lat2, lon2))
+            if leg is None:
+                _append(lon1, lat1)
+                _append(lon2, lat2)
+                continue
+            for x, y in leg.points:
+                _append(x / _KM_PER_DEG_LON, y / _KM_PER_DEG_LAT)
+        return coords
+
 
 def _snap(
     index: STRtree, lines: tuple[LineString, ...], point: Coordinate

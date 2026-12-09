@@ -7,6 +7,9 @@
 
 ## Latest Shift Handoff
 
+### Cross-Lane Coordination Note (2026-12-09 — `P1` → `P5` & `P6`, `D-87` Curved Train Routes + Map-First Hero Layout)
+- Per explicit user visual feedback right after `PR #69/#70`, **`P1 (P1_Vlad)`** added `GET /api/public/trains/{train_number}/route` (`backend/public_api/{rail_graph.py,main.py}`, `tests/test_p5_public_live_radar.py`) so every Romanian train's teal route polyline follows the exact curved OSM rail-graph path used by `/api/public/live-radar` (zero pin-vs-route offset), removed the `10:15 Peak` button from App 2's consumer toolbar, moved the taller live `CorridorMap` (`Romania Radar` default) above `PositionStatusCard` as the app headline (`frontend/passenger/src/{App.tsx,components/CorridorMap.tsx,services/publicApi.ts,styles.css}`). Ongoing ownership remains with **`P5 (P5_Cici)`** and **`P6 (P6_Maria)`**.
+
 ### Zone 2 Live All-Romania Passenger Radar ("Infofer on Steroids") — `D-86` Split (2026-12-09, `P1` → `P5` & `P6`)
 - **Contract Frozen on `main` (`D-86`):** `PublicLiveRadarTrain` & `PublicLiveRadarResponse` (`contracts/schemas.py`, `extra="forbid"`, zero PII, strict 3-way provenance + `<=120s` GDPR TTL), `GET /api/public/live-radar` & `GET /api/public/rail-network` (`contracts/public_api.yaml`), offline fixture `contracts/fixtures/public_live_radar_demo.json`, and CI guard `test_d86_public_live_radar_contract_and_provenance_invariants`.
 - **Zero-Overlap Parallel Assignments:**

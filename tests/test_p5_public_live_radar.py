@@ -309,3 +309,19 @@ def test_d86_uses_bucharest_now_and_allows_default_date_replay_rehearsal(
     anchor = _pin(radar)
     assert anchor.service_date == date(2026, 12, 11)
     assert anchor.position_source == "DEMO_REPLAY"
+
+
+def test_d87_train_route_returns_curved_osm_rail_geometry_without_eo_fields(
+    offline_client: TestClient,
+) -> None:
+    response = offline_client.get("/api/public/trains/IC%20531/route")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["type"] == "Feature"
+    assert payload["geometry"]["type"] == "LineString"
+    coords = payload["geometry"]["coordinates"]
+    # Curved OSM path has far more vertices than the raw timetable stops
+    sched = offline_client.get("/api/public/trains/IC%20531").json()
+    assert len(coords) > len(sched["stops"]) * 2
+    assert set(payload["properties"].keys()) == {"train_number", "corridor_id"}
+    assert "s3_lst_c" not in json.dumps(payload)
