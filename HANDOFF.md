@@ -7,6 +7,9 @@
 
 ## Latest Shift Handoff
 
+### Cross-Lane Coordination Note (2026-12-09 — `P1` → `P2`, Daily EO Actions SAS Fix)
+- Per explicit user request to make `.github/workflows/daily-refresh.yml` succeed & auto-push from GitHub Actions, **`P1 (P1_Vlad)`** added cached multi-endpoint Planetary Computer SAS signing (`sign_planetary_computer_href`: `/token/{account}/{container}` -> `/token/{collection}` -> `/sign?href=...`, plus `Ocp-Apim-Subscription-Key` & `User-Agent`) in `pipeline/s3_backdrop.py` and wired it into `pipeline/corridors_d46.py`. Ongoing ownership of `pipeline/` remains with **`P2 (P2_David)`**.
+
 ### Cross-Lane Coordination Note (2026-12-08 — `P1` → `P6`, `D-82`)
 - Per explicit user request, **`P1 (P1_Vlad)`** enabled OpenStreetMap raster tiles by default in `frontend/passenger/src/components/CorridorMap.tsx` (`DEFAULT_USE_ONLINE_BASEMAP = true`, matching App 1 `D-66`) with automatic silent offline-canvas fallback on `offline` events / tile load errors (`14/14` Vitest + `vite build` green). Ongoing ownership of `frontend/passenger/` remains with **`P6 (P6_Maria)`**.
 

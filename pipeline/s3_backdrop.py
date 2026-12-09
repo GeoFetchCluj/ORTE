@@ -23,11 +23,13 @@ Scientific Guardrails (AGENTS.md):
 from __future__ import annotations
 
 import json
+import os
 import time
 import warnings
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
+from urllib.parse import quote, urlparse
 
 import httpx
 import numpy as np
@@ -125,6 +127,74 @@ def scale_s3_slstr_lst_to_celsius(
 
 
 RETRYABLE_HTTP_STATUS: frozenset[int] = frozenset({429, 500, 502, 503, 504})
+PLANETARY_COMPUTER_SAS_BASE: str = "https://planetarycomputer.microsoft.com/api/sas/v1"
+PC_USER_AGENT: str = "ORTE-ROSPIN-2026/1.0 (+https://github.com/GeoFetchCluj/ORTE)"
+_SAS_TOKEN_CACHE: dict[str, tuple[float, str]] = {}
+_SAS_CACHE_TTL_SEC: float = 1800.0
+
+
+def _pc_auth_headers() -> dict[str, str]:
+    """Return polite User-Agent plus optional Planetary Computer subscription key header."""
+    headers = {"User-Agent": PC_USER_AGENT}
+    sub_key = os.getenv("PC_SDK_SUBSCRIPTION_KEY", "").strip()
+    if sub_key:
+        headers["Ocp-Apim-Subscription-Key"] = sub_key
+    return headers
+
+
+def sign_planetary_computer_href(
+    client: httpx.Client,
+    href: str,
+    *,
+    collection: str | None = None,
+) -> str:
+    """Sign an Azure Blob href using Planetary Computer's official SAS endpoints with caching.
+
+    Tries (1) cached container/collection token, (2) `/api/sas/v1/token/{account}/{container}`
+    (the primary endpoint used by Microsoft's official `planetary-computer` SDK),
+    (3) `/api/sas/v1/token/{collection}`, and (4) `/api/sas/v1/sign?href=...`.
+    """
+    parsed = urlparse(href)
+    account = parsed.netloc.split(".")[0] if ".blob.core.windows.net" in parsed.netloc else ""
+    container = parsed.path.strip("/").split("/")[0] if parsed.path.strip("/") else ""
+    cache_key = f"{account}/{container}" if account and container else (collection or "")
+
+    now = time.monotonic()
+    if cache_key and cache_key in _SAS_TOKEN_CACHE:
+        exp, token = _SAS_TOKEN_CACHE[cache_key]
+        if now < exp:
+            sep = "&" if "?" in href else "?"
+            return f"{href}{sep}{token}"
+
+    headers = _pc_auth_headers()
+    token_urls: list[str] = []
+    if account and container:
+        token_urls.append(f"{PLANETARY_COMPUTER_SAS_BASE}/token/{account}/{container}")
+    if collection:
+        token_urls.append(f"{PLANETARY_COMPUTER_SAS_BASE}/token/{collection}")
+
+    last_exc: Exception | None = None
+    for tok_url in token_urls:
+        try:
+            resp = request_with_retry(
+                client, "GET", tok_url, max_attempts=3, base_delay_sec=1.0, headers=headers
+            )
+            token = str(resp.json()["token"])
+            if cache_key:
+                _SAS_TOKEN_CACHE[cache_key] = (now + _SAS_CACHE_TTL_SEC, token)
+            sep = "&" if "?" in href else "?"
+            return f"{href}{sep}{token}"
+        except (httpx.RequestError, httpx.HTTPStatusError) as exc:
+            last_exc = exc
+
+    sign_url = f"{PLANETARY_COMPUTER_SAS_BASE}/sign?href={quote(href, safe='')}"
+    try:
+        resp = request_with_retry(
+            client, "GET", sign_url, max_attempts=3, base_delay_sec=1.0, headers=headers
+        )
+        return str(resp.json()["href"])
+    except (httpx.RequestError, httpx.HTTPStatusError) as exc:
+        raise exc from last_exc
 
 
 def request_with_retry(
@@ -181,7 +251,7 @@ def fetch_s3_slstr_scene(
         return lst_path, geo_path, flg_path, metadata
 
     scene_dir.mkdir(parents=True, exist_ok=True)
-    with httpx.Client(timeout=timeout_sec) as client:
+    with httpx.Client(timeout=timeout_sec, headers=_pc_auth_headers()) as client:
         item_resp = request_with_retry(
             client,
             "GET",
@@ -190,9 +260,6 @@ def fetch_s3_slstr_scene(
         )
         item = item_resp.json()
 
-        tok_resp = request_with_retry(client, "GET", PLANETARY_COMPUTER_S3_SAS_URL)
-        sas_token = str(tok_resp.json()["token"])
-
         asset_map = (
             ("lst-in", lst_path),
             ("slstr-geodetic-in", geo_path),
@@ -200,7 +267,11 @@ def fetch_s3_slstr_scene(
         )
         for asset_key, dest_path in asset_map:
             if not dest_path.exists():
-                href = f"{item['assets'][asset_key]['href']}?{sas_token}"
+                href = sign_planetary_computer_href(
+                    client,
+                    str(item["assets"][asset_key]["href"]),
+                    collection=PLANETARY_COMPUTER_S3_COLLECTION,
+                )
                 resp = request_with_retry(client, "GET", href)
                 dest_path.write_bytes(resp.content)
 

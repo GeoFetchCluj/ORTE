@@ -49,7 +49,6 @@ from contracts.schemas import HazardObservation, RailSegment, SegmentThermalObse
 from pipeline.eo_open import (
     LANDSAT9_DELIVERED_GRID_M,
     LANDSAT9_NATIVE_RESOLUTION_M,
-    PLANETARY_COMPUTER_SAS_TOKEN_URL,
     PLANETARY_COMPUTER_STAC_URL,
     TARGET_METRIC_CRS,
     aggregate_segment_thermal_observations,
@@ -74,7 +73,11 @@ from pipeline.rail_network import (
     _compute_segment_baseline_speed,
     _parse_maxspeed_kmh,
 )
-from pipeline.s3_backdrop import request_with_retry
+from pipeline.s3_backdrop import (
+    PC_USER_AGENT,
+    request_with_retry,
+    sign_planetary_computer_href,
+)
 
 # ---------------------------------------------------------------------------
 # Canonical OSM Station Lists (aligned with CFR IR 1581 on M800 & IR 1661 on M500)
@@ -521,7 +524,11 @@ def _fetch_l9_scene_resilient(
     full_qa = full_dir / "QA_PIXEL.TIF"
     full_meta = full_dir / "item.json"
 
-    with httpx.Client(timeout=timeout_sec, follow_redirects=True) as client:
+    with httpx.Client(
+        timeout=timeout_sec,
+        follow_redirects=True,
+        headers={"User-Agent": PC_USER_AGENT},
+    ) as client:
         if full_meta.exists():
             item = json.loads(full_meta.read_text(encoding="utf-8"))
         else:
@@ -533,13 +540,14 @@ def _fetch_l9_scene_resilient(
             item = r_item.json()
             full_meta.write_text(json.dumps(item), encoding="utf-8")
 
-        tok_resp = request_with_retry(client, "GET", PLANETARY_COMPUTER_SAS_TOKEN_URL)
-        sas = str(tok_resp.json()["token"])
-
         for asset_key, dst in (("lwir11", full_st), ("qa_pixel", full_qa)):
             if dst.exists() and dst.stat().st_size > 100_000:
                 continue
-            href = f"{item['assets'][asset_key]['href']}?{sas}"
+            href = sign_planetary_computer_href(
+                client,
+                str(item["assets"][asset_key]["href"]),
+                collection="landsat-c2-l2",
+            )
             tmp_dst = dst.with_suffix(".part")
             with client.stream("GET", href) as r:
                 r.raise_for_status()
