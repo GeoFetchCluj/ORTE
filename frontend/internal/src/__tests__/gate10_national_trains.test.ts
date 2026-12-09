@@ -253,7 +253,7 @@ describe("Guardrail 3 / 1 wording — zero forbidden strings", () => {
 
   it("App wires the HUD, the pill, the card and the map layer", () => {
     const app = readFileSync(path.resolve(__dirname, "../App.tsx"), "utf8");
-    for (const s of ["<FleetHud", "<TrainsPill", "<TrainCard", "trains={fleet.trains}", "onSelectTrain={selectTrain}"]) expect(app).toContain(s);
+    for (const s of ["<FleetHud", "<TrainsPill", "<TrainCard", "trains={mapTrains}", "onSelectTrain={selectTrain}"]) expect(app).toContain(s);
   });
 });
 

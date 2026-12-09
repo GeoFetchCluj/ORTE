@@ -25,14 +25,15 @@ import {
 } from "./api/client";
 import { FIXTURE_HAZARDS } from "./data/fixtures";
 import { HazardsTab } from "./components/HazardsTab";
-import { IconPanel } from "./components/icons";
+import { IconLayers, IconPanel } from "./components/icons";
 import { InspectTab } from "./components/InspectTab";
+import { Popover } from "./components/Popover";
 import { CorridorProfileChart } from "./components/CorridorProfileChart";
 import { FleetHud, TrainCard, TrainsPill, useNationalTrains, useTrainSelection } from "./components/LiveTrains";
 import { TrainLookahead } from "./components/TrainLookahead";
 import { RouteTab } from "./components/RouteTab";
 import { Scoreboard } from "./components/Scoreboard";
-import { SimulateTab, type WhatIfPreset } from "./components/SimulateTab";
+import { SimulateTab, type SimStretches, type WhatIfPreset } from "./components/SimulateTab";
 import { ThermalMap, type ThermalMapHandle } from "./components/ThermalMap";
 import { Info, Prov } from "./components/ui";
 import {
@@ -97,7 +98,19 @@ import {
   type RailMapMode,
 } from "./lib/liveRail";
 import { T_NEUTRAL_DEFAULT_C } from "./lib/physics";
-import { DEFAULT_SHOW_TRAINS, PEAK_TIME, TRAIN_STYLE, isHhmm, trainKey, type TrainTimeMode } from "./lib/trains";
+import {
+  DEFAULT_FLEET_FILTER,
+  DEFAULT_SHOW_TRAINS,
+  PEAK_TIME,
+  TRAIN_STYLE,
+  countFleet,
+  filterFleet,
+  isHhmm,
+  trainKey,
+  type FleetFilter,
+  type TrainTimeMode,
+} from "./lib/trains";
+import { DEFAULT_SIM_TRAIN, flagshipCorridor, hotStretch, toStretch } from "./lib/simLink";
 import { buildBriefHtml, briefFilename, openBrief, rankPriorities } from "./lib/exportBrief";
 import { aheadSlice, capAheadRequest, corridorTrain, lookaheadStats, travelDirection } from "./lib/lookahead";
 import { buildProfile, orderSegments, trainKm } from "./lib/profile";
@@ -144,6 +157,7 @@ const TRAIN_NUMBER = "IRN 473";
 const ANALYSIS_CORRIDOR = "M300";
 
 type Tab = "inspect" | "simulate" | "hazards" | "route";
+const NAV_CORRIDORS: CorridorId[] = ["M300", "M800", "M500"];
 const TABS: { id: Tab; label: string }[] = [
   { id: "inspect", label: "Inspect" },
   { id: "hazards", label: "Hazards" },
@@ -216,6 +230,10 @@ export function App() {
   });
   const fleet = useNationalTrains(trainMode, trainTime);
   const trainSel = useTrainSelection();
+  /** D-83: Express (IC/IRN/IR) keeps the national map clean; one click shows every regional train. */
+  const [fleetFilter, setFleetFilter] = useState<FleetFilter>(DEFAULT_FLEET_FILTER);
+  /** D-83 any-train simulator: the train Step 1 + Step 2 run for (map click / lookahead auto-select it). */
+  const [simTrain, setSimTrain] = useState(DEFAULT_SIM_TRAIN);
   // D-76 3B: chart hover → map halo; lookahead → pre-filled HYPOTHETICAL What-If.
   const [hoverSegId, setHoverSegId] = useState<string | null>(null);
   const [whatIfPreset, setWhatIfPreset] = useState<WhatIfPreset | null>(null);
@@ -393,10 +411,6 @@ export function App() {
     [schedule, anchor, segments],
   );
   const anchorList = useMemo(() => [...anchorIds].sort(), [anchorIds]);
-  const anchorKm = useMemo(() => {
-    const list = segments.filter((s) => anchorIds.has(s.segment_id));
-    return list.length ? list.reduce((a, s) => a + (s.geom_dist_end_m - s.geom_dist_start_m), 0) / 1000 : null;
-  }, [segments, anchorIds]);
 
   const corridors = useMemo(
     () => corridorStatus(ok(corridorsLoad)?.data ?? [], allSegments),
@@ -553,6 +567,32 @@ export function App() {
     : "";
   const presetIds = tab === "simulate" && whatIfPreset ? whatIfPreset.req.restrictions.map((r) => r.segment_id) : [];
 
+  // --- D-83 fleet filter + any-train simulator context ------------------------------------------
+  const fleetCounts = useMemo(() => countFleet(fleet.trains), [fleet.trains]);
+  const mapTrains = useMemo(
+    () => filterFleet(fleet.trains, fleetFilter, { micro: mode !== "MACRO", activeCorridorId, keepKey: trainSel.selectedKey }),
+    [fleet.trains, fleetFilter, mode, activeCorridorId, trainSel.selectedKey],
+  );
+  const simPosition = useMemo(() => {
+    const same = fleet.trains.filter((t) => t.train_number === simTrain);
+    return same.find((t) => trainKey(t) === trainSel.selectedKey) ?? same.find((t) => t.segment_id) ?? same[0] ?? null;
+  }, [fleet.trains, simTrain, trainSel.selectedKey]);
+  const simCorridorId = simPosition ? simPosition.corridor_id : flagshipCorridor(simTrain);
+  const simStretches = useMemo<SimStretches>(() => {
+    if (tab !== "simulate" || !simCorridorId) return { ahead: null, hot: null };
+    const segs = allSegments.filter((s) => s.corridor_id === simCorridorId);
+    if (!segs.length) return { ahead: null, hot: null };
+    const ordered = orderSegments(segs);
+    let ahead = null;
+    if (simPosition?.segment_id && simPosition.corridor_id === simCorridorId) {
+      const idx = ordered.findIndex((s) => s.segment_id === simPosition.segment_id);
+      const slice = idx < 0 ? null : aheadSlice(ordered, simPosition.segment_id, travelDirection(ordered, idx, simPosition.bearing_deg), simPosition.progress_m);
+      ahead = slice ? toStretch(simCorridorId, slice.segments) : null;
+    }
+    const rows = buildProfile(segs, sceneObs, railOnMicro ? railIndex : null);
+    return { ahead, hot: hotStretch(simCorridorId, segs, new Map(rows.map((r) => [r.segment_id, r]))) };
+  }, [tab, simCorridorId, allSegments, simPosition, sceneObs, railOnMicro, railIndex]);
+
   const grayAnchorIds = useMemo(
     () => anchorList.filter((id) => thermalStatus(sceneObs.get(id)) !== "VALID"),
     [anchorList, sceneObs],
@@ -679,6 +719,7 @@ export function App() {
       setView("map");
       setStory(null);
       trainSel.setSelectedKey(trainKey(t));
+      setSimTrain(t.train_number);
       const seg = t.segment_id && allSegments.some((s) => s.segment_id === t.segment_id) ? t.segment_id : null;
       if (seg) {
         selectSegment(seg);
@@ -701,6 +742,7 @@ export function App() {
   /** D-76 lookahead → Simulate with the exact hot segments ahead pre-selected (HYPOTHETICAL). */
   const simulateCapAhead = useCallback(() => {
     if (!capRequest || !laTrain) return;
+    setSimTrain(laTrain.train_number);
     setWhatIfPreset({ req: capRequest, context: `ahead of ${laTrain.train_number} towards ${towards}`, nonce: Date.now() });
     setStory(null);
     setTab("simulate");
@@ -886,6 +928,27 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [runStory, view, trainSel]);
 
+  /** D-83 enterprise navigation: National Map · M300 · M800 · M500 · Metrics & Audit. */
+  const goNational = useCallback(() => {
+    setStory(null);
+    setView("map");
+    setSelectedId(null);
+    setSelectedMacroId(null);
+    setTab("inspect");
+    mapRef.current?.fitRomania();
+  }, []);
+  const goCorridor = useCallback(
+    (id: CorridorId) => {
+      const c = corridors.find((x) => x.corridor_id === id);
+      if (c) selectCorridor(c);
+    },
+    [corridors, selectCorridor],
+  );
+  const goMetrics = useCallback(() => {
+    setStory(null);
+    setView("scoreboard");
+  }, []);
+
   const changeRole = (r: StaffRole) => {
     setApiRole(r);
     setRoleState(getRole());
@@ -970,6 +1033,8 @@ export function App() {
         ? `${activeView.dates.join(" + ")} · ${activeView.sceneIds.length} scenes`
         : null;
 
+  const navNational = view === "map" && macro;
+
   return (
     <div className="app">
       {/* ---------------------------------------------------------------- command bar */}
@@ -979,26 +1044,101 @@ export function App() {
           <span className="brand-name">Rail Ops Console</span>
         </div>
 
-        <nav className="stories" aria-label="Guided story presets">
-          {STORIES.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              className={`story ${story === s.id ? "on" : ""}`}
-              onClick={() => runStory(s.id)}
-              title={`${s.hint} (key ${s.id})`}
-              aria-keyshortcuts={String(s.id)}
-              aria-current={story === s.id ? "step" : undefined}
-            >
-              <kbd className="story-n">{s.id}</kbd>
-              <span className="story-long">{s.label}</span>
-              <span className="story-short">{s.short}</span>
-            </button>
-          ))}
+        <nav className="nav" aria-label="Primary">
+          <button
+            type="button"
+            className={`nav-btn ${navNational ? "on" : ""}`}
+            aria-current={navNational ? "page" : undefined}
+            onClick={goNational}
+            title="All Romania: 12,126 km of rail on the 1 km Sentinel-3 heat layer"
+          >
+            National Map
+          </button>
+          <span className="nav-sep" aria-hidden="true" />
+          {NAV_CORRIDORS.map((id) => {
+            const on = view === "map" && !macro && activeCorridorId === id;
+            const c = corridors.find((x) => x.corridor_id === id);
+            return (
+              <button
+                key={id}
+                type="button"
+                className={`nav-btn nav-corridor ${on ? "on" : ""}`}
+                aria-current={on ? "page" : undefined}
+                disabled={!c}
+                onClick={() => goCorridor(id)}
+                title={c ? `${c.name} · 100 m Landsat 9 corridor` : `${id} loading`}
+              >
+                {id}
+              </button>
+            );
+          })}
+          <span className="nav-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className={`nav-btn ${view === "scoreboard" ? "on" : ""}`}
+            aria-current={view === "scoreboard" ? "page" : undefined}
+            onClick={goMetrics}
+            title="14-KPI verification scoreboard with methodology notes"
+          >
+            Metrics &amp; Audit
+          </button>
         </nav>
 
         <div className="topbar-right">
-          <FleetHud state={fleet} onJump={selectTrain} />
+          <Popover
+            className="cases"
+            buttonClass="cases-btn"
+            role="menu"
+            ariaLabel="Case studies"
+            title="Demo Day case studies (keys 1–5, Esc resets)"
+            label={
+              <>
+                Case Studies
+                {story !== null && <kbd className="cases-on">{story}</kbd>}
+                <span className="caret" aria-hidden="true" />
+              </>
+            }
+          >
+            {(close) => (
+              <ul className="cases-list">
+                {STORIES.map((s) => (
+                  <li key={s.id}>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`case-item ${story === s.id ? "on" : ""}`}
+                      aria-keyshortcuts={String(s.id)}
+                      aria-current={story === s.id ? "step" : undefined}
+                      onClick={() => {
+                        close();
+                        runStory(s.id);
+                      }}
+                    >
+                      <kbd className="story-n">{s.id}</kbd>
+                      <span className="case-text">
+                        <span className="case-label">{s.menu}</span>
+                        <span className="case-hint">{s.hint}</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+                <li className="cases-foot muted small">
+                  Keys <kbd>1</kbd>–<kbd>5</kbd> jump straight to a case · <kbd>Esc</kbd> resets
+                </li>
+              </ul>
+            )}
+          </Popover>
+          <FleetHud
+            state={fleet}
+            onJump={selectTrain}
+            filter={fleetFilter}
+            onFilter={setFleetFilter}
+            counts={fleetCounts}
+            mode={trainMode}
+            time={trainTime}
+            onMode={setTrainMode}
+            onTime={setTrainTime}
+          />
           <details className="status-menu">
             <summary className={`status status-${statusTone}`}>
               <span className="dot" aria-hidden="true" />
@@ -1114,7 +1254,7 @@ export function App() {
               fitReady={segmentsLoad.state === "ok" && trainLoad.state !== "loading"}
               onSelectSegment={selectSegment}
               hoverSegmentId={hoverSegId}
-              trains={fleet.trains}
+              trains={mapTrains}
               trainTtl={fleet.ttl}
               showTrains={showTrains}
               selectedTrainKey={trainSel.selectedKey}
@@ -1172,252 +1312,268 @@ export function App() {
           )}
 
           {view === "map" && (
-            <div className="overlay-bl">
-              <TrainsPill
-                show={showTrains}
-                onShow={setShowTrains}
-                mode={trainMode}
-                time={trainTime}
-                onMode={setTrainMode}
-                onTime={setTrainTime}
-                state={fleet}
-              />
-              <div className="pill controls-pill">
-                {macro ? (
+            <div className="map-layers">
+              <Popover
+                buttonClass="layers-btn"
+                ariaLabel="Map layers"
+                title="Trains, fleet filter, time of day and base layers"
+                label={
                   <>
-                    <div className="seg seg-mode" role="radiogroup" aria-label="National Sentinel-3 snapshot">
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={activeSnapshot === "archive"}
-                        className={activeSnapshot === "archive" ? "on" : ""}
-                        onClick={() => switchEpoch("archive")}
-                        title="Frozen 9 July 2024 summer heatwave Sentinel-3 1 km pass (OBSERVED)"
-                      >
-                        9 Jul 2024
-                      </button>
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={activeSnapshot === "recent"}
-                        aria-disabled={!recentNationalAvailable}
-                        className={activeSnapshot === "recent" ? "on" : ""}
-                        onClick={() => switchEpoch("recent")}
-                        title={
-                          recentNationalAvailable
-                            ? `Daily-pulled latest Sentinel-3 1 km pass${recentShortDate ? ` (${recentShortDate})` : ""} (OBSERVED)`
-                            : RECENT_S3_UNAVAILABLE_HINT
-                        }
-                      >
-                        Latest S3{recentShortDate ? ` · ${recentShortDate}` : ""}
-                      </button>
-                    </div>
-                    <span className="pill-sep" />
-                    <label className="pill-toggle">
-                      <input
-                        type="checkbox"
-                        checked={showBackdrop}
-                        disabled={!backdrop}
-                        onChange={(e) => setShowBackdrop(e.target.checked)}
-                      />
-                      1 km S3 satellite field
-                    </label>
-                    <span className="pill-sep" />
+                    <IconLayers />
+                    Layers
+                    <span className="caret" aria-hidden="true" />
+                  </>
+                }
+              >
+                {() => (
+                  <div className="layers-pop">
+                    <TrainsPill
+                      show={showTrains}
+                      onShow={setShowTrains}
+                      mode={trainMode}
+                      time={trainTime}
+                      onMode={setTrainMode}
+                      onTime={setTrainTime}
+                      state={fleet}
+                      filter={fleetFilter}
+                      onFilter={setFleetFilter}
+                      counts={fleetCounts}
+                      shown={mapTrains.length}
+                    />
+                    <section className="layers-sec" aria-label="Base layers">
+                      {macro && (
+                        <label className="pill-toggle" title={backdrop ? "Raw 1 km Sentinel-3 LST raster under the rails (cloud cells stay transparent)" : "1 km raster not available"}>
+                          <input
+                            type="checkbox"
+                            checked={showBackdrop}
+                            disabled={!backdrop}
+                            onChange={(e) => setShowBackdrop(e.target.checked)}
+                          />
+                          1 km S3 satellite field
+                        </label>
+                      )}
+                      <label className="pill-toggle" title="Online OpenStreetMap tiles. Keep off for airplane-mode demos.">
+                        <input type="checkbox" checked={basemap} onChange={(e) => setBasemap(e.target.checked)} />
+                        Online basemap
+                      </label>
+                    </section>
+                    {!macro && (
+                      <section className="layers-sec layers-jump" aria-label="Jump to">
+                        <span className="layers-k">Jump to</span>
+                        <button type="button" className="pill-btn" onClick={() => mapRef.current?.flyToSegments(activeSegments.map((x) => x.segment_id))}>
+                          Whole {activeCorridorId}
+                        </button>
+                        {activeCorridorId === ANALYSIS_CORRIDOR && (
+                          <button type="button" className="pill-btn" onClick={() => mapRef.current?.flyToSegments(anchorList, { maxZoom: 12.5 })}>
+                            Brazi–Buftea
+                          </button>
+                        )}
+                        <button type="button" className="pill-btn" onClick={() => mapRef.current?.fitRomania()}>
+                          Romania
+                        </button>
+                      </section>
+                    )}
+                  </div>
+                )}
+              </Popover>
+            </div>
+          )}
+
+          {view === "map" && (
+            <div className="overlay-bl">
+              <div className="pill map-bar">
+                {macro ? (
+                  <div className="seg seg-mode" role="radiogroup" aria-label="National Sentinel-3 snapshot">
                     <button
                       type="button"
-                      className="pill-btn"
-                      onClick={() => {
-                        setStory(null);
-                        mapRef.current?.flyToSegments(anchorList, { maxZoom: 12.5 });
-                      }}
+                      role="radio"
+                      aria-checked={activeSnapshot === "archive"}
+                      className={activeSnapshot === "archive" ? "on" : ""}
+                      onClick={() => switchEpoch("archive")}
+                      title="Frozen 9 July 2024 summer heatwave Sentinel-3 1 km pass (OBSERVED)"
                     >
-                      Zoom to Brazi–Buftea
+                      9 Jul 2024
                     </button>
-                  </>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={activeSnapshot === "recent"}
+                      aria-disabled={!recentNationalAvailable}
+                      className={activeSnapshot === "recent" ? "on" : ""}
+                      onClick={() => switchEpoch("recent")}
+                      title={
+                        recentNationalAvailable
+                          ? `Daily-pulled latest Sentinel-3 1 km pass${recentShortDate ? ` (${recentShortDate})` : ""} (OBSERVED)`
+                          : RECENT_S3_UNAVAILABLE_HINT
+                      }
+                    >
+                      Latest S3{recentShortDate ? ` · ${recentShortDate}` : ""}
+                    </button>
+                  </div>
                 ) : (
                   <>
-                    <div className="seg seg-mode" role="radiogroup" aria-label="What colours the corridor">
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={!railToday}
-                        className={!railToday ? "on" : ""}
-                        onClick={() => setRailMode("SATELLITE")}
-                        title="Archived Landsat 9 corridor surface temperature (OBSERVED)"
+                  <div className="seg seg-mode" role="radiogroup" aria-label="What colours the corridor">
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={!railToday}
+                      className={!railToday ? "on" : ""}
+                      onClick={() => setRailMode("SATELLITE")}
+                      title="Archived Landsat 9 corridor surface temperature (OBSERVED)"
+                    >
+                      Satellite <span className="seg-prov prov-obs">OBSERVED</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={railToday}
+                      aria-disabled={!railAvailable}
+                      className={railToday ? "on" : ""}
+                      onClick={() => {
+                        if (!railAvailable) return;
+                        setRailMode("RAIL_TODAY");
+                        setStory(null);
+                      }}
+                      title={railAvailable ? "Today's modeled rail steel temperature from live weather (MODELED)" : RAIL_TODAY_OFFLINE_HINT}
+                    >
+                      Today · Rail <span className="seg-prov prov-mod">MODELED</span>
+                    </button>
+                  </div>
+                  {!railToday && (
+                    <>
+                      <div className="seg" role="radiogroup" aria-label="Satellite pass">
+                        {(["DAY", "NIGHT"] as PassType[]).map((pt) => (
+                          <button
+                            key={pt}
+                            type="button"
+                            role="radio"
+                            aria-checked={passType === pt}
+                            className={passType === pt ? "on" : ""}
+                            onClick={() => setPassType(pt)}
+                          >
+                            {pt === "DAY" ? "Day" : "Night"}
+                          </button>
+                        ))}
+                      </div>
+                      <select
+                        className="scene-select"
+                        value={sceneId ?? ""}
+                        onChange={(e) => selectScene(e.target.value || null)}
+                        disabled={!scenes.length}
+                        aria-label={`Landsat 9 scene for ${activeCorridorId}`}
+                        title={sceneId === UNION_VIEW ? activeView.sceneIds.join("\n") : scene?.scene_id}
                       >
-                        Satellite <span className="seg-prov prov-obs">OBSERVED</span>
-                      </button>
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={railToday}
-                        aria-disabled={!railAvailable}
-                        className={railToday ? "on" : ""}
-                        onClick={() => {
-                          if (!railAvailable) return;
-                          setRailMode("RAIL_TODAY");
-                          setStory(null);
-                        }}
-                        title={railAvailable ? "Today's modeled rail steel temperature from live weather (MODELED)" : RAIL_TODAY_OFFLINE_HINT}
-                      >
-                        Today · Rail <span className="seg-prov prov-mod">MODELED</span>
-                      </button>
-                    </div>
-                    {!railToday && (
-                      <>
-                        <div className="seg" role="radiogroup" aria-label="Satellite pass">
-                          {(["DAY", "NIGHT"] as PassType[]).map((pt) => (
-                            <button
-                              key={pt}
-                              type="button"
-                              role="radio"
-                              aria-checked={passType === pt}
-                              className={passType === pt ? "on" : ""}
-                              onClick={() => setPassType(pt)}
-                            >
-                              {pt === "DAY" ? "Day" : "Night"}
-                            </button>
-                          ))}
-                        </div>
-                        <select
-                          className="scene-select"
-                          value={sceneId ?? ""}
-                          onChange={(e) => selectScene(e.target.value || null)}
-                          disabled={!scenes.length}
-                          aria-label={`Landsat 9 scene for ${activeCorridorId}`}
-                          title={sceneId === UNION_VIEW ? activeView.sceneIds.join("\n") : scene?.scene_id}
-                        >
-                          {!scenes.length && <option value="">No {passType.toLowerCase()} scenes</option>}
-                          {recentList.length ? (
-                            <>
-                              <optgroup label="Summer 2024 heatwave archive">
-                                {archiveList.length > 1 && (
-                                  <option value={UNION_VIEW}>
-                                    {unionLabel(scenes, summarizeView(viewIndex(observations, activeCorridorId, UNION_VIEW)))}
-                                  </option>
-                                )}
-                                {archiveList.map((s) => (
-                                  <option key={s.scene_id} value={s.scene_id}>
-                                    {sceneLabel(s)}
-                                  </option>
-                                ))}
-                              </optgroup>
-                              <optgroup label="Recent · daily pull">
-                                {recentList.map((s) => (
-                                  <option key={s.scene_id} value={s.scene_id}>
-                                    {sceneLabel(s)}
-                                  </option>
-                                ))}
-                              </optgroup>
-                            </>
-                          ) : (
-                            <>
+                        {!scenes.length && <option value="">No {passType.toLowerCase()} scenes</option>}
+                        {recentList.length ? (
+                          <>
+                            <optgroup label="Summer 2024 heatwave archive">
                               {archiveList.length > 1 && (
                                 <option value={UNION_VIEW}>
                                   {unionLabel(scenes, summarizeView(viewIndex(observations, activeCorridorId, UNION_VIEW)))}
                                 </option>
                               )}
-                              {scenes.map((s) => (
+                              {archiveList.map((s) => (
                                 <option key={s.scene_id} value={s.scene_id}>
                                   {sceneLabel(s)}
                                 </option>
                               ))}
-                            </>
-                          )}
-                        </select>
-                      </>
-                    )}
-                    <span className="pill-sep" />
-                    <button type="button" className="pill-btn" onClick={() => mapRef.current?.flyToSegments(anchorList, { maxZoom: 12.5 })}>
-                      Brazi–Buftea
-                    </button>
-                    <button
-                      type="button"
-                      className="pill-btn"
-                      onClick={() => mapRef.current?.flyToSegments(activeSegments.map((x) => x.segment_id))}
-                    >
-                      Whole {activeCorridorId}
-                    </button>
-                    <button type="button" className="pill-btn" onClick={() => mapRef.current?.fitRomania()}>
-                      Romania
-                    </button>
+                            </optgroup>
+                            <optgroup label="Recent · daily pull">
+                              {recentList.map((s) => (
+                                <option key={s.scene_id} value={s.scene_id}>
+                                  {sceneLabel(s)}
+                                </option>
+                              ))}
+                            </optgroup>
+                          </>
+                        ) : (
+                          <>
+                            {archiveList.length > 1 && (
+                              <option value={UNION_VIEW}>
+                                {unionLabel(scenes, summarizeView(viewIndex(observations, activeCorridorId, UNION_VIEW)))}
+                              </option>
+                            )}
+                            {scenes.map((s) => (
+                              <option key={s.scene_id} value={s.scene_id}>
+                                {sceneLabel(s)}
+                              </option>
+                            ))}
+                          </>
+                        )}
+                      </select>
+                    </>
+                  )}
                   </>
                 )}
-                <span className="pill-sep" />
-                <label className="pill-toggle" title="Online OpenStreetMap tiles. Keep off for airplane-mode demos.">
-                  <input type="checkbox" checked={basemap} onChange={(e) => setBasemap(e.target.checked)} />
-                  Online basemap
-                </label>
-              </div>
-
-              {macro ? (
-                <div className="pill legend-pill" aria-label="Map legend">
-                  <span className="lg-title">Railway surface °C · 1 km</span>
-                  <span className="lg-ramp-wrap">
-                    <span className="lg-ramp" style={{ background: rampGradient(nationalRamp) }} />
-                    <span className="lg-ticks num">
-                      <span>≤{nationalRamp[0][0]}</span>
-                      <span>{Math.round(nationalRamp[2][0])}</span>
-                      <span>≥{nationalRamp[nationalRamp.length - 1][0]}</span>
+                {macro ? (
+                  <div className="map-legend" aria-label="Map legend">
+                    <span className="lg-title">
+                      Railway surface °C · 1 km <Prov tag="OBSERVED" />
                     </span>
-                  </span>
-                  <span className="lg-item">
-                    <span className="lg-dash" style={{ color: INSUFFICIENT_GRAY }} aria-hidden="true" />
-                    {INSUFFICIENT_LABEL} (&lt; 50 % clear sky)
-                  </span>
-                  {natMeta.national_rail_median_lst_c !== null && (
-                    <span className="lg-item lg-opt num">median {natMeta.national_rail_median_lst_c.toFixed(1)} °C</span>
-                  )}
-                  {networkKm ? <span className="lg-item lg-opt num">≈ {Math.round(networkKm).toLocaleString("en-US")} km</span> : null}
-                  <Info label="About the national rail heat layer">
-                    Every railway in Romania, cut into ~4 km stretches and coloured by the 1 km native Sentinel-3 SLSTR land
-                    surface temperature of its corridor (9 July 2024 day pass). It is the ground surface around the track, not
-                    measured steel rail temperature. Stretches under &lt; 50 % clear sky are GRAY and dashed: no value is
-                    shown or guessed. Hover any line for its reading; click it to inspect. Turn on the 1 km S3 satellite field
-                    to see the raw raster underneath (cloud cells stay transparent). Zoom past 8.5 for 100 m Landsat 9.
-                  </Info>
-                </div>
-              ) : railToday ? (
-                <div className="pill legend-pill" aria-label="Map legend">
-                  <span className="lg-title">
-                    {LIVE_RAIL_LEGEND_TITLE} <Prov tag="MODELED" />
-                  </span>
-                  {LIVE_RAIL_LEGEND.map((l) => (
-                    <span className="lg-item" key={l.key}>
-                      <span className="lg-swatch" style={{ background: l.background }} aria-hidden="true" />
-                      <span className="num">{l.label}</span>
+                    <span className="lg-ramp-wrap">
+                      <span className="lg-ramp" style={{ background: rampGradient(nationalRamp) }} />
+                      <span className="lg-ticks num">
+                        <span>≤{nationalRamp[0][0]}</span>
+                        <span>{Math.round(nationalRamp[2][0])}</span>
+                        <span>≥{nationalRamp[nationalRamp.length - 1][0]}</span>
+                      </span>
                     </span>
-                  ))}
-                  <span className="lg-item lg-opt">live Open-Meteo · never satellite LST</span>
-                  <Info label="About today's modeled rail map">{LIVE_RAIL_NOTE}</Info>
-                </div>
-              ) : (
-                <div className="pill legend-pill" aria-label="Map legend">
-                  <span className="lg-title">Corridor surface °C</span>
-                  <span className="lg-ramp-wrap">
-                    <span className="lg-ramp" style={{ background: rampGradient(corridorRamp) }} />
-                    <span className="lg-ticks num">
-                      <span>≤{Math.round(corridorRamp[0][0])}</span>
-                      <span>{Math.round(corridorRamp[2][0])}</span>
-                      <span>≥{Math.round(corridorRamp[corridorRamp.length - 1][0])}</span>
+                    <span className="lg-item lg-gray" title="< 50 % clear sky: no value is shown or guessed">
+                      <span className="lg-dash" style={{ color: INSUFFICIENT_GRAY }} aria-hidden="true" />
+                      {INSUFFICIENT_LABEL} <span className="lg-opt">(&lt; 50 % clear)</span>
                     </span>
-                  </span>
-                  <span className="lg-item">
-                    <span className="lg-dash" style={{ color: INSUFFICIENT_GRAY }} aria-hidden="true" />
-                    {INSUFFICIENT_LABEL} (&lt; 50 % clear sky)
-                  </span>
-                  <span className="lg-item">
-                    <span className="lg-halo lg-shared" aria-hidden="true" />
-                    Shares a 100 m pixel
-                  </span>
-                  {focusIds.length > 0 && (
+                    <Info label="About the national rail heat layer">
+                      Every railway in Romania, cut into ~4 km stretches and coloured by the 1 km native Sentinel-3 SLSTR land
+                      surface temperature of its corridor (9 July 2024 day pass). It is the ground surface around the track, not
+                      measured steel rail temperature. Stretches under &lt; 50 % clear sky are GRAY and dashed: no value is
+                      shown or guessed. Hover any line for its reading; click it to inspect. Turn on the 1 km S3 satellite field
+                      to see the raw raster underneath (cloud cells stay transparent). Zoom past 8.5 for 100 m Landsat 9.
+                    </Info>
+                  </div>
+                ) : railToday ? (
+                  <div className="map-legend" aria-label="Map legend">
+                    <span className="lg-title">
+                      {LIVE_RAIL_LEGEND_TITLE} <Prov tag="MODELED" />
+                    </span>
+                    {LIVE_RAIL_LEGEND.map((l) => (
+                      <span className="lg-item" key={l.key}>
+                        <span className="lg-swatch" style={{ background: l.background }} aria-hidden="true" />
+                        <span className="num">{l.label}</span>
+                      </span>
+                    ))}
+                    <span className="lg-item lg-opt">live Open-Meteo · never satellite LST</span>
+                    <Info label="About today's modeled rail map">{LIVE_RAIL_NOTE}</Info>
+                  </div>
+                ) : (
+                  <div className="map-legend" aria-label="Map legend">
+                    <span className="lg-title">
+                      Corridor surface °C · 100 m <Prov tag="OBSERVED" />
+                    </span>
+                    <span className="lg-ramp-wrap">
+                      <span className="lg-ramp" style={{ background: rampGradient(corridorRamp) }} />
+                      <span className="lg-ticks num">
+                        <span>≤{Math.round(corridorRamp[0][0])}</span>
+                        <span>{Math.round(corridorRamp[2][0])}</span>
+                        <span>≥{Math.round(corridorRamp[corridorRamp.length - 1][0])}</span>
+                      </span>
+                    </span>
+                    <span className="lg-item lg-gray" title="< 50 % clear sky: no value is shown or guessed">
+                      <span className="lg-dash" style={{ color: INSUFFICIENT_GRAY }} aria-hidden="true" />
+                      {INSUFFICIENT_LABEL} <span className="lg-opt">(&lt; 50 % clear)</span>
+                    </span>
                     <span className="lg-item">
-                      <span className="lg-halo lg-focus" aria-hidden="true" />
-                      {story === 3 ? "GRAY on Brazi–Buftea" : hazardFilter ? FILTER_LABEL[hazardFilter] : "Focus"}
+                      <span className="lg-halo lg-shared" aria-hidden="true" />
+                      Shares a 100 m pixel
                     </span>
-                  )}
-                </div>
-              )}
+                    {focusIds.length > 0 && (
+                      <span className="lg-item">
+                        <span className="lg-halo lg-focus" aria-hidden="true" />
+                        {story === 3 ? "GRAY on Brazi–Buftea" : hazardFilter ? FILTER_LABEL[hazardFilter] : "Focus"}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -1495,9 +1651,13 @@ export function App() {
             {tab === "simulate" && (
               <SimulateTab
                 role={role}
-                selectedSegmentId={selectedId}
-                anchorKm={anchorKm}
-                anchorFirstSegmentId={anchorList[0] ?? null}
+                trains={fleet.trains}
+                simTrain={simTrain}
+                onSimTrain={setSimTrain}
+                simPosition={simPosition}
+                simCorridorId={simCorridorId}
+                stretches={simStretches}
+                customSegmentId={selectedId ?? (simCorridorId === ANALYSIS_CORRIDOR ? anchorList[0] : null) ?? "CUSTOM_STRETCH"}
                 preset={whatIfPreset}
                 onClearPreset={() => setWhatIfPreset(null)}
               />

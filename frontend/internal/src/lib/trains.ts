@@ -245,3 +245,53 @@ export function trainTooltipHtml(t: NationalTrainPosition, ttl: number | null): 
     `<div class="tip-foot"><span class="tip-prov tip-prov-${st.cls}">${st.label}</span></div>`
   );
 }
+
+// --- D-83 fleet filter: Express (IC/IR/IRN) vs All trains ------------------------------------------
+
+/**
+ * At national zoom ~1,230 pins would bury the glowing thermal rails, so the map opens on the
+ * long-distance express fleet. One click on `All trains` adds every regional (R / RE / RM) train.
+ * Filtering only hides timetable pins: provenance, TTL and positions are never touched.
+ */
+export type FleetFilter = "EXPRESS" | "ALL";
+export const DEFAULT_FLEET_FILTER: FleetFilter = "EXPRESS";
+/** Long-distance CFR categories (CFR XML spells IR-N / I-C with a dash: normalised away). */
+export const EXPRESS_CATEGORIES: ReadonlySet<string> = new Set(["IC", "ICN", "IR", "IRN", "EC", "EN"]);
+
+export const normCategory = (c: string | null | undefined) => (c ?? "").replace(/[^A-Za-z]/g, "").toUpperCase();
+export const isExpress = (t: Pick<NationalTrainPosition, "train_category">) => EXPRESS_CATEGORIES.has(normCategory(t.train_category));
+
+export interface FleetFilterContext {
+  /** 100 m corridor view (zoom ≥ 8.5): every train on the active corridor is shown. */
+  micro: boolean;
+  activeCorridorId: string | null;
+  /** The selected train always stays on the map, whatever the filter. */
+  keepKey?: string | null;
+}
+
+/**
+ * Express keeps: IC/IR/IRN trains, every live-bridged pin (OBSERVED GPS / HYPOTHETICAL replay),
+ * every anchor train, the selected train, and, in the 100 m view, all trains on the open corridor.
+ */
+export function filterFleet(trains: NationalTrainPosition[], filter: FleetFilter, ctx: FleetFilterContext): NationalTrainPosition[] {
+  if (filter === "ALL") return trains;
+  return trains.filter(
+    (t) =>
+      isExpress(t) ||
+      isBridged(t) ||
+      t.is_anchor_train ||
+      (ctx.keepKey != null && trainKey(t) === ctx.keepKey) ||
+      (ctx.micro && ctx.activeCorridorId != null && t.corridor_id === ctx.activeCorridorId),
+  );
+}
+
+export interface FleetCounts {
+  all: number;
+  express: number;
+  regional: number;
+}
+
+export function countFleet(trains: NationalTrainPosition[]): FleetCounts {
+  const express = trains.filter(isExpress).length;
+  return { all: trains.length, express, regional: trains.length - express };
+}
