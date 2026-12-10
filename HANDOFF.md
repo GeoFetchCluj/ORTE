@@ -7,6 +7,9 @@
 
 ## Latest Shift Handoff
 
+### Cross-Lane Coordination Note (2026-12-10 — `P1` → `P4`, Remove Navbar Role Switcher)
+- Per explicit user UX feedback right before Demo Day, **`P1 (P1_Vlad)`** removed the exposed `Role` dropdown (`viewer` / `analyst` / `admin`) from the top bar of `frontend/internal/src/App.tsx` (and updated the slice anchor in `gate9_national_snapshot.test.ts`) so the console header stays clean and avoids giving judges the false impression that users can self-escalate roles in the UI. Backend `:8001` NIS2 RBAC remains 100% active (`getRole()` defaults to `custom` when `VITE_INTERNAL_API_TOKEN` is set, else `analyst`). Ongoing ownership of `frontend/internal/` remains with **`P4 (P4_Gurita)`**.
+
 ### Cross-Lane Coordination Note (2026-12-09 — `P1` → `P5` & `P6`, `D-87` Curved Train Routes + Map-First Hero Layout)
 - Per explicit user visual feedback right after `PR #69/#70`, **`P1 (P1_Vlad)`** added `GET /api/public/trains/{train_number}/route` (`backend/public_api/{rail_graph.py,main.py}`, `tests/test_p5_public_live_radar.py`) so every Romanian train's teal route polyline follows the exact curved OSM rail-graph path used by `/api/public/live-radar` (zero pin-vs-route offset), removed the `10:15 Peak` button from App 2's consumer toolbar, moved the taller live `CorridorMap` (`Romania Radar` default) above `PositionStatusCard` as the app headline (`frontend/passenger/src/{App.tsx,components/CorridorMap.tsx,services/publicApi.ts,styles.css}`). Ongoing ownership remains with **`P5 (P5_Cici)`** and **`P6 (P6_Maria)`**.
 
