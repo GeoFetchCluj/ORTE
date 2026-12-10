@@ -49,3 +49,13 @@ export function IconLayers() {
     </svg>
   );
 }
+
+/** Search: magnifier. */
+export function IconSearch() {
+  return (
+    <svg {...base}>
+      <circle cx="7" cy="7" r="4.25" />
+      <path d="M10.2 10.2L13.5 13.5" />
+    </svg>
+  );
+}
