@@ -295,3 +295,119 @@ export function countFleet(trains: NationalTrainPosition[]): FleetCounts {
   const express = trains.filter(isExpress).length;
   return { all: trains.length, express, regional: trains.length - express };
 }
+
+// --- D-88 universal active-train search (App 1 `Trains` tab) -------------------------------------
+
+/**
+ * Dispatchers type the way they speak: `bucuresti`, `brasov`, `ic531`. Folding strips every
+ * combining mark after NFD, so `ș ş ț ţ ă â î ő` all match their plain Latin letter.
+ */
+export const foldText = (s: string | null | undefined) =>
+  (s ?? "")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+
+/** `IC 531`, `ic531`, `IC-531` all fold to `ic531`. */
+const compact = (s: string | null | undefined) => foldText(s).replace(/[^a-z0-9]/g, "");
+const digitsOf = (s: string) => s.replace(/\D/g, "");
+
+export type TrainSearchFilter = "ALL" | "EXPRESS" | "REGIONAL" | "LIVE";
+export const TRAIN_SEARCH_FILTERS: { id: TrainSearchFilter; label: string; title: string }[] = [
+  { id: "ALL", label: "All", title: "Every active train" },
+  { id: "EXPRESS", label: "Express (IC/IRN/IR)", title: "Long-distance IC / ICN / IR / IRN / EC / EN" },
+  { id: "REGIONAL", label: "Regional (R)", title: "Regional R / RE / RM trains" },
+  { id: "LIVE", label: "Live Bridged", title: "OBSERVED passenger GPS or HYPOTHETICAL Demo Replay (≤ 120 s RAM TTL)" },
+];
+/** Rows rendered at once: the list stays scannable; the count says how many more match. */
+export const TRAIN_SEARCH_LIMIT = 25;
+export const TRAIN_SEARCH_PLACEHOLDER = "Search active trains by number, city, station, or corridor (e.g. IC 531, Cluj, M800)…";
+
+export function matchesTrainFilter(t: NationalTrainPosition, f: TrainSearchFilter): boolean {
+  if (f === "EXPRESS") return isExpress(t);
+  if (f === "REGIONAL") return !isExpress(t);
+  if (f === "LIVE") return isBridged(t);
+  return true;
+}
+
+export function countTrainFilters(trains: NationalTrainPosition[]): Record<TrainSearchFilter, number> {
+  const out: Record<TrainSearchFilter, number> = { ALL: 0, EXPRESS: 0, REGIONAL: 0, LIVE: 0 };
+  for (const t of trains) for (const { id } of TRAIN_SEARCH_FILTERS) if (matchesTrainFilter(t, id)) out[id] += 1;
+  return out;
+}
+
+/** Number typed first: `473`, `irn 4`, `IC531` prefix-match the train number. */
+export function trainNumberPrefix(t: Pick<NationalTrainPosition, "train_number">, query: string): boolean {
+  const q = compact(query);
+  if (!q) return false;
+  const n = compact(t.train_number);
+  return n.startsWith(q) || (/^\d+$/.test(q) && digitsOf(n).startsWith(q));
+}
+
+const haystack = (t: NationalTrainPosition) =>
+  [t.train_number, t.origin, t.destination, t.prev_station, t.next_station, t.corridor_id ?? ""].map(foldText).join(" | ");
+
+/** Every word of the query must appear in one of the searchable fields (number, cities, stations, corridor). */
+function matchesQuery(t: NationalTrainPosition, query: string): boolean {
+  const words = foldText(query).split(" ").filter(Boolean);
+  if (!words.length) return true;
+  if (trainNumberPrefix(t, query)) return true;
+  // `473`, `IC 531`, `M800`: a number-shaped query matches train numbers (or a corridor id) only,
+  // so `IC 531` never pulls in `IR 1531` via a station that happens to contain "ic".
+  const q = compact(query);
+  if (/^\d+$/.test(q)) return false;
+  if (/^[a-z]{1,3}\d+$/.test(q)) return compact(t.corridor_id).startsWith(q);
+  const hay = haystack(t);
+  const hayCompact = hay.replace(/[^a-z0-9|]/g, "");
+  return words.every((w) => hay.includes(w) || hayCompact.includes(w.replace(/[^a-z0-9]/g, "")));
+}
+
+const trainNumberValue = (n: string) => {
+  const d = digitsOf(n);
+  return d ? Number(d) : Number.POSITIVE_INFINITY;
+};
+
+/**
+ * D-88: diacritic- and case-insensitive search over the active fleet. Order: train-number prefix
+ * matches, then live-bridged pins (GPS before Demo Replay), then anchor trains, then numeric train
+ * number. Pure: it never relabels, re-positions or drops a pin beyond the query and filter.
+ */
+export function searchActiveTrains(trains: NationalTrainPosition[], query: string, filter: TrainSearchFilter = "ALL"): NationalTrainPosition[] {
+  const rank = (t: NationalTrainPosition) => [
+    trainNumberPrefix(t, query) ? 0 : 1,
+    t.position_source === "GPS_AGGREGATED" ? 0 : t.position_source === "DEMO_REPLAY" ? 1 : 2,
+    t.is_anchor_train ? 0 : 1,
+    trainNumberValue(t.train_number),
+  ];
+  return trains
+    .filter((t) => matchesTrainFilter(t, filter) && matchesQuery(t, query))
+    .map((t) => ({ t, r: rank(t) }))
+    .sort((a, b) => {
+      for (let i = 0; i < a.r.length; i++) if (a.r[i] !== b.r[i]) return a.r[i] - b.r[i];
+      return a.t.train_number.localeCompare(b.t.train_number) || a.t.service_date.localeCompare(b.t.service_date);
+    })
+    .map((x) => x.t);
+}
+
+/** Short category chip (`IC`, `IRN`, `R`): the CFR rank, dash stripped. */
+export const rankLabel = (t: Pick<NationalTrainPosition, "train_category" | "train_number">) =>
+  normCategory(t.train_category) || t.train_number.split(" ")[0].toUpperCase();
+
+/** The three deep 100 m corridors App 1 can show thermal context for. */
+export const DEEP_CORRIDORS: ReadonlySet<string> = new Set(["M300", "M800", "M500"]);
+
+/** Inspector badge: plain-language source + the strict provenance tag (Guardrail 2). */
+export const TRAIN_SOURCE_BADGE: Record<NationalTrainSourceType, string> = {
+  TIMETABLE_INTERPOLATED: "Timetable",
+  GPS_AGGREGATED: "Live Passenger GPS",
+  DEMO_REPLAY: "Demo Replay",
+};
+
+const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+export function compassPoint(bearingDeg: number): string {
+  if (!Number.isFinite(bearingDeg)) return "—";
+  const b = ((bearingDeg % 360) + 360) % 360;
+  return COMPASS[Math.round(b / 45) % 8];
+}

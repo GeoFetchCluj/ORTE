@@ -28,6 +28,7 @@ import {
 } from "../lib/trains";
 import type { NationalTrainPosition, NationalTrainsResponse } from "../types/contracts";
 import { TRAIN_GLYPH_SVG } from "../lib/trainIcon";
+import { IconSearch } from "./icons";
 import { Popover } from "./Popover";
 import { Info, Prov } from "./ui";
 
@@ -384,6 +385,7 @@ export function TrainCard({
 export function FleetHud({
   state,
   onJump,
+  onSearch,
   filter,
   onFilter,
   counts,
@@ -394,6 +396,8 @@ export function FleetHud({
 }: {
   state: FleetState;
   onJump: (t: NationalTrainPosition) => void;
+  /** D-88: jump to the Trains tab with the active-train search focused. */
+  onSearch?: () => void;
   filter: FleetFilter;
   onFilter: (f: FleetFilter) => void;
   counts: FleetCounts;
@@ -433,6 +437,17 @@ export function FleetHud({
           </div>
         )}
       </Popover>
+      {onSearch && (
+        <button
+          type="button"
+          className="fh-search"
+          aria-label="Search any active train (Trains tab)"
+          title="Search any active train · /"
+          onClick={onSearch}
+        >
+          <IconSearch />
+        </button>
+      )}
       {live && (
         <button
           type="button"

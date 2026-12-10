@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { NotFoundError, fetchTrain, type DataOrigin } from "../api/client";
 import { addDays, stopDayOffset } from "../lib/schedule";
-import type { CorridorCatalogEntry, InternalTrainDetail } from "../types/contracts";
+import type { TrainThermalContext } from "../lib/trainInspector";
+import { trainKey } from "../lib/trains";
+import type { CorridorCatalogEntry, InternalTrainDetail, NationalTrainPosition } from "../types/contracts";
+import { TrainInspector, TrainSearch } from "./TrainSearch";
 import { Callout, Prov, Skeleton, SourceChip } from "./ui";
 
 interface RouteTabProps {
@@ -17,6 +20,22 @@ interface RouteTabProps {
   selectedSegmentId: string | null;
   onStop: (segmentId: string) => void;
   corridors: (CorridorCatalogEntry & { loadedSegments: number })[];
+  // --- D-88 universal active-train search + Live Train Inspector --------------------------------
+  /** Every active train right now (TTL-filtered, NOT the Express map filter). */
+  fleetTrains: NationalTrainPosition[];
+  fleetAtLabel: string;
+  /** Selected on the map or in the search (shared with the map's `trainSel`). */
+  selectedTrain: NationalTrainPosition | null;
+  selectedTtl: number | null;
+  following: boolean;
+  thermal: TrainThermalContext | null;
+  onPickTrain: (t: NationalTrainPosition) => void;
+  onFollowTrain: (t: NationalTrainPosition, on: boolean) => void;
+  onSimulateTrain: (t: NationalTrainPosition) => void;
+  onInspectSegment: (segmentId: string) => void;
+  onCloseTrain: () => void;
+  /** Bumped by the top-bar search button / `/` key: focus the search box. */
+  searchFocus: number;
 }
 
 const PRIMARY = "IRN 473";
@@ -42,6 +61,8 @@ type Other =
 
 export function RouteTab(p: RouteTabProps) {
   const listRef = useRef<HTMLOListElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+  const inspectorRef = useRef<HTMLElement | null>(null);
   const [train, setTrain] = useState(PRIMARY);
   const [other, setOther] = useState<Other>({ state: "loading" });
 
@@ -51,6 +72,20 @@ export function RouteTab(p: RouteTabProps) {
     if (c.anchor_train && !trains.some(([n]) => n === c.anchor_train)) trains.push([c.anchor_train, c.corridor_id]);
   }
   const corridorOf = new Map(trains);
+
+  // D-88: a flagship picked on the map or in the search also switches the timetable below.
+  const pickedNumber = p.selectedTrain?.train_number ?? null;
+  const pickedKey = p.selectedTrain ? trainKey(p.selectedTrain) : null;
+  useEffect(() => {
+    if (pickedNumber && corridorOf.has(pickedNumber)) setTrain(pickedNumber);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickedNumber]);
+  useEffect(() => {
+    if (pickedKey) inspectorRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [pickedKey]);
+  useEffect(() => {
+    if (p.searchFocus > 0) searchRef.current?.focus();
+  }, [p.searchFocus]);
 
   useEffect(() => {
     if (train === PRIMARY) return;
@@ -77,12 +112,11 @@ export function RouteTab(p: RouteTabProps) {
   const key = schedule?.trip_key;
   const linkedCount = schedule?.stops.filter((s) => s.segment_id).length ?? 0;
 
-  // Bring the Brazi–Buftea stretch into view inside the timeline (not the page).
+  // Bring the Brazi–Buftea stretch into view inside the timeline box (never scroll the search away).
   useEffect(() => {
     const list = listRef.current;
     const row = list?.querySelector<HTMLElement>(".stop.anchor");
-    const scroller = list?.closest<HTMLElement>(".drawer-body");
-    if (row && scroller) scroller.scrollTop = Math.max(0, row.offsetTop - 200);
+    if (list && row) list.scrollTop = Math.max(0, row.offsetTop - 80);
   }, [schedule]);
 
   return (
@@ -95,6 +129,24 @@ export function RouteTab(p: RouteTabProps) {
           </button>
         ))}
       </div>
+
+      <TrainSearch ref={searchRef} trains={p.fleetTrains} selectedKey={pickedKey} onPick={p.onPickTrain} atLabel={p.fleetAtLabel} />
+
+      {p.selectedTrain && (
+        <TrainInspector
+          ref={inspectorRef}
+          train={p.selectedTrain}
+          ttl={p.selectedTtl}
+          following={p.following}
+          thermal={p.thermal}
+          onFollow={(on) => p.onFollowTrain(p.selectedTrain!, on)}
+          onSimulate={() => p.onSimulateTrain(p.selectedTrain!)}
+          onInspectSegment={p.onInspectSegment}
+          onClose={p.onCloseTrain}
+        />
+      )}
+
+      <div className="rt-section">Flagship timetable · official CFR XML</div>
 
       <header className="hero">
         <div className="hero-text">
@@ -149,7 +201,7 @@ export function RouteTab(p: RouteTabProps) {
 
       {schedule && (
         <>
-          <ol className="timeline" ref={listRef}>
+          <ol className="timeline is-boxed" ref={listRef}>
             {schedule.stops.map((s, i) => {
               const inAnchor = primary && p.anchor !== null && i >= p.anchor[0] && i <= p.anchor[1];
               const stopping = s.stop_type !== "PASS" && s.stop_type !== "TECHNICAL";

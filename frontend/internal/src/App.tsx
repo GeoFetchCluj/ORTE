@@ -111,6 +111,7 @@ import {
   type TrainTimeMode,
 } from "./lib/trains";
 import { DEFAULT_SIM_TRAIN, flagshipCorridor, hotStretch, toStretch } from "./lib/simLink";
+import { trainThermalContext } from "./lib/trainInspector";
 import { buildBriefHtml, briefFilename, openBrief, rankPriorities } from "./lib/exportBrief";
 import { aheadSlice, capAheadRequest, corridorTrain, lookaheadStats, travelDirection } from "./lib/lookahead";
 import { buildProfile, orderSegments, trainKm } from "./lib/profile";
@@ -234,6 +235,8 @@ export function App() {
   const [fleetFilter, setFleetFilter] = useState<FleetFilter>(DEFAULT_FLEET_FILTER);
   /** D-83 any-train simulator: the train Step 1 + Step 2 run for (map click / lookahead auto-select it). */
   const [simTrain, setSimTrain] = useState(DEFAULT_SIM_TRAIN);
+  /** D-88: bumped by the top-bar search button / `/` key to focus the Trains-tab search box. */
+  const [trainSearchFocus, setTrainSearchFocus] = useState(0);
   // D-76 3B: chart hover → map halo; lookahead → pre-filled HYPOTHETICAL What-If.
   const [hoverSegId, setHoverSegId] = useState<string | null>(null);
   const [whatIfPreset, setWhatIfPreset] = useState<WhatIfPreset | null>(null);
@@ -714,23 +717,63 @@ export function App() {
     [selectSegment],
   );
 
-  /** Train pin / HUD: fly to it, select its 100 m segment when on a deep corridor, open its card. */
+  /**
+   * Train pin / HUD / D-88 search: fly to it, select its 100 m segment when on a deep corridor, open
+   * its card. A dispatcher working in the `Trains` tab stays there (the Live Train Inspector shows it).
+   */
   const selectTrain = useCallback(
-    (t: NationalTrainPosition) => {
+    (t: NationalTrainPosition, stayOnTrains = false) => {
       setView("map");
       setStory(null);
+      setShowTrains(true);
       trainSel.setSelectedKey(trainKey(t));
       setSimTrain(t.train_number);
       const seg = t.segment_id && allSegments.some((s) => s.segment_id === t.segment_id) ? t.segment_id : null;
-      if (seg) {
-        selectSegment(seg);
-        setTab("inspect");
-      }
+      if (seg) selectSegment(seg);
+      setTab((cur) => (stayOnTrains || cur === "route" ? "route" : seg ? "inspect" : cur));
+      if (stayOnTrains) setDrawerOpen(true);
       mapRef.current?.flyToPoint([t.lon, t.lat], seg ? 12.5 : 8.2);
     },
     [allSegments, selectSegment, trainSel],
   );
+  /** D-88: a search result → select, fly, keep the Trains tab (the Express filter keeps it via keepKey). */
+  const pickTrain = useCallback((t: NationalTrainPosition) => selectTrain(t, true), [selectTrain]);
+  const followTrain = useCallback(
+    (t: NationalTrainPosition, on: boolean) => {
+      if (!on) {
+        trainSel.setFollowKey(null);
+        return;
+      }
+      selectTrain(t, true);
+      trainSel.setFollowKey(trainKey(t));
+    },
+    [selectTrain, trainSel],
+  );
+  /** D-88 → D-83: open Simulate with this train (HYPOTHETICAL scenario cap; no lookahead preset). */
+  const simulateTrain = useCallback((t: NationalTrainPosition) => {
+    setSimTrain(t.train_number);
+    setWhatIfPreset(null);
+    setStory(null);
+    setTab("simulate");
+    setDrawerOpen(true);
+  }, []);
+  /** D-88 top-bar search button / `/`: jump to the Trains tab with the search box focused. */
+  const openTrainSearch = useCallback(() => {
+    setTab("route");
+    setDrawerOpen(true);
+    setTrainSearchFocus((n) => n + 1);
+  }, []);
   const selectedTrain = trainSel.selectedKey ? (fleet.trains.find((t) => trainKey(t) === trainSel.selectedKey) ?? null) : null;
+  const segmentsById = useMemo(() => new Map(allSegments.map((s) => [s.segment_id, s])), [allSegments]);
+  /**
+   * D-88 Live Train Inspector: OBSERVED LST (GRAY < 50 %) + MODELED rail under the selected train.
+   * The modeled rail follows the map's Satellite / Rail mode: scene-day weather next to the scene's
+   * LST by default, today's weather only under `Today · Rail` (never a Dec value beside a Jul LST).
+   */
+  const selectedTrainThermal =
+    tab === "route"
+      ? trainThermalContext(selectedTrain, sceneObs, railMode === "RAIL_TODAY" && railAvailable ? railIndex : null, segmentsById)
+      : null;
 
   // A bridged pin whose 120 s RAM TTL ran out is gone from the map: its card closes too.
   const expiredKey = trainSel.selectedKey && fleet.fleet && !selectedTrain ? trainSel.selectedKey : null;
@@ -912,7 +955,10 @@ export function App() {
       if (t && (t.closest("input, select, textarea") || t.isContentEditable)) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (["1", "2", "3", "4", "5"].includes(e.key)) runStory(Number(e.key) as StoryId);
-      else if (e.key === "Escape") {
+      else if (e.key === "/") {
+        e.preventDefault();
+        openTrainSearch();
+      } else if (e.key === "Escape") {
         if (view === "scoreboard") {
           setView("map");
           setStory(null);
@@ -927,7 +973,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [runStory, view, trainSel]);
+  }, [runStory, view, trainSel, openTrainSearch]);
 
   /** D-83 enterprise navigation: National Map · M300 · M800 · M500 · Metrics & Audit. */
   const goNational = useCallback(() => {
@@ -1132,6 +1178,7 @@ export function App() {
           <FleetHud
             state={fleet}
             onJump={selectTrain}
+            onSearch={openTrainSearch}
             filter={fleetFilter}
             onFilter={setFleetFilter}
             counts={fleetCounts}
@@ -1277,7 +1324,7 @@ export function App() {
             </div>
           )}
 
-          {view === "map" && showTrains && selectedTrain && (
+          {view === "map" && showTrains && selectedTrain && !(tab === "route" && drawerOpen) && (
             <TrainCard
               train={selectedTrain}
               ttl={fleet.ttl.get(trainKey(selectedTrain)) ?? null}
@@ -1702,6 +1749,18 @@ export function App() {
                 selectedSegmentId={selectedId}
                 onStop={focusSegment}
                 corridors={corridors}
+                fleetTrains={fleet.trains}
+                fleetAtLabel={`${fleet.fleet?.at_local ?? "—"}${fleet.origin && fleet.origin !== "LIVE_API" ? " · offline fixture" : ""}`}
+                selectedTrain={selectedTrain}
+                selectedTtl={selectedTrain ? (fleet.ttl.get(trainKey(selectedTrain)) ?? null) : null}
+                following={selectedTrain !== null && trainSel.followKey === trainKey(selectedTrain)}
+                thermal={selectedTrainThermal}
+                onPickTrain={pickTrain}
+                onFollowTrain={followTrain}
+                onSimulateTrain={simulateTrain}
+                onInspectSegment={focusSegment}
+                onCloseTrain={trainSel.clear}
+                searchFocus={trainSearchFocus}
               />
             )}
           </div>
