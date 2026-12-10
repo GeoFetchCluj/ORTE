@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  CUSTOM_TOKEN_AVAILABLE,
   NotFoundError,
   apiUrl,
   checkHealth,
@@ -17,11 +16,9 @@ import {
   fetchThermalSharpening,
   fetchTrain,
   getRole,
-  setRole as setApiRole,
   type DataOrigin,
   type HazardDataSource,
   type Sourced,
-  type StaffRole,
 } from "./api/client";
 import { FIXTURE_HAZARDS } from "./data/fixtures";
 import { HazardsTab } from "./components/HazardsTab";
@@ -214,7 +211,7 @@ export function App() {
   const [mode, setMode] = useState<ScaleMode>(deepLinked ? "MICRO" : "MACRO");
   /** D-67: what colours the 100 m corridor segments — archived satellite LST or today's modeled rail. */
   const [railMode, setRailMode] = useState<RailMapMode>(DEFAULT_RAIL_MAP_MODE);
-  const [role, setRoleState] = useState<StaffRole>(getRole());
+  const role = getRole();
   const [story, setStory] = useState<StoryId | null>(() =>
     params.get("view") === "scoreboard" ? SCOREBOARD_STORY : deepLinked ? null : 1,
   );
@@ -996,11 +993,6 @@ export function App() {
     setView("scoreboard");
   }, []);
 
-  const changeRole = (r: StaffRole) => {
-    setApiRole(r);
-    setRoleState(getRole());
-  };
-
   // --- source status ----------------------------------------------------------------------------
   const resources = [
     ["Segments", segmentsLoad],
@@ -1244,16 +1236,6 @@ export function App() {
               </div>
             </div>
           </details>
-
-          <label className="role" title="Staff role sent to the API (demo tokens need OFFLINE_DEMO_MODE=true on internal_api)">
-            <span>Role</span>
-            <select value={role} onChange={(e) => changeRole(e.target.value as StaffRole)}>
-              <option value="viewer">viewer</option>
-              <option value="analyst">analyst</option>
-              <option value="admin">admin</option>
-              {CUSTOM_TOKEN_AVAILABLE && <option value="custom">custom JWT</option>}
-            </select>
-          </label>
 
           <button
             type="button"

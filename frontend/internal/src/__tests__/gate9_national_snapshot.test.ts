@@ -311,7 +311,7 @@ describe("D-74 epoch sync on scene selection and snapshot toggle", () => {
     expect(app).toContain("epochForScenePick(");
     expect(app).toContain("belongsToOtherEpoch(");
     expect(app).toContain("defaultViewForEpoch(c, corridorScenes(observationsRef.current, c), epochRef.current)");
-    const stories = app.slice(app.indexOf("const runStory"), app.indexOf("const changeRole"));
+    const stories = app.slice(app.indexOf("const runStory"), app.indexOf("// --- source status"));
     expect(stories).toContain('if (id !== 1) setNationalSnapshot("archive")');
   });
 });
