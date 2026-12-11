@@ -5,7 +5,7 @@
     "D-67",
     "D-68"
   ],
-  "refreshed_at_utc": "2026-12-09T08:33:16.712300Z",
+  "refreshed_at_utc": "2026-12-11T23:29:35.766307Z",
   "lookback_days_s3": 14,
   "lookback_days_l9": 120,
   "frozen_archive_untouched": true,
@@ -63,13 +63,13 @@
         "romania_clear_sky_pct": 57.73
       },
       {
-        "scene_id": "S3B_SL_2_LST_20261202T091601_20261202T091901_0179_127_264_2160",
-        "acq_time_utc": "2026-12-02T09:17:31.186571Z",
-        "stac_cloud_cover_pct": 41.11,
-        "bbox_overlap_frac": 0.8752,
-        "romania_valid_cells": 63341,
-        "romania_cloud_masked_cells": 64715,
-        "romania_clear_sky_pct": 49.46
+        "scene_id": "S3B_SL_2_LST_20261208T081955_20261208T082255_0179_127_349_2160",
+        "acq_time_utc": "2026-12-08T08:21:25.287344Z",
+        "stac_cloud_cover_pct": 47.96,
+        "bbox_overlap_frac": 1.0,
+        "romania_valid_cells": 35847,
+        "romania_cloud_masked_cells": 92314,
+        "romania_clear_sky_pct": 27.97
       }
     ],
     "artifacts": [
@@ -87,8 +87,8 @@
     "delivered_grid_m": 30,
     "pass_type": "DAY",
     "total_rows": 1012,
-    "valid_rows": 543,
-    "gray_rows": 469,
+    "valid_rows": 594,
+    "gray_rows": 418,
     "corridors": {
       "M300": [
         {
@@ -123,22 +123,22 @@
           "lst_median_c": 21.85,
           "lst_min_c": 18.27,
           "lst_max_c": 24.1,
-          "meteo_source": "Open-Meteo Hourly Analysis / Forecast (CC BY 4.0)"
+          "meteo_source": "ERA5-Land / Open-Meteo Archive (CC BY 4.0)"
         },
         {
-          "scene_id": "LC09_L2SP_181029_20261122_02_T1",
+          "scene_id": "LC09_L2SP_181029_20261208_02_T1",
           "wrs_path": "181",
           "wrs_row": "029",
-          "acq_time_utc": "2026-11-22T08:50:53.805928Z",
-          "stac_cloud_cover_pct": 28.54,
+          "acq_time_utc": "2026-12-08T08:50:59.612775Z",
+          "stac_cloud_cover_pct": 12.14,
           "native_resolution_m": 100,
           "pass_type": "DAY",
           "segments_total": 223,
-          "segments_valid": 63,
-          "segments_gray": 160,
-          "lst_median_c": 12.39,
-          "lst_min_c": 10.19,
-          "lst_max_c": 13.05,
+          "segments_valid": 114,
+          "segments_gray": 109,
+          "lst_median_c": 2.11,
+          "lst_min_c": -0.62,
+          "lst_max_c": 3.56,
           "meteo_source": "ERA5-Land / Open-Meteo Archive (CC BY 4.0)"
         }
       ],
@@ -173,7 +173,7 @@
           "lst_median_c": 20.05,
           "lst_min_c": 18.5,
           "lst_max_c": 21.66,
-          "meteo_source": "ERA5-Land / Open-Meteo Archive (CC BY 4.0)"
+          "meteo_source": "Open-Meteo Hourly Analysis / Forecast (CC BY 4.0)"
         }
       ]
     },
