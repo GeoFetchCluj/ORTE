@@ -691,7 +691,7 @@ class NationalTrainsResponse(BaseModel):
     trains: list[NationalTrainPosition] = Field(default_factory=list)
     source: str = Field(
         default=(
-            'data.gov.ro SNTFC "CFR Calatori" 2025-2026 XML (OGL-ROU-1.0) + '
+            'data.gov.ro SNTFC "CFR Calatori" 2026-2027 XML (OGL-ROU-1.0) + '
             "OSM Romania Stations (ODbL 1.0) + Zone 2 One-Way Anonymized Bridge"
         )
     )
@@ -744,7 +744,7 @@ class PublicTrainSearchResponse(BaseModel):
     matched_count: int = Field(..., ge=0)
     items: list[PublicTrainSearchItem] = Field(default_factory=list)
     source: str = Field(
-        default='data.gov.ro SNTFC "CFR Calatori" 2025-2026 XML (OGL-ROU-1.0)'
+        default='data.gov.ro SNTFC "CFR Calatori" 2026-2027 XML (OGL-ROU-1.0)'
     )
     provenance: Literal["OBSERVED"] = "OBSERVED"
 
@@ -829,7 +829,7 @@ class PublicLiveRadarResponse(BaseModel):
     trains: list[PublicLiveRadarTrain] = Field(default_factory=list)
     source: str = Field(
         default=(
-            'data.gov.ro SNTFC "CFR Calatori" 2025-2026 XML (OGL-ROU-1.0) + '
+            'data.gov.ro SNTFC "CFR Calatori" 2026-2027 XML (OGL-ROU-1.0) + '
             "OSM Romania Rail Network (ODbL 1.0) + Zone 2 RAM-Only GPS Aggregator"
         )
     )

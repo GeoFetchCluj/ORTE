@@ -148,8 +148,14 @@ import type {
   Sentinel3BackdropMeta,
 } from "./types/contracts";
 
-/** Overnight IRN 473 departing 2026-12-11 passes Brazi–Buftea on Demo Day morning (Dec 12). */
-const DEFAULT_SERVICE_DATE = "2026-12-11";
+/** Default circulation date: today clamped inside the active 2026-2027 CFR timetable window. */
+function defaultServiceDate(): string {
+  const today = new Date().toISOString().slice(0, 10);
+  if (today < "2026-12-13") return "2026-12-13";
+  if (today > "2027-12-11") return "2027-12-11";
+  return today;
+}
+const DEFAULT_SERVICE_DATE = defaultServiceDate();
 const TRAIN_NUMBER = "IRN 473";
 /** The corridor every analysis panel, hazard filter and scoreboard KPI is computed on. */
 const ANALYSIS_CORRIDOR = "M300";

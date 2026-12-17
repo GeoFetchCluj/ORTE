@@ -22,8 +22,8 @@ from contracts.schemas import PublicLiveRadarResponse, PublicLiveRadarTrain
 RADAR = "/api/public/live-radar"
 NETWORK = "/api/public/rail-network"
 IRN_473 = "IRN 473"
-DAY = date(2026, 12, 12)
-PEAK = datetime(2026, 12, 12, 8, 15, tzinfo=UTC)
+DAY = date(2026, 12, 17)
+PEAK = datetime(2026, 12, 17, 8, 15, tzinfo=UTC)
 EXPRESS = {"IC", "IRN", "IR"}
 
 
@@ -105,8 +105,8 @@ def test_d86_radar_uses_the_cfr_calendar_and_overnight_origin_date(
     result = _radar(offline_client, category="ALL")
     assert result.generated_at_utc == PEAK
     assert (result.service_date, result.at_local, result.category_filter) == (DAY, "10:15", "ALL")
-    assert result.total_catalog_trains == 1_230
-    assert result.active_train_count == len(result.trains) == 91
+    assert result.total_catalog_trains == 1_076
+    assert result.active_train_count == len(result.trains) == 90
     assert result.live_gps_count == 0
     assert all(
         (train.position_source, train.provenance, train.confidence_class)
@@ -116,11 +116,11 @@ def test_d86_radar_uses_the_cfr_calendar_and_overnight_origin_date(
         for train in result.trains
     )
     overnight = _pin(result)
-    assert overnight.service_date == date(2026, 12, 11)
+    assert overnight.service_date == date(2026, 12, 16)
     assert overnight.is_anchor_train and overnight.supports_gps_crowdsourcing
     assert overnight.corridor_id == "M300"
-    assert overnight.prev_station.startswith("Crivina")
-    assert overnight.next_station.casefold().startswith("peri")
+    assert overnight.prev_station.casefold().startswith("peri")
+    assert overnight.next_station.startswith("Buftea")
     assert 0 < overnight.leg_progress_pct < 100
     assert _pin(result, "IR 1581").service_date == DAY
     assert {"IC 531", "IR 1661"}.isdisjoint(train.train_number for train in result.trains)
@@ -129,24 +129,24 @@ def test_d86_radar_uses_the_cfr_calendar_and_overnight_origin_date(
 def test_d86_express_filter_accepts_an_active_regional_pin(offline_client: TestClient) -> None:
     express = _radar(offline_client)
     assert express.category_filter == "EXPRESS"
-    assert express.active_train_count == len(express.trains) == 43
+    assert express.active_train_count == len(express.trains) == 37
     assert {train.train_category for train in express.trains} == EXPRESS
 
     pinned = _radar(offline_client, train_number="2703")
     assert _pin(pinned, "R 2703").train_category == "R"
-    assert pinned.active_train_count == len(pinned.trains) == 44
+    assert pinned.active_train_count == len(pinned.trains) == 38
 
     inactive = _radar(offline_client, train_number="IR 1661")
-    assert inactive.active_train_count == len(inactive.trains) == 43
+    assert inactive.active_train_count == len(inactive.trains) == 37
     assert all(train.train_number != "IR 1661" for train in inactive.trains)
 
 
 def test_d86_pins_advance_on_curved_osm_rail_between_timing_points(
     offline_client: TestClient,
 ) -> None:
-    # IR 1833 traverses the pronounced curve between Mestecăniș and Iacobeni.
-    first = _pin(_radar(offline_client, at_local="10:19"), "IR 1833")
-    second = _pin(_radar(offline_client, at_local="10:22"), "IR 1833")
+    # IR 1833 traverses the pronounced curve between Mestecăniș (10:09) and Iacobeni (10:19).
+    first = _pin(_radar(offline_client, at_local="10:12"), "IR 1833")
+    second = _pin(_radar(offline_client, at_local="10:16"), "IR 1833")
     assert first.prev_station == second.prev_station
     assert first.next_station == second.next_station == "Iacobeni"
     assert 0 < first.leg_progress_pct < second.leg_progress_pct < 100
@@ -307,7 +307,7 @@ def test_d86_uses_bucharest_now_and_allows_default_date_replay_rehearsal(
     radar = PublicLiveRadarResponse.model_validate(response.json())
     assert (radar.service_date, radar.at_local) == (date(2026, 12, 9), "00:05")
     anchor = _pin(radar)
-    assert anchor.service_date == date(2026, 12, 11)
+    assert anchor.service_date == date(2026, 12, 16)
     assert anchor.position_source == "DEMO_REPLAY"
 
 

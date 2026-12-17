@@ -21,8 +21,8 @@ export const BRIDGE_TTL_SEC = 120;
 /** Demo Day preview: IRN 473 crosses Brazi–Buftea at 10:15. */
 export const PEAK_TIME = "10:15";
 /** Official CFR Călători 2025–2026 timetable validity (OGL-ROU-1.0). */
-export const TIMETABLE_VALID_FROM = "2025-12-14";
-export const TIMETABLE_VALID_TO = "2026-12-12";
+export const TIMETABLE_VALID_FROM = "2026-12-13";
+export const TIMETABLE_VALID_TO = "2027-12-11";
 /** Trains on by default. */
 export const DEFAULT_SHOW_TRAINS = true;
 

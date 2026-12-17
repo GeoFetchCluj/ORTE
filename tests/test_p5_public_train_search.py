@@ -49,22 +49,22 @@ def test_d81_keeps_the_ordered_flagship_train_list(offline_client: TestClient) -
         for item in response.json()
     ]
     assert anchors == [
-        ("IRN 473", "M300", "2026-12-11"),
-        ("IR 1581", "M800", "2026-12-12"),
-        ("IR 1661", "M500", "2026-12-12"),
+        ("IRN 473", "M300", "2026-12-16"),
+        ("IR 1581", "M800", "2026-12-17"),
+        ("IR 1661", "M500", "2026-12-17"),
     ]
 
 
 @pytest.mark.parametrize(
     ("category", "total"),
-    [("ALL", 1_230), ("IC", 20), ("IRN", 38), ("IR", 140), ("R", 872), ("RE", 92)],
+    [("ALL", 1_076), ("IC", 19), ("IRN", 33), ("IR", 171), ("R", 732), ("RE", 72)],
 )
 def test_d81_filters_and_limits_the_official_fleet(
     offline_client: TestClient, category: str, total: int
 ) -> None:
     result = _search(offline_client, category=category, limit=3)
     assert result.category == category
-    assert result.total_catalog_trains == 1_230
+    assert result.total_catalog_trains == 1_076
     assert result.matched_count == total
     assert result.provenance == "OBSERVED"
     assert len(result.items) == 3
@@ -77,7 +77,7 @@ def test_d81_unfiltered_search_has_default_page_and_total(offline_client: TestCl
     result = _search(offline_client)
     assert result.query == ""
     assert result.category == "ALL"
-    assert result.matched_count == result.total_catalog_trains == 1_230
+    assert result.matched_count == result.total_catalog_trains == 1_076
     assert len(result.items) == 25
 
 
@@ -94,13 +94,13 @@ def test_d81_searches_endpoint_and_intermediate_stations(offline_client: TestCli
     assert {item.train_number for item in cluj_overnight.items[:3]} == {
         "IRN 1643",
         "IRN 1644",
-        "IRN 1947",
+        "IRN 1948",
     }
     assert {item.train_number for item in cluj_overnight.items[3:]} == {"IRN 1763", "IRN 1765"}
 
     for query in ("timisoara", "Timișoara", "Timişoara"):
         result = _search(offline_client, q=query, category="RE")
-        assert {item.train_number for item in result.items} == {"RE 9540", "RE 9541"}
+        assert {item.train_number for item in result.items} == {"RE 18200", "RE 18201"}
         assert result.matched_count == 2
         assert all(
             "timi" not in f"{item.origin} {item.destination}".casefold() for item in result.items
@@ -111,7 +111,7 @@ def test_d81_matches_train_numbers_and_support_flags(offline_client: TestClient)
     anchor = _search(offline_client, q="473", limit=1).items[0]
     assert anchor.train_number == "IRN 473"
     assert anchor.train_category == "IRN"
-    assert (anchor.departure_local, anchor.arrival_local) == ("23:27", "10:37")
+    assert (anchor.departure_local, anchor.arrival_local) == ("23:27", "10:30")
     assert anchor.corridor_id == "M300"
     assert anchor.is_anchor_train and anchor.supports_gps_crowdsourcing
     assert anchor.supports_demo_replay
@@ -155,10 +155,10 @@ def test_d81_serves_a_national_train_schedule_and_no_gps_position(
     assert detail.status_code == 200
     schedule = TrainSchedule.model_validate(detail.json())
     assert schedule.trip_key.train_number == "IC 531"
-    assert schedule.trip_key.service_date == date(2026, 12, 12)
+    assert schedule.trip_key.service_date == date(2026, 12, 17)
     assert schedule.source_license == "OGL-ROU-1.0"
-    assert schedule.stops[0].departure_local == "12:21"
-    assert schedule.stops[-1].arrival_local == "21:15"
+    assert schedule.stops[0].departure_local == "12:59"
+    assert schedule.stops[-1].arrival_local == "20:52"
     assert (schedule.stops[-1].lat, schedule.stops[-1].lon) == pytest.approx((46.78462, 23.58617))
 
     position = offline_client.get(f"{TRAINS}/531/position")
@@ -178,10 +178,10 @@ def test_d81_enriches_anchor_coordinates_without_losing_linked_passes(
     detail = offline_client.get(f"{TRAINS}/IRN%20473")
     assert detail.status_code == 200
     schedule = TrainSchedule.model_validate(detail.json())
-    assert schedule.trip_key.service_date == date(2026, 12, 11)
+    assert schedule.trip_key.service_date == date(2026, 12, 16)
     assert schedule.stops[0].departure_local == "23:27"
     brazi = next(stop for stop in schedule.stops if stop.segment_id == "M300_SEG_116")
-    assert (brazi.stop_type, brazi.arrival_local, brazi.arrival_day_offset) == ("PASS", "10:06", 1)
+    assert (brazi.stop_type, brazi.arrival_local, brazi.arrival_day_offset) == ("PASS", "09:59", 1)
     assert (brazi.lat, brazi.lon) == pytest.approx((44.86289, 26.02668))
 
 
@@ -191,7 +191,7 @@ def test_d81_positions_use_parquet_sequences_and_label_timetable_references(
     class DemoClock:
         @staticmethod
         def now(tz: tzinfo) -> datetime:
-            return datetime(2026, 12, 12, 9, tzinfo=UTC).astimezone(tz)
+            return datetime(2026, 12, 17, 9, tzinfo=UTC).astimezone(tz)
 
     monkeypatch.setattr(public_api, "datetime", DemoClock)
 
@@ -206,14 +206,14 @@ def test_d81_positions_use_parquet_sequences_and_label_timetable_references(
     assert "X-ORTE-Position-Stop-Index" in daily.headers["Access-Control-Expose-Headers"]
     assert "X-ORTE-Service-Date-Status" not in daily.headers
 
-    # RM 7964 has a calendar mask with no weekday bits and starts at CFR sequence 3.
-    detail = offline_client.get(f"{TRAINS}/RM%207964")
-    reference = offline_client.get(f"{TRAINS}/RM%207964/position")
+    # IR 16016 starts operating in Jan 2027 (reference-only on Dec 17) and begins at CFR sequence 5.
+    detail = offline_client.get(f"{TRAINS}/IR%2016016")
+    reference = offline_client.get(f"{TRAINS}/IR%2016016/position")
     assert detail.status_code == reference.status_code == 200
     assert detail.headers["X-ORTE-Service-Date-Status"] == "TIMETABLE_REFERENCE"
     assert reference.headers["X-ORTE-Service-Date-Status"] == "TIMETABLE_REFERENCE"
     assert reference.headers["X-ORTE-Position-Stop-Index"] == "0"
-    assert reference.json()["segment_id"] == "NATIONAL_STOP_3"
+    assert reference.json()["segment_id"] == "NATIONAL_STOP_5"
 
 
 def test_d81_keeps_crowdsourcing_and_replay_scoped(offline_client: TestClient) -> None:

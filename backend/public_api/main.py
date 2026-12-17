@@ -64,9 +64,9 @@ FLEET_PARQUET = PROCESSED_DIR / "romania_trains_fleet.parquet"
 RAIL_NETWORK_GEOJSON = PROCESSED_DIR / "romania_rail_network.geojson"
 SEGMENTS_PARQUET = PROCESSED_DIR / "segments_m300.parquet"
 INFOFER_SNAPSHOT_PARQUET = PROCESSED_DIR / "infofer_snapshot.parquet"
-DAYTIME_DEMO_SERVICE_DATE = date(2026, 12, 12)
-# The Demo Day morning arrival belongs to the December 11 departure from Lokoshaza.
-IRN473_SERVICE_DATE = date(2026, 12, 11)
+DAYTIME_DEMO_SERVICE_DATE = date(2026, 12, 17)
+# The morning arrival belongs to the prior evening departure from Lokoshaza.
+IRN473_SERVICE_DATE = date(2026, 12, 16)
 DEMO_REPLAY_TRAIN = "IRN 473"
 BUCHAREST_TIMEZONE = ZoneInfo("Europe/Bucharest")
 SERVICE_DATE_STATUS_HEADER = "X-ORTE-Service-Date-Status"

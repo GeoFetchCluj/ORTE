@@ -92,11 +92,11 @@
       "status": "REAL_PROCESSED",
       "record_count": 74,
       "linked_m300_segments": 16,
-      "sha256": "84c42f4e7531499371c8b5c5ad1bdf31806206dc194f5f14c8409a636053588f",
+      "sha256": "4a7db6349ec2e71fd22687015ce5d41bb2b404ec7f7c6fe265dcf3d5ad7b2ebd",
       "schedule_edition": "2025-2026",
       "valid_from": "2025-12-14",
       "valid_to": "2026-12-12",
-      "source": "data.gov.ro CKAN API — Mers tren SNTFC CFR Călători S.A. 2025-2026 (trenuri-2025-2026_sntfc.xml, sha256 97bebe5d...c467)",
+      "source": "data.gov.ro CKAN API \u2014 Mers tren SNTFC CFR C\u0103l\u0103tori S.A. 2025-2026 (trenuri-2025-2026_sntfc.xml, sha256 97bebe5d...c467)",
       "license": "OGL-ROU-1.0",
       "provenance": "OBSERVED"
     },
@@ -109,11 +109,11 @@
         "IR 1581 (M800)",
         "IR 1661 (M500)"
       ],
-      "sha256": "730304fb076b2d4480d2f85a2a9199ae3ecd1f4685787bebcba1f591b97390c5",
+      "sha256": "d6b47b818bd393f06871d4d4a478c3d3165d5c9871e9ce42066d683958917232",
       "schedule_edition": "2025-2026",
       "valid_from": "2025-12-14",
       "valid_to": "2026-12-12",
-      "source": "data.gov.ro CKAN API — Mers tren SNTFC CFR Călători S.A. 2025-2026 (trenuri-2025-2026_sntfc.xml, sha256 97bebe5d...c467)",
+      "source": "data.gov.ro CKAN API \u2014 Mers tren SNTFC CFR C\u0103l\u0103tori S.A. 2025-2026 (trenuri-2025-2026_sntfc.xml, sha256 97bebe5d...c467)",
       "license": "OGL-ROU-1.0",
       "provenance": "OBSERVED"
     },
@@ -140,7 +140,10 @@
       "path": "data/processed/s3_romania_backdrop.png",
       "meta_path": "data/processed/s3_romania_backdrop_meta.json",
       "status": "REAL_PROCESSED",
-      "dimensions_px": [960, 661],
+      "dimensions_px": [
+        960,
+        661
+      ],
       "valid_cells": 223337,
       "cloud_masked_cells": 10229,
       "sha256": "4aab02c2490d59eabc4aa11c2142bb377d60a6e267bb293ab3fc0555fb4b0c3c",
@@ -218,7 +221,7 @@
       "record_count": 223,
       "corridor_length_km": 225.393,
       "sha256": "1f6f87841a0c06c670e9715940b5a2585b5354f932f9e9da3bb158fedfb28a4f",
-      "source": "OpenStreetMap M800 București Nord – Constanța railway geometry (EPSG:3844, 1 km chunks, real 160 km/h speed limits, D-46/D-58)",
+      "source": "OpenStreetMap M800 Bucure\u0219ti Nord \u2013 Constan\u021ba railway geometry (EPSG:3844, 1 km chunks, real 160 km/h speed limits, D-46/D-58)",
       "license": "ODbL-1.0",
       "provenance": "OBSERVED"
     },
@@ -260,7 +263,7 @@
       "record_count": 200,
       "corridor_length_km": 200.404,
       "sha256": "bf30743dc4c26cf66e3e72785100e6c4796a45019ec3362fdcdbc6545750b2af",
-      "source": "OpenStreetMap M500 București Nord – Buzău – Focșani railway geometry (EPSG:3844, 1 km chunks, D-46/D-58)",
+      "source": "OpenStreetMap M500 Bucure\u0219ti Nord \u2013 Buz\u0103u \u2013 Foc\u0219ani railway geometry (EPSG:3844, 1 km chunks, D-46/D-58)",
       "license": "ODbL-1.0",
       "provenance": "OBSERVED"
     },
