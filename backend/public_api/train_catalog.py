@@ -27,8 +27,8 @@ SearchCategory = Literal["ALL", "IC", "IRN", "IR", "R", "RE"]
 DEEP_CORRIDORS = frozenset({"M300", "M800", "M500"})
 
 _FLAGSHIP_ORDER = {"IRN 473": 0, "IR 1581": 1, "IR 1661": 2}
-_EDITION_START = date(2025, 12, 14)
-_DEMO_DAY = date(2026, 12, 12)
+_EDITION_START = date(2026, 12, 13)
+_DEMO_DAY = date(2026, 12, 17)
 _DAY_SEC = 24 * 60 * 60
 _NON_WORD = re.compile(r"[^a-z0-9]+")
 

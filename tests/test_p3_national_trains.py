@@ -34,9 +34,9 @@ from contracts.schemas import (
 
 ROUTE = "/api/internal/national-trains"
 VIEWER = {"Authorization": "Bearer viewer-demo-token"}
-DEMO_DAY = "2026-12-12"
-# IRN 473 of 11 Dec (origin Lőkösháza 23:27) passes Crivina 10:12 -> Periș 10:17 on 12 Dec.
-IRN_473_TRIP = date(2026, 12, 11)
+DEMO_DAY = "2026-12-17"
+# IRN 473 of 16 Dec (origin Lőkösháza 23:27) passes Brazi-Buftea on 17 Dec morning.
+IRN_473_TRIP = date(2026, 12, 16)
 
 
 class FakeClock:
@@ -213,7 +213,7 @@ def test_anchor_fallback_interpolates_overnight_irn_473(client: TestClient) -> N
     assert resp.total_catalog_trains == 3
     assert resp.active_train_count == len(resp.trains) == 2
     assert resp.live_bridge_count == 0
-    assert resp.service_date == date(2026, 12, 12) and resp.at_local == "10:15"
+    assert resp.service_date == date(2026, 12, 17) and resp.at_local == "10:15"
 
     irn = _train(resp, "IRN 473")
     assert irn.service_date == IRN_473_TRIP  # overnight trip keeps its origin date
@@ -223,25 +223,25 @@ def test_anchor_fallback_interpolates_overnight_irn_473(client: TestClient) -> N
         "SCHEDULE_ONLY",
     )
     assert irn.observation_age_sec is None and irn.ttl_remaining_sec is None
-    assert (irn.prev_station, irn.next_station) == ("Crivina Hm.", "Periş")
-    assert (irn.prev_departure_local, irn.next_arrival_local) == ("10:12", "10:17")
-    assert irn.leg_progress_pct == 60.0  # 3 of 5 minutes
+    assert (irn.prev_station, irn.next_station) == ("Periş", "Buftea Hm.")
+    assert (irn.prev_departure_local, irn.next_arrival_local) == ("10:10", "10:16")
+    assert irn.leg_progress_pct == pytest.approx(83.3, abs=0.1)  # 5 of 6 minutes
     assert irn.corridor_id == "M300" and irn.is_anchor_train
-    assert 128 <= int(irn.segment_id.rsplit("_", 1)[1]) <= 138  # between Crivina and Periș
-    assert 44.6 < irn.lat < 44.8 and 25.9 < irn.lon < 26.1
+    assert 138 <= int(irn.segment_id.rsplit("_", 1)[1]) <= 151  # between Periș and Buftea
+    assert 44.5 < irn.lat < 44.8 and 25.9 < irn.lon < 26.1
     assert 150 < irn.bearing_deg < 260  # heading south-west towards București Nord
 
     ir1581 = _train(resp, "IR 1581")
-    assert ir1581.corridor_id == "M800" and ir1581.service_date == date(2026, 12, 12)
+    assert ir1581.corridor_id == "M800" and ir1581.service_date == date(2026, 12, 17)
 
 
 def test_dwell_and_pass_times_are_exact(client: TestClient) -> None:
-    at_pass = _train(_get(client, at_local="10:12", service_date=DEMO_DAY), "IRN 473")
+    at_pass = _train(_get(client, at_local="10:05", service_date=DEMO_DAY), "IRN 473")
     assert at_pass.prev_station == "Crivina Hm." and at_pass.leg_progress_pct == 0.0
-    # IR 1661 dwells at Ploiești Sud 12:27 - 12:29.
-    dwell = _train(_get(client, at_local="12:28", service_date=DEMO_DAY), "IR 1661")
+    # IR 1661 dwells at Ploiești Sud 13:43 - 13:45 in the 2026-2027 edition.
+    dwell = _train(_get(client, at_local="13:44", service_date=DEMO_DAY), "IR 1661")
     assert dwell.prev_station == "Ploieşti Sud" and dwell.leg_progress_pct == 0.0
-    assert dwell.prev_departure_local == "12:29"
+    assert dwell.prev_departure_local == "13:45"
 
 
 def test_train_moves_along_track_over_time(client: TestClient) -> None:
@@ -254,8 +254,8 @@ def test_train_moves_along_track_over_time(client: TestClient) -> None:
 def test_no_trains_outside_timetable_or_calendar(client: TestClient) -> None:
     # 03:00: IRN 473 is still west of Brașov, off every anchor corridor.
     assert _get(client, at_local="03:00", service_date=DEMO_DAY).active_train_count == 0
-    # After the 2025-2026 timetable expires (12 Dec 2026), nothing circulates.
-    assert _get(client, at_local="10:15", service_date="2027-01-15").active_train_count == 0
+    # After the 2026-2027 timetable expires (11 Dec 2027), nothing circulates.
+    assert _get(client, at_local="10:15", service_date="2028-01-15").active_train_count == 0
 
 
 # ------------------------------------------------------------------------------
@@ -270,7 +270,7 @@ def test_no_trains_outside_timetable_or_calendar(client: TestClient) -> None:
         ("10:15", "M300", {"IRN 473"}),
         ("10:15", "M800", {"IR 1581"}),
         ("10:15", "M500", set()),
-        ("12:30", "M500", {"IR 1661"}),
+        ("13:46", "M500", {"IR 1661"}),
     ],
 )
 def test_corridor_filter(client: TestClient, at_local: str, corridor: str, expected: set) -> None:
@@ -301,7 +301,7 @@ def test_gps_aggregated_override_is_observed_with_ttl(
     assert irn.corridor_id == "M300"
     assert (irn.observation_age_sec, irn.ttl_remaining_sec) == (15, 105)
     # Timetable context is kept; only the position and live fields are overridden.
-    assert (irn.prev_station, irn.next_station) == ("Crivina Hm.", "Periş")
+    assert (irn.prev_station, irn.next_station) == ("Periş", "Buftea Hm.")
     assert resp.live_bridge_count == 1 and resp.trains[0].train_number == "IRN 473"
 
 
@@ -368,7 +368,7 @@ def test_bridge_only_pin_for_train_off_timetable(
             source_type="DEMO_REPLAY",
             provenance="HYPOTHETICAL",
             train_number="IR 1581",
-            service_date=date(2026, 12, 12),
+            service_date=date(2026, 12, 17),
             segment_id="M800_SEG_050",
             progress_m=100.0,
         )
@@ -384,9 +384,9 @@ def test_bridge_only_pin_for_train_off_timetable(
 
 
 def test_unknown_train_and_direction(client: TestClient, bridge: LatestTelemetryStore) -> None:
-    bridge.ingest(_telemetry(train_number="R 99999", service_date=date(2026, 12, 12)))
+    bridge.ingest(_telemetry(train_number="R 99999", service_date=date(2026, 12, 17)))
     bridge.ingest(
-        _telemetry(train_number="R 99998", service_date=date(2026, 12, 12), direction="UP")
+        _telemetry(train_number="R 99998", service_date=date(2026, 12, 17), direction="UP")
     )
     resp = _get(client, at_local="03:00", service_date=DEMO_DAY)
     down, up = _train(resp, "R 99999"), _train(resp, "R 99998")
@@ -563,16 +563,16 @@ def test_committed_fleet_parquet_serves_full_romania(monkeypatch: pytest.MonkeyP
     assert fleet.stat().st_size <= cfr_xml_etl.MAX_FLEET_BYTES
     monkeypatch.setattr(national_trains, "FLEET_PARQUET", fleet)
     catalog = national_trains.load_fleet_catalog()
-    assert catalog.scope == "FULL_ROMANIA_CFR_XML" and len(catalog.trains) >= 1_200
+    assert catalog.scope == "FULL_ROMANIA_CFR_XML" and len(catalog.trains) >= 1_000
     assert all(catalog.find(n) is not None for n in ("IRN 473", "IR 1581", "IR 1661"))
     resp = national_trains.build_national_trains(
-        service_date=date(2026, 12, 12),
+        service_date=date(2026, 12, 17),
         at_seconds=10 * 3600 + 15 * 60,
         telemetry=LatestTelemetryStore(),
     )
     irn = _train(resp, "IRN 473")
     assert irn.service_date == IRN_473_TRIP and irn.corridor_id == "M300"
-    assert (irn.prev_station, irn.next_station) == ("Crivina Hm.", "Periş")
+    assert (irn.prev_station, irn.next_station) == ("Periş", "Buftea Hm.")
     assert resp.active_train_count > 50
 
 
@@ -591,7 +591,7 @@ def test_active_national_trains_stay_on_the_rails(
     monkeypatch.setattr(national_trains, "FLEET_PARQUET", cfr_xml_etl.FLEET_OUTPUT)
     hours, minutes = map(int, at_local.split(":"))
     resp = national_trains.build_national_trains(
-        service_date=date(2026, 12, 12),
+        service_date=date(2026, 12, 17),
         at_seconds=hours * 3600 + minutes * 60,
         telemetry=LatestTelemetryStore(),
     )

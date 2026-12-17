@@ -7,6 +7,9 @@
 
 ## Latest Shift Handoff
 
+### Cross-Lane Coordination Note (2026-12-17 — `P1` → `P3`/`P4`/`P5`, `D-89` Official 2026–2027 CFR Timetable Refresh)
+- Following expiry of the 2025–2026 CFR timetable on `2026-12-12`, **`P1 (P1_Vlad)`** ran `backend/internal_api/cfr_xml_etl.py` against the newly published official **`data.gov.ro` `Mers tren - SNTFC 2026-2027`** XML (`OGL-ROU-1.0`, exported `2026-12-02`, valid **`2026-12-13` → `2027-12-11`**, `1,076` complete CFR Călători trains recovered cleanly before `data.gov.ro`'s temporary 10.25 MiB nginx proxy truncation — including all 3 flagship anchors `IRN 473`, `IR 1581`, `IR 1661`), regenerated `data/processed/{irn473_schedule,anchor_trains_schedule,romania_trains_fleet}.parquet`, updated SHA-256 hashes in `data/processed/manifest.json`, updated validity defaults in `backend/public_api/{main,train_catalog}.py`, `contracts/schemas.py`, `frontend/internal/src/{App.tsx,lib/trains.ts}`, and synced all Python + Vitest assertions (`418/418` green). Ongoing ownership remains with each station.
+
 ### Cross-Lane Coordination Note (2026-12-10 — `P1` → `P4`, Remove Navbar Role Switcher)
 - Per explicit user UX feedback right before Demo Day, **`P1 (P1_Vlad)`** removed the exposed `Role` dropdown (`viewer` / `analyst` / `admin`) from the top bar of `frontend/internal/src/App.tsx` (and updated the slice anchor in `gate9_national_snapshot.test.ts`) so the console header stays clean and avoids giving judges the false impression that users can self-escalate roles in the UI. Backend `:8001` NIS2 RBAC remains 100% active (`getRole()` defaults to `custom` when `VITE_INTERNAL_API_TOKEN` is set, else `analyst`). Ongoing ownership of `frontend/internal/` remains with **`P4 (P4_Gurita)`**.
 

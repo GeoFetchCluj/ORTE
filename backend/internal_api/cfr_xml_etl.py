@@ -65,7 +65,7 @@ from backend.internal_api.settings import REPO_ROOT
 from backend.internal_api.store import load_rail_segments
 from contracts.schemas import RailSegment
 
-DEFAULT_XML = REPO_ROOT / "data" / "raw" / "cfr" / "trenuri-2025-2026_sntfc.xml"
+DEFAULT_XML = REPO_ROOT / "data" / "raw" / "cfr" / "trenuri-2026-2027_sntfc.xml"
 DEFAULT_OUTPUT = REPO_ROOT / "data" / "processed" / "irn473_schedule.parquet"
 FLEET_OUTPUT = REPO_ROOT / "data" / "processed" / "romania_trains_fleet.parquet"
 STATIONS_INDEX = REPO_ROOT / "data" / "processed" / "romania_rail_stations.json"
@@ -80,7 +80,7 @@ CORRIDOR_WAYPOINTS: dict[str, tuple[str, ...]] = {
     "M800": ("București Nord", "Lehliu", "Fetești", "Medgidia", "Constanța"),
     "M500": ("București Nord", "Ploiești Sud", "Buzău", "Focșani"),
 }
-SOURCE_DATASET = 'data.gov.ro — Mers tren - SNTFC "CFR Calatori" S.A. 2025-2026'
+SOURCE_DATASET = 'data.gov.ro — Mers tren - SNTFC "CFR Calatori" S.A. 2026-2027'
 SOURCE_LICENSE = "OGL-ROU-1.0"
 OPERATOR_NAME = "CFR Călători"
 SECONDS_PER_DAY = 86_400

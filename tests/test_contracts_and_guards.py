@@ -515,7 +515,7 @@ def test_p3_internal_trains_irn473_schedule_endpoint() -> None:
 
         resp = client.get(
             "/api/internal/trains/IRN%20473",
-            params={"service_date": "2026-12-11"},
+            params={"service_date": "2026-12-16"},
             headers={"Authorization": "Bearer viewer-demo-token"},
         )
         assert resp.status_code == 200
@@ -529,10 +529,10 @@ def test_p3_internal_trains_irn473_schedule_endpoint() -> None:
             linked_segments
         )
 
-        # Date outside 2025-12-14 .. 2026-12-12 validity window must return 404
+        # Date outside 2026-12-13 .. 2027-12-11 validity window must return 404
         out_of_window = client.get(
             "/api/internal/trains/IRN%20473",
-            params={"service_date": "2027-01-05"},
+            params={"service_date": "2028-01-05"},
             headers={"Authorization": "Bearer viewer-demo-token"},
         )
         assert out_of_window.status_code == 404
@@ -605,7 +605,7 @@ def test_p3_internal_heatmap_geometry_and_stop_types() -> None:
 
         train = client.get(
             "/api/internal/trains/IRN%20473",
-            params={"service_date": "2026-12-11"},
+            params={"service_date": "2026-12-16"},
             headers=hdr,
         ).json()
         stops_by_seg = {s["segment_id"]: s for s in train["schedule"]["stops"] if s["segment_id"]}
@@ -797,9 +797,9 @@ def test_p3_bridge_rejects_bad_token_and_pii() -> None:
         "trip_key": {
             "operator": "CFR Călători",
             "train_number": "IRN 473",
-            "service_date": "2026-12-11",
+            "service_date": "2026-12-16",
             "direction": "DOWN",
-            "schedule_edition": "2025-2026",
+            "schedule_edition": "2026-2027",
         },
         "segment_id": "M300_SEG_116",
         "progress_m": 420.0,
@@ -851,7 +851,7 @@ def test_p3_bridge_rejects_bad_token_and_pii() -> None:
 
             train_detail = client.get(
                 "/api/internal/trains/IRN%20473",
-                params={"service_date": "2026-12-11"},
+                params={"service_date": "2026-12-16"},
                 headers={"Authorization": "Bearer viewer-demo-token"},
             )
             assert train_detail.status_code == 200
@@ -1039,7 +1039,7 @@ async def test_gate3_end_to_end_zone2_to_zone1_bridge_and_gdpr_isolation() -> No
             z1_hdr = {"Authorization": "Bearer viewer-demo-token"}
             before = await zone1_client.get(
                 "/api/internal/trains/IRN%20473",
-                params={"service_date": "2026-12-11"},
+                params={"service_date": "2026-12-16"},
                 headers=z1_hdr,
             )
             assert before.status_code == 200
@@ -1068,7 +1068,7 @@ async def test_gate3_end_to_end_zone2_to_zone1_bridge_and_gdpr_isolation() -> No
 
             after = await zone1_client.get(
                 "/api/internal/trains/IRN%20473",
-                params={"service_date": "2026-12-11"},
+                params={"service_date": "2026-12-16"},
                 headers=z1_hdr,
             )
             assert after.status_code == 200
@@ -1164,7 +1164,7 @@ def test_p3_d46_multiscale_corridors_backdrop_and_anchor_trains() -> None:
         for train_num, expected_cid in (("IR 1581", "M800"), ("IR 1661", "M500")):
             t_resp = client.get(
                 f"/api/internal/trains/{train_num}",
-                params={"service_date": "2026-12-11"},
+                params={"service_date": "2026-12-16"},
                 headers=hdr,
             )
             assert t_resp.status_code == 200

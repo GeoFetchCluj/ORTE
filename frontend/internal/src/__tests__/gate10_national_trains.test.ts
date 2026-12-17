@@ -167,16 +167,15 @@ describe("Guardrail 6 — 120 s TTL clock", () => {
 describe("Time of day (Now | 10:15 Peak)", () => {
   it("Now defers to the server clock; Peak pins 10:15 on a valid circulation date", () => {
     expect(trainQuery("NOW", PEAK_TIME)).toEqual({ corridor_id: "ALL" });
-    expect(trainQuery("PEAK", "10:15")).toEqual({ at_local: "10:15", service_date: "2026-12-12", corridor_id: "ALL" });
+    expect(trainQuery("PEAK", "10:15")).toEqual({ at_local: "10:15", service_date: "2027-12-11", corridor_id: "ALL" });
     expect(trainQuery("PEAK", "25:99").at_local).toBe(PEAK_TIME);
   });
 
-  it("Bucharest clock is EET and previews always run on Demo Day", () => {
+  it("Bucharest clock is EET and previews always run on a valid 2026-2027 timetable date", () => {
     expect(bucharestClock(new Date("2026-12-12T08:15:00Z"))).toEqual({ date: "2026-12-12", hhmm: "10:15" });
-    // Previews always run on Demo Day: the date App 2's IRN 473 Demo Replay (trip of 11 Dec) is bridged for.
-    expect(previewServiceDate()).toBe("2026-12-12");
-    expect(trainQuery("PEAK", "10:15").service_date).toBe("2026-12-12");
-    expect(trainQuery("PEAK", "07:30").service_date).toBe("2026-12-12");
+    expect(previewServiceDate()).toBe("2027-12-11");
+    expect(trainQuery("PEAK", "10:15").service_date).toBe("2027-12-11");
+    expect(trainQuery("PEAK", "07:30").service_date).toBe("2027-12-11");
   });
 
   it("builds the contract query string", () => {
