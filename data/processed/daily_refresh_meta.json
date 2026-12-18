@@ -5,62 +5,44 @@
     "D-67",
     "D-68"
   ],
-  "refreshed_at_utc": "2026-12-11T23:29:35.766307Z",
+  "refreshed_at_utc": "2026-12-18T12:44:02.405390Z",
   "lookback_days_s3": 14,
   "lookback_days_l9": 120,
   "frozen_archive_untouched": true,
   "aim_space_used": false,
   "sentinel3_recent": {
-    "scene_id": "S3B_SL_2_LST_20261203T084950_20261203T085250_0179_127_278_2160",
+    "scene_id": "S3A_SL_2_LST_20261213T082839_20261213T083139_0179_147_178_2160",
     "sensor": "SENTINEL3_SLSTR",
     "native_resolution_m": 1000,
     "pass_type": "DAY",
-    "acq_time_utc": "2026-12-03T08:51:20.397133Z",
-    "stac_cloud_cover_pct": 38.62,
+    "acq_time_utc": "2026-12-13T08:30:08.740892Z",
+    "stac_cloud_cover_pct": 43.31,
     "bounds_wgs84": [
       19.7687,
       43.4937,
       30.0265,
       48.4016
     ],
-    "lst_min_c": -11.5,
-    "lst_max_c": 4.5,
-    "romania_valid_cells": 88688,
-    "romania_cloud_masked_cells": 98877,
-    "romania_clear_sky_pct": 47.28,
+    "lst_min_c": -9.5,
+    "lst_max_c": 5.0,
+    "romania_valid_cells": 61603,
+    "romania_cloud_masked_cells": 91571,
+    "romania_clear_sky_pct": 40.22,
     "rail_segments_total": 3318,
-    "rail_segments_valid": 1419,
-    "rail_segments_gray": 1899,
-    "national_rail_median_lst_c": 1.01,
-    "rail_lst_min_c": -11.99,
-    "rail_lst_max_c": 5.75,
+    "rail_segments_valid": 1347,
+    "rail_segments_gray": 1971,
+    "national_rail_median_lst_c": 2.62,
+    "rail_lst_min_c": -13.18,
+    "rail_lst_max_c": 5.88,
     "candidates_evaluated": [
       {
-        "scene_id": "S3A_SL_2_LST_20261201T083952_20261201T084252_0180_147_007_2160",
-        "acq_time_utc": "2026-12-01T08:41:21.504980Z",
-        "stac_cloud_cover_pct": 37.95,
+        "scene_id": "S3A_SL_2_LST_20261213T082839_20261213T083139_0179_147_178_2160",
+        "acq_time_utc": "2026-12-13T08:30:08.740892Z",
+        "stac_cloud_cover_pct": 43.31,
         "bbox_overlap_frac": 1.0,
-        "romania_valid_cells": 57801,
-        "romania_cloud_masked_cells": 113416,
-        "romania_clear_sky_pct": 33.76
-      },
-      {
-        "scene_id": "S3B_SL_2_LST_20261203T084950_20261203T085250_0179_127_278_2160",
-        "acq_time_utc": "2026-12-03T08:51:20.397133Z",
-        "stac_cloud_cover_pct": 38.62,
-        "bbox_overlap_frac": 1.0,
-        "romania_valid_cells": 88688,
-        "romania_cloud_masked_cells": 98877,
-        "romania_clear_sky_pct": 47.28
-      },
-      {
-        "scene_id": "S3A_SL_2_LST_20261202T081340_20261202T081640_0179_147_021_2160",
-        "acq_time_utc": "2026-12-02T08:15:10.423419Z",
-        "stac_cloud_cover_pct": 33.84,
-        "bbox_overlap_frac": 0.8525,
-        "romania_valid_cells": 49456,
-        "romania_cloud_masked_cells": 36212,
-        "romania_clear_sky_pct": 57.73
+        "romania_valid_cells": 61603,
+        "romania_cloud_masked_cells": 91571,
+        "romania_clear_sky_pct": 40.22
       },
       {
         "scene_id": "S3B_SL_2_LST_20261208T081955_20261208T082255_0179_127_349_2160",
@@ -70,6 +52,24 @@
         "romania_valid_cells": 35847,
         "romania_cloud_masked_cells": 92314,
         "romania_clear_sky_pct": 27.97
+      },
+      {
+        "scene_id": "S3A_SL_2_LST_20261204T090218_20261204T090518_0179_147_050_2160",
+        "acq_time_utc": "2026-12-04T09:03:47.801446Z",
+        "stac_cloud_cover_pct": 52.68,
+        "bbox_overlap_frac": 1.0,
+        "romania_valid_cells": 41722,
+        "romania_cloud_masked_cells": 145134,
+        "romania_clear_sky_pct": 22.33
+      },
+      {
+        "scene_id": "S3B_SL_2_LST_20261204T082340_20261204T082640_0179_127_292_2160",
+        "acq_time_utc": "2026-12-04T08:25:09.571269Z",
+        "stac_cloud_cover_pct": 52.7,
+        "bbox_overlap_frac": 1.0,
+        "romania_valid_cells": 31028,
+        "romania_cloud_masked_cells": 103737,
+        "romania_clear_sky_pct": 23.02
       }
     ],
     "artifacts": [
@@ -123,7 +123,7 @@
           "lst_median_c": 21.85,
           "lst_min_c": 18.27,
           "lst_max_c": 24.1,
-          "meteo_source": "ERA5-Land / Open-Meteo Archive (CC BY 4.0)"
+          "meteo_source": "Open-Meteo Hourly Analysis / Forecast (CC BY 4.0)"
         },
         {
           "scene_id": "LC09_L2SP_181029_20261208_02_T1",
@@ -173,7 +173,7 @@
           "lst_median_c": 20.05,
           "lst_min_c": 18.5,
           "lst_max_c": 21.66,
-          "meteo_source": "Open-Meteo Hourly Analysis / Forecast (CC BY 4.0)"
+          "meteo_source": "ERA5-Land / Open-Meteo Archive (CC BY 4.0)"
         }
       ]
     },
