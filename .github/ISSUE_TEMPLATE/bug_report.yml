@@ -1,0 +1,42 @@
+name: Bug Report
+description: Report a defect in the ORTE platform, EO pipeline, or passenger PWA
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Component
+      options:
+        - Zone 1 — Internal API (:8001)
+        - Zone 1 — Staff Ops Console (:5173)
+        - Zone 2 — Public API (:8002)
+        - Zone 2 — Passenger PWA (:5174)
+        - EO & Rail Physics Pipeline
+        - Contracts / CI / Documentation
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected vs. actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Run `make dev`
+        2. Open ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: checkboxes
+    id: guardrails
+    attributes:
+      label: Safety & Privacy Check
+      options:
+        - label: This report contains NO passenger PII, credentials, or restricted AIM Space imagery.
+          required: true
