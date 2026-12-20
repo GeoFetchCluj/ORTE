@@ -1,0 +1,30 @@
+name: Pilot Feature / Integration Proposal
+description: Propose a railway operator integration, calibration dataset, or enterprise pilot capability
+title: "[Pilot]: "
+labels: ["enhancement", "pilot"]
+body:
+  - type: dropdown
+    id: track
+    attributes:
+      label: Pilot Track
+      options:
+        - Trackside Thermometer Calibration (M300 / M800 / M500)
+        - Maintenance & Tamping Log Fusion (Sîrca Lesson)
+        - Authorized Live Operator Feed Integration
+        - EU Reg. 402/2013 (CSM-RA) Governance & Audit
+        - Copernicus / EO Pipeline Enhancement
+        - Passenger PWA / White-Label Operator Feature
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Operational Need & Expected Outcome
+      description: Describe the railway operations problem and measurable pilot KPI.
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Data Licensing, Provenance & Privacy Constraints
+      description: Note data license, whether data is OBSERVED / MODELED / HYPOTHETICAL, and any GDPR/NIS2 considerations.
