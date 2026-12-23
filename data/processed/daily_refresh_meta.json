@@ -5,36 +5,45 @@
     "D-67",
     "D-68"
   ],
-  "refreshed_at_utc": "2026-12-18T12:44:02.405390Z",
+  "refreshed_at_utc": "2026-12-23T13:47:53.426055Z",
   "lookback_days_s3": 14,
   "lookback_days_l9": 120,
   "frozen_archive_untouched": true,
   "aim_space_used": false,
   "sentinel3_recent": {
-    "scene_id": "S3A_SL_2_LST_20261213T082839_20261213T083139_0179_147_178_2160",
+    "scene_id": "S3A_SL_2_LST_20261221T082110_20261221T082410_0179_147_292_2160",
     "sensor": "SENTINEL3_SLSTR",
     "native_resolution_m": 1000,
     "pass_type": "DAY",
-    "acq_time_utc": "2026-12-13T08:30:08.740892Z",
-    "stac_cloud_cover_pct": 43.31,
+    "acq_time_utc": "2026-12-21T08:22:40.318036Z",
+    "stac_cloud_cover_pct": 46.15,
     "bounds_wgs84": [
-      19.7687,
-      43.4937,
+      20.0508,
+      43.5017,
       30.0265,
       48.4016
     ],
-    "lst_min_c": -9.5,
-    "lst_max_c": 5.0,
-    "romania_valid_cells": 61603,
-    "romania_cloud_masked_cells": 91571,
-    "romania_clear_sky_pct": 40.22,
+    "lst_min_c": -3.0,
+    "lst_max_c": 14.0,
+    "romania_valid_cells": 75269,
+    "romania_cloud_masked_cells": 51510,
+    "romania_clear_sky_pct": 59.37,
     "rail_segments_total": 3318,
-    "rail_segments_valid": 1347,
-    "rail_segments_gray": 1971,
-    "national_rail_median_lst_c": 2.62,
-    "rail_lst_min_c": -13.18,
-    "rail_lst_max_c": 5.88,
+    "rail_segments_valid": 1729,
+    "rail_segments_gray": 1589,
+    "national_rail_median_lst_c": 8.34,
+    "rail_lst_min_c": -5.78,
+    "rail_lst_max_c": 14.64,
     "candidates_evaluated": [
+      {
+        "scene_id": "S3A_SL_2_LST_20261217T082454_20261217T082754_0179_147_235_2160",
+        "acq_time_utc": "2026-12-17T08:26:24.373618Z",
+        "stac_cloud_cover_pct": 37.2,
+        "bbox_overlap_frac": 1.0,
+        "romania_valid_cells": 38287,
+        "romania_cloud_masked_cells": 97538,
+        "romania_clear_sky_pct": 28.19
+      },
       {
         "scene_id": "S3A_SL_2_LST_20261213T082839_20261213T083139_0179_147_178_2160",
         "acq_time_utc": "2026-12-13T08:30:08.740892Z",
@@ -45,31 +54,22 @@
         "romania_clear_sky_pct": 40.22
       },
       {
-        "scene_id": "S3B_SL_2_LST_20261208T081955_20261208T082255_0179_127_349_2160",
-        "acq_time_utc": "2026-12-08T08:21:25.287344Z",
-        "stac_cloud_cover_pct": 47.96,
+        "scene_id": "S3A_SL_2_LST_20261216T085105_20261216T085405_0179_147_221_2160",
+        "acq_time_utc": "2026-12-16T08:52:35.168058Z",
+        "stac_cloud_cover_pct": 44.76,
         "bbox_overlap_frac": 1.0,
-        "romania_valid_cells": 35847,
-        "romania_cloud_masked_cells": 92314,
-        "romania_clear_sky_pct": 27.97
+        "romania_valid_cells": 31199,
+        "romania_cloud_masked_cells": 166417,
+        "romania_clear_sky_pct": 15.79
       },
       {
-        "scene_id": "S3A_SL_2_LST_20261204T090218_20261204T090518_0179_147_050_2160",
-        "acq_time_utc": "2026-12-04T09:03:47.801446Z",
-        "stac_cloud_cover_pct": 52.68,
+        "scene_id": "S3A_SL_2_LST_20261221T082110_20261221T082410_0179_147_292_2160",
+        "acq_time_utc": "2026-12-21T08:22:40.318036Z",
+        "stac_cloud_cover_pct": 46.15,
         "bbox_overlap_frac": 1.0,
-        "romania_valid_cells": 41722,
-        "romania_cloud_masked_cells": 145134,
-        "romania_clear_sky_pct": 22.33
-      },
-      {
-        "scene_id": "S3B_SL_2_LST_20261204T082340_20261204T082640_0179_127_292_2160",
-        "acq_time_utc": "2026-12-04T08:25:09.571269Z",
-        "stac_cloud_cover_pct": 52.7,
-        "bbox_overlap_frac": 1.0,
-        "romania_valid_cells": 31028,
-        "romania_cloud_masked_cells": 103737,
-        "romania_clear_sky_pct": 23.02
+        "romania_valid_cells": 75269,
+        "romania_cloud_masked_cells": 51510,
+        "romania_clear_sky_pct": 59.37
       }
     ],
     "artifacts": [
